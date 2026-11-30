@@ -1,6 +1,6 @@
 # TASK-663: Roadmap refresh follow-ups of 11-30 — the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split
 
-**Status**: 🚀 **2026-11-30 11:09Z — the approval change merged ([#6788](https://github.com/qf-studio/pilot/issues/6788) → PR#6789) and is reviewed after the merge (the tests pass, three mutations each fail the intended test; no defect). Both tickets of this task are merged; neither is in a release yet. Open: the release, the box version, the founder decision on enforce mode for the Jev acceptance gate.** Before: **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
+**Status**: 🚀 **2026-11-30 11:57Z — three small tickets dispatched: no preflight for `pilot version` ([#6794](https://github.com/qf-studio/pilot/issues/6794)), the macOS test case ([#6795](https://github.com/qf-studio/pilot/issues/6795)), real wizard checks for GitHub and Slack ([#6796](https://github.com/qf-studio/pilot/issues/6796)). The wizard checks of five other sources need a real adapter check first (five tickets, not written).** Before: **2026-11-30 11:09Z — the approval change merged ([#6788](https://github.com/qf-studio/pilot/issues/6788) → PR#6789) and is reviewed after the merge (the tests pass, three mutations each fail the intended test; no defect). Both tickets of this task are merged; neither is in a release yet. Open: the release, the box version, the founder decision on enforce mode for the Jev acceptance gate.** Before: **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the ticket), the session (the reads)
 
@@ -47,6 +47,11 @@ The acceptance gate can be switched to enforce mode with no known defect. The ap
 - [x] Read how each approval handler writes the pending-approval row: no field comes from the sent message, so the Manager can write the whole row before the send
 - [x] The Manager writes the pending-approval row before the send (#6788)
 - [x] Read the execution rows on the box for the retry share and the run durations; the numbers are in the throughput roadmap (15 % of tickets have a second run; a run is 18 minutes at the median; 93 % of runs are one complexity class)
+
+- [ ] `pilot version`, `pilot help` and `pilot completion` run no run_as_user preflight (#6794)
+- [ ] The cancelled-context test case cancels by read count, so it passes on macOS (#6795)
+- [ ] The wizard checks a GitHub token and a Slack token with a real API call (#6796)
+- [ ] The wizard checks for Linear, Jira, GitLab, Azure DevOps and Asana: each adapter needs a real check first; five tickets, not written
 
 ### Waits for you
 - [ ] The switch of the acceptance gate to enforce mode, after step 1 is on the box
@@ -142,6 +147,116 @@ The table and its columns. The decision path (RecordDecision, the state writer).
 
 ---
 
+### LEG V1 — repo: qf-studio/pilot — title: fix(cli): `pilot version`, `pilot help` and `pilot completion` run no run_as_user preflight — no Error line from a command that starts no agent
+
+probe: present qf-studio/pilot func[[:space:]]rootPersistentPreRun\(cmd
+probe: present qf-studio/pilot func[[:space:]]setReadGuardConfigFromFile\(cfgPath
+probe: present qf-studio/pilot func[[:space:]]TestDoctorLogsFailedRunAsUserCheckOnce\(
+probe: absent  qf-studio/pilot func[[:space:]]TestVersionLogsNoRunAsUserErro[r]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-663. The root command runs rootPersistentPreRun in `cmd/pilot/main.go` before each subcommand that has no pre-run of its own. It calls applyReadGuardConfigFromFile, which sets the read guard config and then runs the run_as_user preflight (executor.PreflightRunAsUser in `internal/executor/agent_command.go`). On a host where that check fails (each host that is not Linux, when run_as_user is set), the preflight logs an ERROR line "run_as_user preflight failed: no model process and no tool of the model will run".
+
+So `pilot version` prints that Error line, although it starts no agent. `pilot doctor` already has its own pre-run that sets the read guard config with no preflight (issue 6772, in `cmd/pilot/doctor.go`): setReadGuardConfigFromFile returns the preflight and the caller decides.
+
+What must not happen: a command that can start an agent (start, task, and each other command not in the list below) loses the preflight; the read guard config is not set for a command.
+
+## Scope
+
+1. `cmd/pilot/main.go`, rootPersistentPreRun: always call setReadGuardConfigFromFile; run the returned preflight unless the command starts no agent. A command starts no agent when it, or one of its parents below the root, has one of these names: version, help, completion, __complete, __completeNoDesc. Put the names in one small function (name it startsNoAgent) with a comment that a new name goes in only for a command that never starts an agent.
+2. Tests in the directory of `cmd/pilot/doctor_run_as_test.go`, in the form of TestDoctorLogsFailedRunAsUserCheckOnce (a root command with PersistentPreRun rootPersistentPreRun, a config file with run_as_user set, the log captured):
+   - TestVersionLogsNoRunAsUserError (the real version command: zero lines "run_as_user preflight failed").
+   - TestCompletionLogsNoRunAsUserError (a subcommand of a command named completion: zero lines).
+   - TestOtherCommandStillRunsPreflight (a plain test subcommand: the preflight function is called once; replace the preflight seam of the package the way the existing tests do).
+   - TestReadGuardConfigStillSetForVersion (after the version command, the read guard config of the file is in effect).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'TestVersionLogsNoRunAsUserError|TestCompletionLogsNoRunAsUserError|TestOtherCommandStillRunsPreflight|TestReadGuardConfigStillSetForVersion|TestDoctorLogsFailedRunAsUserCheckOnce|TestEveryEntrypointAppliesReadGuardConfig|TestReadGuardConfigRunsRunAsUserPreflight'` passes; paste the output into the PR body.
+- [ ] Take the name version out of the list in startsNoAgent -> TestVersionLogsNoRunAsUserError fails
+- [ ] Make startsNoAgent return true for each command -> TestOtherCommandStillRunsPreflight fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The preflight itself and its text. The doctor command. The start path. The behaviour of the check on a host that is not Linux.
+
+---
+
+### LEG T1 — repo: qf-studio/pilot — title: test(executor): the cancelled-context case of TestMemoryGraphBudgetCountsOnlyFailedReads cancels by read count — it passes on macOS
+
+probe: present qf-studio/pilot func[[:space:]]TestMemoryGraphBudgetCountsOnlyFailedReads\(
+probe: present qf-studio/pilot func[[:space:]]mockSudoSlow\(t
+probe: present qf-studio/pilot func[[:space:]]readMemoryGraphFile\(ctx
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-663. The test TestMemoryGraphBudgetCountsOnlyFailedReads in `internal/executor/gh_repo_arg_test.go` has the subtest "a cancelled context of the delivery ends the reads". It cancels the context with time.AfterFunc after 500 ms and asserts that some reads, and not all, were good before the cancel. Each read starts several processes (the mock sudo, sleep, the second sudo, a shell). On macOS the first read takes more than 500 ms. Measured on a Mac on 2026-11-30 at commit 172085a75, three runs of three: "gh_repo_arg_test.go:568: good reads before the cancel = 0, want some and not all". CI on Linux is green.
+
+The function under test, readMemoryGraphFile in `internal/executor/git.go`, returns the error of the context at its first check, before it starts a process.
+
+## Scope
+
+1. `internal/executor/gh_repo_arg_test.go`, only the subtest "a cancelled context of the delivery ends the reads": remove time.AfterFunc; call cancel() in the loop when three reads were good, before the next read. Assert: exactly three good reads; the error is context.Canceled and not a not-exist error; no part of the read budget is used after the cancel (the same budget check that the subtest "good reads cost nothing" makes, if the type gives one). No sleep and no clock in the subtest.
+2. No change to `internal/executor/git.go` and to the other subtests.
+
+## Acceptance
+
+- [ ] `go test -race -count=3 ./internal/executor/ -run 'TestMemoryGraphBudgetCountsOnlyFailedReads'` passes; paste the output into the PR body.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The other tests with a clock (for example TestMemoryGraphCancelledContextIsTheContextError). The subtest "good reads cost nothing": on the same Mac one run of three gave "1 of 1000 good reads gave no content" (line 494); name that in the PR body as seen and not fixed. A macOS job in CI.
+
+---
+
+### LEG W1 — repo: qf-studio/pilot — title: fix(onboard): the wizard checks a GitHub token and a Slack token with a real API call — a wrong token is refused
+
+probe: present qf-studio/pilot func[[:space:]]validateGitHubConn\(token
+probe: present qf-studio/pilot func[[:space:]]validateSlackConn\(token
+probe: present qf-studio/pilot func[[:space:]]validateTelegramConn\(token
+probe: absent  qf-studio/pilot func[[:space:]]TestValidateSlackConnRejectsNotO[k]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-663. The first-run wizard asks for the credentials of a ticket source (`cmd/pilot/onboard_ticket.go`) and of a chat (`cmd/pilot/onboard_notify.go`) and "tests the connection". For Telegram the test is real: validateTelegramConn calls GetMe through the package variable newTelegramClient, which a test replaces with a client against an httptest server (`cmd/pilot/onboard_test.go`). For Plane it is real too.
+
+For GitHub and Slack it is not: validateGitHubConn only checks that the token is not empty; validateSlackConn only checks the prefix of the token and returns the fixed name "pilot-bot". Each text passes. The adapters have real checks: for GitHub the verifier of `internal/adapters/github/verify.go` (NewVerifier, Verify: the authenticated user, with the installation-token fallback); for Slack the method Verify of the client in `internal/adapters/slack/client.go` (the auth.test call).
+
+What must not happen: the wizard accepts a token that the API refuses; a token or a part of it in an error text or a log line; a test that calls the real GitHub or Slack API.
+
+## Scope
+
+1. `cmd/pilot/onboard_ticket.go`, validateGitHubConn: after the empty check, build the GitHub client through a package variable in the form of newTelegramClient (name it newGitHubOnboardClient) and call the verifier with a context that has a time limit of ten seconds. Return an error that says the token was refused, with the cause of the API and without the token.
+2. `cmd/pilot/onboard_notify.go`, validateSlackConn: keep the prefix check; build the Slack client through a package variable (name it newSlackOnboardClient) and call Verify with a time limit of ten seconds. Return the bot name that the API gives when the call gives one; otherwise keep the name of today. An API refusal is an error without the token.
+3. Tests in `cmd/pilot/onboard_test.go`, in the form of the Telegram test there (an httptest server, the package variable replaced and put back):
+   - TestValidateGitHubConnAcceptsValidToken, TestValidateGitHubConnRejectsBadToken (the server answers 401), TestValidateGitHubConnErrorHasNoToken.
+   - TestValidateSlackConnCallsAuthTest, TestValidateSlackConnRejectsNotOk (the server answers ok false), TestValidateSlackConnErrorHasNoToken.
+   Use the fake tokens of `internal/testutil/tokens.go`. Change an existing wizard test that passes only because the check is a stub so that it uses the server.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'TestValidateGitHubConn|TestValidateSlackConn|TestValidateTelegramConn|TestOnboard'` passes; paste the output into the PR body.
+- [ ] Return nil from validateGitHubConn after the empty check with no API call -> TestValidateGitHubConnRejectsBadToken fails
+- [ ] Return the fixed name from validateSlackConn after the prefix check with no API call -> TestValidateSlackConnRejectsNotOk fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Linear, Jira, GitLab, Azure DevOps and Asana (their adapters have no real check yet; each needs its own ticket). The wizard prompts and their text. The preflight of the daemon. Telegram and Plane.
+
+---
+
 ## Out of Scope
 
 - Gate 2 (base-presence) stays in shadow: its sample is 14 distinct cases.
@@ -189,3 +304,6 @@ go test -race -count=1 ./internal/executor/ -run 'TestAcceptanceClassifier|TestC
 
 - J1 → https://github.com/qf-studio/pilot/issues/6782
 - A1 → https://github.com/qf-studio/pilot/issues/6788
+- V1 → https://github.com/qf-studio/pilot/issues/6794
+- T1 → https://github.com/qf-studio/pilot/issues/6795
+- W1 → https://github.com/qf-studio/pilot/issues/6796
