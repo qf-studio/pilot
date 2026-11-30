@@ -3489,7 +3489,8 @@
           "https://github.com/qf-studio/studio-sdk/issues/191",
           "https://github.com/qf-studio/pilot/issues/6741",
           "https://github.com/qf-studio/pilot/issues/6751",
-          "https://github.com/qf-studio/pilot/issues/6761"
+          "https://github.com/qf-studio/pilot/issues/6761",
+          "https://github.com/qf-studio/studio-sdk/issues/193"
         ]
       },
       "TASK-659": {
@@ -3558,9 +3559,9 @@
         ]
       },
       "TASK-662": {
-        "path": ".agent/tasks/TASK-662-agent-user-in-private-repository.md",
+        "path": ".agent/tasks/archive/TASK-662-agent-user-in-private-repository.md",
         "title": "The agent user in a private repository \u2014 prove the run, then decide if the agent needs a read token",
-        "status": "backlog",
+        "status": "completed",
         "concepts": [
           "theory of mind",
           "testing",
