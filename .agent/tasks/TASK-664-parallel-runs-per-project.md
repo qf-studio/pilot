@@ -1,6 +1,6 @@
 # TASK-664: Parallel runs — two tickets of one project run at the same time, behind a config value that defaults to one
 
-**Status**: 🚀 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
+**Status**: 🚀 **2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the tickets), the session (the reads, the box window)
 
@@ -51,11 +51,11 @@ One project can run two tickets at the same time when its config says so. The de
 ### Phase 1: Two creations for one repository are safe
 - [ ] 1. Each WorktreeManager of one repository shares one creation lock (#6804)
 - [ ] 2. The creation of an agent workspace takes the same lock around its git commands on the daemon's repository (ticket not filed, needs 1)
-- [ ] 3. The cleanup of stale worktrees touches only the worktrees of its own ticket and uses the real base branch (ticket not written)
+- [ ] 3. The cleanup of stale worktrees touches only the worktrees of its own ticket and uses the real base branch (ticket written; it changes the same file as 1, so it waits for 1)
 
 ### Phase 2: The dispatcher can hold two runs
-- [ ] 4. A config value for the number of runs of one project, default one, with no reader yet (ticket not written)
-- [ ] 5. The readers of the dispatcher that assume one running ticket for each project work with a set of running tickets (ticket not written)
+- [ ] 4. A config value for the number of runs of one project, default one, with no reader yet (#6806)
+- [ ] 5. The readers of the dispatcher that assume one running ticket for each project work with a set of running tickets (#6807)
 - [ ] 6. The project worker runs up to the configured number of tickets; a row is claimed before its run starts; stop and pause wait for each run (ticket not written, needs 4, 5)
 
 ### Phase 3: Guards before the first window
@@ -68,7 +68,7 @@ One project can run two tickets at the same time when its config says so. The de
 
 ### Side tracks
 - [ ] The repo primer (a shorter run): its own task document after phase 1
-- [ ] Read `executions.peak_rss_mb` on the box for the memory limit of step 8
+- [x] Box read 11-30 15:40Z (60 days, read-only): the model process of a run peaks at 287 MB (median), 330 MB (p90), 431 MB (max) — the gate commands are not in that number; the host has 15.8 GB (12.6 GB available) and 4 CPUs; a run beside a run of a different project takes 18.8 min at the median against 17.0 min alone (326 against 378 runs), so the host carries two runs with about 11 % cost; no memory limit shows for two runs, step 8 stays as a safety step
 
 ### Waits for you
 - [ ] The word for the window on the box (step 10): a new kind of box change
@@ -156,6 +156,130 @@ The worktree path with no agent user. The removal of a workspace. The fetch itse
 
 ---
 
+### LEG P3 — repo: qf-studio/pilot — title: fix(executor): the cleanup of stale worktrees never removes the worktree of a different live run, and it compares with the real base branch
+
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*WorktreeManager\)[[:space:]]cleanupStaleWorktreeForBranch\(ctx
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*WorktreeManager\)[[:space:]]resolveBaseBranch\(ctx
+probe: present qf-studio/pilot func[[:space:]]repoCreationLock\(repoPath
+probe: absent  qf-studio/pilot func[[:space:]]isLiveWorktre[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 3). Before CreateWorktreeWithBranch in `internal/executor/worktree.go` adds a worktree, it calls cleanupStaleWorktreeForBranch for the branch. That function (a) scans the temporary directory and removes each directory whose name starts with pilot-worktree- and CONTAINS the sanitized branch name, (b) removes the worktree that git lists for the same branch, and (c) deletes the branch when `main..branch` has no commit.
+
+A worktree directory is named pilot-worktree-, then the sanitized task ID, then a dash and a nanosecond number. The branch is pilot/ plus the task ID, so its sanitized form is pilot- plus the task ID. Three defects matter when two tickets of one repository run at the same time:
+
+- The match in (a) is a Contains with no boundary, and it does not look at the repository. A branch pilot/GH-1 gives the text pilot-GH-1; a live directory pilot-worktree-x-pilot-GH-12-NUMBER of a different run contains it and is removed.
+- No list of live worktrees exists outside the manager of one run (its active map), so the cleanup cannot know that a directory belongs to a run in flight.
+- (c) uses the fixed name main. In a repository with a different default branch the command fails with no message and the stale branch is never deleted. The function resolveBaseBranch of the manager gives the real base branch; the creation path guarantees the ref origin/BASE.
+
+What must not happen: the cleanup of one run removes a directory or a worktree that a different run of this process uses; a stale directory of the SAME task that no run uses stays (the retry case must keep to work).
+
+## Scope
+
+1. `internal/executor/worktree.go`: a package registry of live worktree paths (a set of cleaned paths behind a mutex) with three functions: registerLiveWorktree, unregisterLiveWorktree, isLiveWorktree. Register a path where a manager records it in its active map (CreateWorktree, CreateWorktreeWithBranch, Acquire); unregister where the manager removes it (the cleanup function of a worktree, the release of a pooled worktree).
+2. cleanupStaleWorktreeForBranch: skip a directory of the scan and a worktree of the git list when isLiveWorktree says it is live. Give the function the task ID and make the scan match exact: the name starts with pilot-worktree-, then the sanitized task ID, then a dash, and the rest is only digits. Keep the git list part for the same branch (the retry case).
+3. The commit count in (c) compares with origin/BASE, where BASE is resolveBaseBranch; when that ref does not exist, skip the branch deletion.
+4. Tests in `internal/executor/worktree_test.go`, with temporary repositories of the test only (clear GIT_DIR and GIT_WORK_TREE for the git commands of the test):
+   - TestCleanupStale_SkipsLiveWorktreeOfOtherRun (two managers of one repository; the first has a live worktree; the second creates a worktree whose branch text is contained in the name of the first directory; the first directory is still there and still a worktree).
+   - TestCleanupStale_RemovesStaleDirOfSameTask (a left directory of the same task that is not registered is removed and the creation succeeds).
+   - TestCleanupStale_NoPrefixCollision (task GH-1 against a not registered directory of task GH-12: it stays).
+   - TestCleanupStale_BaseBranchNotMain (a repository whose default branch is not main: a stale branch with no commit of its own is deleted).
+   - TestLiveWorktreeRegistry_RemovedOnCleanup.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'TestCleanupStale_|TestLiveWorktreeRegistry_|TestCreateWorktreeWithBranch|TestConcurrentWorktrees|TestCleanupOrphanedWorktrees'` passes; paste the output into the PR body.
+- [ ] Remove the isLiveWorktree check from the scan of cleanupStaleWorktreeForBranch -> TestCleanupStale_SkipsLiveWorktreeOfOtherRun fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The sweep at the start of the daemon (CleanupOrphanedWorktrees). The agent workspace path. The creation lock. A second daemon process. The dispatcher.
+
+---
+
+### LEG P4 — repo: qf-studio/pilot — title: feat(config): a project can name its number of runs at the same time (max_concurrent_runs, default 1, at most 2) — no reader yet
+
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]FindProjectByPath\(
+probe: present qf-studio/pilot func[[:space:]]TestConfig_Validate_ProjectPlane\(
+probe: present qf-studio/pilot func[[:space:]]TestConfig_Validate_OrchestratorBounds\(
+probe: absent  qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]EffectiveMaxConcurrentRun[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 4). Pilot runs one ticket at a time for each project. A later ticket lets the project worker of the dispatcher run two. This ticket adds only the config value and its accessor; nothing reads the accessor yet, so the behaviour does not change.
+
+The project entry is the type ProjectConfig in `internal/config/config.go`. A check of a project field is a method in the form of validateProjectPlane, called from Validate, with an error text that starts with the index and the name of the project; its table test is TestConfig_Validate_ProjectPlane in `internal/config/project_plane_test.go`. A range check of an integer is the check of orchestrator.max_concurrent with its test TestConfig_Validate_OrchestratorBounds in `internal/config/validation_test.go`.
+
+The value orchestrator.max_concurrent is a different thing: it is the size of the semaphore of each poller (how many poller goroutines wait for a run, across all projects) and the worker count of the legacy orchestrator. It does not limit the runs of one project.
+
+What must not happen: a value above 2 or below 0 passes the validation; an unset value or an unknown project path gives a number that is not 1.
+
+## Scope
+
+1. `internal/config/config.go`: the field MaxConcurrentRuns int of ProjectConfig with the yaml name max_concurrent_runs (omitempty). 0 means unset. A doc comment that says: runs of this project at the same time; unset is 1; at most 2; not the same as orchestrator.max_concurrent (say the difference in one sentence).
+2. A method validateProjectMaxConcurrentRuns in the form of validateProjectPlane, called from Validate beside it: the values 0, 1 and 2 pass; each other value is an error that names the project by index and name and names the allowed values.
+3. A method func (c *Config) EffectiveMaxConcurrentRuns(projectPath string) int beside FindProjectByPath: the value of the project found by the path; 1 for an unset value, for an unknown path and for a nil config.
+4. Give orchestrator.max_concurrent a doc comment at its field that says what it limits.
+5. `configs/pilot.example.yaml`: the new field under the project fields, as a comment line beside default_branch, with one sentence on the difference to orchestrator.max_concurrent; correct the comment of orchestrator.max_concurrent there to what it limits.
+6. Tests in a new file in the directory of `internal/config/project_plane_test.go` (name it project_max_concurrent_runs_test.go): TestConfig_Validate_ProjectMaxConcurrentRuns (a table: unset, 1, 2, -1, 3, 5; the error names the project), TestEffectiveMaxConcurrentRuns_Default, TestEffectiveMaxConcurrentRuns_UnknownPath, TestEffectiveMaxConcurrentRuns_Set (the value 2), TestEffectiveMaxConcurrentRuns_YAMLRoundTrip.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/config/ -run 'TestConfig_Validate_ProjectMaxConcurrentRuns|TestEffectiveMaxConcurrentRuns|TestConfig_Validate_ProjectPlane|TestConfig_Validate_OrchestratorBounds'` passes; paste the output into the PR body.
+- [ ] Remove the call of validateProjectMaxConcurrentRuns from Validate -> TestConfig_Validate_ProjectMaxConcurrentRuns fails
+- [ ] Return 0 from EffectiveMaxConcurrentRuns for an unset value -> TestEffectiveMaxConcurrentRuns_Default fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Each reader of the new value (the dispatcher, the dashboard, the wizard). A global default. A change of orchestrator.max_concurrent or of its readers. The docs site.
+
+---
+
+### LEG P5 — repo: qf-studio/pilot — title: refactor(executor): the project worker keeps its running tickets in a set — the same behaviour with one run, ready for two
+
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]GetRunningTaskIDs\(
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]QueuedOrRunningCount\(
+probe: present qf-studio/pilot func[[:space:]]TestDispatcher_GetRunningTaskIDs\(
+probe: absent  qf-studio/pilot func[[:space:]]TestRunningSet_AddRemoveSnapsho[t]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 5). The type ProjectWorker in `internal/executor/dispatcher.go` holds the ticket it runs in the field currentTaskID (one value): it is stored when a run starts and cleared with an empty text at each end of the queue function (about nine places). Its readers assume one running ticket for each project: Status gives one CurrentTaskID; GetRunningTaskIDs reads the one value; QueuedOrRunningCount adds one for a busy worker; queueBlockInfo names one ticket. A later ticket lets a worker run two tickets. This ticket only changes the storage and the readers; with one run each result stays the result of today.
+
+What must not happen: a changed result of Status, GetRunningTaskIDs, QueuedOrRunningCount or queueBlockInfo for a worker with zero or one running ticket; a ticket that stays in the set after its run ended on any path (each place that clears the value today removes that ticket); a data race.
+
+## Scope
+
+1. `internal/executor/dispatcher.go`: a small type runningSet (a mutex and the task IDs in the order they were added) with add, remove, snapshot (a copy), first (the oldest, or the empty text) and len. The field currentTaskID of ProjectWorker becomes a runningSet. The store at the start of a run becomes add; each clear becomes remove of the ticket of that run (read each path of the queue function: where the clear runs with no ticket taken yet, nothing is removed).
+2. The type of the worker status gets the field RunningTaskIDs (the snapshot); its field CurrentTaskID stays and holds first.
+3. GetRunningTaskIDs reads the snapshot of each worker, with the guard it has today. QueuedOrRunningCount counts each running ticket of the set, not one for a busy worker. queueBlockInfo names each running ticket in the order of the set.
+4. No second run: the queue function, the processing flag and ensureWorker stay as they are.
+5. Tests in `internal/executor/dispatcher_test.go`: TestRunningSet_AddRemoveSnapshot (order, a double add, a remove of an absent ID, the snapshot is a copy; run with the race detector from several goroutines); TestWorkerStatus_CurrentTaskIDFirstOfSet; TestDispatcher_GetRunningTaskIDs_TwoOfOneProject (a worker whose set holds two IDs, set by the test); TestQueuedOrRunningCount_CountsEveryRunning (two running and one queued give three). The tests TestDispatcher_GetWorkerStatus, TestDispatcher_GetRunningTaskIDs, TestDispatcher_QueuedOrRunningCount and TestRecoverStaleRunning_SkipsLiveExecution pass unchanged.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'TestRunningSet_|TestWorkerStatus_|TestDispatcher_GetRunningTaskIDs|TestQueuedOrRunningCount_|TestDispatcher_QueuedOrRunningCount|TestDispatcher_GetWorkerStatus|TestRecoverStaleRunning'` passes; paste the output into the PR body.
+- [ ] Make QueuedOrRunningCount add one for a set that is not empty -> TestQueuedOrRunningCount_CountsEveryRunning fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A second run of one project (the worker pool). The config value max_concurrent_runs. The recovery of stale running rows. The dashboard and the gateway.
+
+---
+
 ## Out of Scope
 
 - Lanes by complexity class and trust-tier auto-merge (roadmap milestones after this one).
@@ -205,3 +329,5 @@ go test -race -count=1 ./internal/executor/ -run 'TestRepoCreationLock|TestWorkt
 ## Refs
 
 - P1 → https://github.com/qf-studio/pilot/issues/6804
+- P4 → https://github.com/qf-studio/pilot/issues/6806
+- P5 → https://github.com/qf-studio/pilot/issues/6807
