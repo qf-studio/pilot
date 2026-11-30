@@ -1,7 +1,7 @@
 # Roadmap: Plane integration — it works with a current Plane server, then it is robust, then it routes
 
 **Source plan**: `.agent/tasks/TASK-658-plane-integration-works-with-current-plane.md`
-**Owner**: founder · **Created**: 2026-11-25 · **Status**: 2026-11-26 17:53Z — milestones 1 to 3 are merged (the SDK release v0.39.2 is pinned in Pilot); not in a Pilot release yet; milestone 4 (two founder decisions) is open; no run against a live Plane server yet
+**Owner**: founder · **Created**: 2026-11-25 · **Status**: 2026-11-30 09:24Z — milestones 1 to 3 and the two items of milestone 4 are released (Pilot v2.329.0, on the founder box); the second run after a closed pull request is merged (PR#6780, SDK v0.39.6 pinned), not in a release yet; open: the webhook routing for several projects (no user today), a run against a live Plane server (never made; Plane is off on the founder box)
 **Why**: an outside user ran Pilot with Plane on 2026-11-18 and Pilot took no ticket. The research of 2026-11-25 found the cause and six more gaps.
 
 ## Status Legend
@@ -51,8 +51,9 @@ A user with a current Plane server sets an API key, a workspace, the project IDs
 
 | # | Item | Status | Proposal |
 |---|------|--------|----------|
-| 4.1 | The ticket is set to done at the merge, not when the pull request opens | 📋 decision | At the pull request: keep the state, add the label `pilot-done` only at the merge, and move the ticket to the completed state at the merge. It needs a hook at the merge for tasks that come from Plane, and a trace of the pull request lifecycle for that task family first (the pitfall of PR#4992). |
-| 4.2 | One comment for each event in Plane | 📋 decision | Today three places can write after a success: the task handler (result comment), the SDK poller (pull request comment, with a duplicate guard) and the notifier (pull request link). Proposal: one "started" comment and one result comment that holds the pull request link; the other two writers are removed. Verify the three writers with a fake server before the ticket. |
+| 4.1 | The ticket is set to done at the merge, not when the pull request opens | ✅ decided and released in v2.329.0 (issue 6751 → PR#6760; see TASK-658) | At the pull request: keep the state, add the label `pilot-done` only at the merge, and move the ticket to the completed state at the merge. It needs a hook at the merge for tasks that come from Plane, and a trace of the pull request lifecycle for that task family first (the pitfall of PR#4992). |
+| 4.2 | One comment for each event in Plane | ✅ decided and released in v2.329.0 (see TASK-658) | Today three places can write after a success: the task handler (result comment), the SDK poller (pull request comment, with a duplicate guard) and the notifier (pull request link). Proposal: one "started" comment and one result comment that holds the pull request link; the other two writers are removed. Verify the three writers with a fake server before the ticket. |
+| 4.3 | A pull request that closes with no merge opens the work item for a second run by a person | ✅ merged 11-30 09:24Z ([#6779](https://github.com/qf-studio/pilot/issues/6779) → PR#6780; SDK part studio-sdk#193 → PR#194, v0.39.6); founder decision 11-30 | The done label and the trigger label come off, the processed mark is cleared, one comment says how to run it again (add the trigger label). The work item keeps its state. A second run after a failed run is not part of it. |
 
 ## Not on this roadmap
 
