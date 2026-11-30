@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -119,28 +121,102 @@ func TestNotifyPlaneClosed_NilNotifier(t *testing.T) {
 	}
 }
 
-// TestNotifyPlaneClosed_NotForMergedPR: a merged PR gets the done leg and no
-// close leg — on the external merge path and on autopilot's own merge — and
-// the close leg never runs once the done leg ran for the PR.
-func TestNotifyPlaneClosed_NotForMergedPR(t *testing.T) {
-	t.Run("external merge", func(t *testing.T) {
-		c, prState := newPlaneCloseTestController(t, "plane-proj", "plane-wi")
-		closeNotifier := &fakePlaneCloseNotifier{}
-		doneNotifier := &fakePlaneDoneNotifier{}
-		c.SetPlaneCloseNotifier(closeNotifier)
-		c.SetPlaneDoneNotifier(doneNotifier)
+// newPlaneMergeTestController returns a controller with auto-merge on
+// against a server that accepts the merge of PR 42, and that PR tracked at
+// StageMerging with a Plane link, so ProcessPR runs handleMerging
+// (autopilot's own merge).
+func newPlaneMergeTestController(t *testing.T) (*Controller, *PRState) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/owner/repo/pulls/42/merge" && r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"sha":"mergedSHA","merged":true,"message":"merged"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(server.Close)
 
-		ghPR := &github.PullRequest{Number: 42, State: "closed", Merged: true, HTMLURL: prState.PRURL}
-		if !c.checkExternalMergeOrClose(context.Background(), prState, ghPR) {
-			t.Fatal("checkExternalMergeOrClose did not resolve a merged PR")
-		}
-		if len(doneNotifier.calls) != 1 {
-			t.Errorf("done notifier calls = %d, want 1", len(doneNotifier.calls))
-		}
-		if len(closeNotifier.calls) != 0 {
-			t.Errorf("close notifier calls = %+v, want none for a merged PR", closeNotifier.calls)
-		}
-	})
+	ghClient := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	cfg := DefaultConfig()
+	cfg.Environment = EnvDev
+	cfg.AutoMerge = true
+	c := NewController(cfg, ghClient, nil, "owner", "repo")
+	prState := &PRState{
+		PRNumber:        42,
+		PRURL:           "https://github.com/owner/repo/pull/42",
+		BranchName:      "pilot/PLANE-7",
+		HeadSHA:         "sha42",
+		Stage:           StageMerging,
+		TargetBranch:    "main",
+		CreatedAt:       time.Now(),
+		PlaneProjectID:  "plane-proj",
+		PlaneWorkItemID: "plane-wi",
+	}
+	c.mu.Lock()
+	c.activePRs[42] = prState
+	c.mu.Unlock()
+	return c, prState
+}
+
+// TestNotifyPlaneClosed_NotForMergedPR: a merged PR gets the done leg and no
+// close leg — on the external merge path (checkExternalMergeOrClose) and on
+// autopilot's own merge (handleMerging) — and the close leg never runs once
+// the done leg ran for the PR. The "no done leg wired" subtests leave
+// PlaneDoneNotified false, so the guard in notifyPlaneClosed cannot hide a
+// close-leg call placed after notifyPlaneDone.
+//
+// mutation pin: a notifyPlaneClosed call on a merge path (handleMerging or the merged branch of checkExternalMergeOrClose, before or after notifyPlaneDone) -> this test fails
+func TestNotifyPlaneClosed_NotForMergedPR(t *testing.T) {
+	tests := []struct {
+		name      string
+		autoMerge bool
+		wireDone  bool
+		wantDone  int
+	}{
+		{name: "external merge", wireDone: true, wantDone: 1},
+		{name: "external merge, no done leg wired"},
+		{name: "autopilot merge", autoMerge: true, wireDone: true, wantDone: 1},
+		{name: "autopilot merge, no done leg wired", autoMerge: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var c *Controller
+			var prState *PRState
+			if tt.autoMerge {
+				c, prState = newPlaneMergeTestController(t)
+			} else {
+				c, prState = newPlaneCloseTestController(t, "plane-proj", "plane-wi")
+			}
+			closeNotifier := &fakePlaneCloseNotifier{}
+			c.SetPlaneCloseNotifier(closeNotifier)
+			doneNotifier := &fakePlaneDoneNotifier{}
+			if tt.wireDone {
+				c.SetPlaneDoneNotifier(doneNotifier)
+			}
+
+			if tt.autoMerge {
+				if err := c.ProcessPR(context.Background(), 42, nil); err != nil {
+					t.Fatalf("ProcessPR returned error: %v", err)
+				}
+				if pr, _ := c.GetPRState(42); pr == nil || pr.Stage != StageMerged {
+					t.Fatalf("PR state = %+v, want stage %s", pr, StageMerged)
+				}
+			} else {
+				ghPR := &github.PullRequest{Number: 42, State: "closed", Merged: true, HTMLURL: prState.PRURL}
+				if !c.checkExternalMergeOrClose(context.Background(), prState, ghPR) {
+					t.Fatal("checkExternalMergeOrClose did not resolve a merged PR")
+				}
+			}
+			if len(doneNotifier.calls) != tt.wantDone {
+				t.Errorf("done notifier calls = %d, want %d", len(doneNotifier.calls), tt.wantDone)
+			}
+			if len(closeNotifier.calls) != 0 {
+				t.Errorf("close notifier calls = %+v, want none for a merged PR", closeNotifier.calls)
+			}
+		})
+	}
 
 	t.Run("done leg already ran", func(t *testing.T) {
 		c, prState := newPlaneCloseTestController(t, "plane-proj", "plane-wi")
@@ -154,6 +230,30 @@ func TestNotifyPlaneClosed_NotForMergedPR(t *testing.T) {
 			t.Errorf("close notifier calls = %+v, want none after the done leg ran", closeNotifier.calls)
 		}
 	})
+}
+
+// TestNotifyPlaneClosed_NotForSelfClose: a PR that autopilot closed itself
+// to hand it to a fix issue (self-close marker, markSelfClosed) gets no
+// Plane close leg — the work item keeps pilot-done and its mark, as
+// docs/content/integrations/plane.mdx says.
+//
+// mutation pin: the Plane close leg runs for a close by autopilot that carries a self-close marker -> this test fails
+func TestNotifyPlaneClosed_NotForSelfClose(t *testing.T) {
+	c, prState := newPlaneCloseTestController(t, "plane-proj", "plane-wi")
+	closeNotifier := &fakePlaneCloseNotifier{}
+	c.SetPlaneCloseNotifier(closeNotifier)
+	c.markSelfClosed(prState, 4321)
+
+	ghPR := &github.PullRequest{Number: 42, State: "closed", Merged: false}
+	if !c.checkExternalMergeOrClose(context.Background(), prState, ghPR) {
+		t.Fatal("checkExternalMergeOrClose did not resolve a self-closed PR")
+	}
+	if len(closeNotifier.calls) != 0 {
+		t.Errorf("close notifier calls = %+v, want none for a self-closed PR", closeNotifier.calls)
+	}
+	if _, ok := c.GetPRState(42); ok {
+		t.Error("PR should leave tracking after a self-close")
+	}
 }
 
 // TestNotifyPlaneClosed_ErrorIsWarning: a notifier error is logged as a

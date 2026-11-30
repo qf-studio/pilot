@@ -178,14 +178,16 @@ A work item whose run opens a pull request stays in the `started` group until th
 
 ### Pull Request Closed With No Merge
 
-A pull request that closes with no merge leaves the work item in the `started` group and opens it for a second run. Autopilot sees the close, for a close by autopilot and for a close by hand, and then:
+A pull request that closes with no merge leaves the work item in the `started` group and opens it for a second run. Autopilot sees the close, for a close by hand and for a close by autopilot that does not hand the pull request to a fix issue, and then:
 
 1. takes the `pilot-done` label off the work item,
 2. takes the `pilot_label` (default: `pilot`) off the work item,
 3. clears the mark of the work item in the processed store (see [Crash-Safe Deduplication](#crash-safe-deduplication)),
 4. posts one comment with the link of the pull request that says to add the `pilot_label` again.
 
-A label that the project or the work item does not have is skipped. When the `pilot_label` cannot be taken off, the mark stays and Pilot logs a warning: with the label still on and no mark, the poller would start the second run by itself.
+A label that the project or the work item does not have is skipped. When the `pilot_label` cannot be taken off, the mark stays and Pilot logs a warning: with the label still on and no mark, the poller would start the second run by itself. When the mark cannot be cleared, Pilot posts no comment and logs a warning: with the mark still in the processed store, the poller does not start a second run when the `pilot_label` is added again.
+
+When autopilot closes the pull request itself to hand it to a fix issue (after a CI failure or a review that asks for changes), it does none of these steps: the work item keeps the `pilot-done` label and its mark, and the work goes on in the fix issue.
 
 **To start the second run**, add the `pilot_label` to the work item again. The poller picks it up at the next poll. When autopilot has no state store there is no processed store: the poller keeps its marks in memory only, so the second run starts after the next restart of Pilot, and the comment says so.
 

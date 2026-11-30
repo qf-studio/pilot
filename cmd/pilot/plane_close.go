@@ -47,7 +47,8 @@ func newPlaneCloseNotifier(client planeCloseAPI, workspaceSlug, triggerLabel str
 // NotifyClosedWithoutMerge implements autopilot.PlaneCloseNotifier. In
 // order: the done label comes off, the trigger label comes off, the mark in
 // the store is cleared, and one comment is posted. A label the project or
-// the work item does not have is not an error.
+// the work item does not have is not an error. When the trigger label cannot
+// come off or the mark cannot be cleared, it stops there and posts no comment.
 func (n *planeCloseNotifier) NotifyClosedWithoutMerge(ctx context.Context, projectID, workItemID, prURL string) error {
 	labels, err := n.client.ListLabels(ctx, n.workspaceSlug, projectID)
 	if err != nil {
@@ -72,9 +73,12 @@ func (n *planeCloseNotifier) NotifyClosedWithoutMerge(ctx context.Context, proje
 		}
 	}
 
+	// With the mark still in the store, the poller skips the work item when a
+	// person adds the trigger label again: post no comment that says it runs.
 	if n.store != nil {
 		if err := n.store.Unmark("plane", "", workItemID); err != nil {
 			errs = append(errs, fmt.Errorf("clear the processed mark of Plane work item %s: %w", workItemID, err))
+			return errors.Join(errs...)
 		}
 	}
 

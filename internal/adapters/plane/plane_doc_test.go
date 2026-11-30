@@ -87,3 +87,17 @@ func TestPlaneDocPriorityWarningNamesPinnedSDK(t *testing.T) {
 		t.Error("priority warning still says \"a later release\" without naming when it stops applying")
 	}
 }
+
+// mutation pin: the closed-with-no-merge section says autopilot does the Plane steps for every close by autopilot, with no word on the self-close hand-off to a fix issue -> this test fails
+func TestPlaneDocClosedNoMergeSelfCloseGetsNoSteps(t *testing.T) {
+	sec := planeDocSection(t, readPlaneDoc(t), "### Pull Request Closed With No Merge")
+	if strings.Contains(sec, "for a close by autopilot and for a close by hand") {
+		t.Error("closed-with-no-merge section says every close by autopilot gets the Plane steps; a self-close that hands the PR to a fix issue skips notifyExternalClose (consumeSelfClosedMarker in checkExternalMergeOrClose)")
+	}
+	if !strings.Contains(sec, "a close by autopilot that does not hand the pull request to a fix issue") {
+		t.Error("closed-with-no-merge section does not limit the close by autopilot to one that does not hand the PR to a fix issue")
+	}
+	if !strings.Contains(sec, "the work item keeps the `pilot-done` label and its mark") {
+		t.Error("closed-with-no-merge section does not say that a self-closed PR leaves pilot-done and the mark on the work item")
+	}
+}
