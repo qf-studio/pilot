@@ -3590,7 +3590,8 @@
           "testing"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6788"
+          "https://github.com/qf-studio/pilot/issues/6788",
+          "https://github.com/qf-studio/pilot/pull/6789"
         ]
       }
     },
