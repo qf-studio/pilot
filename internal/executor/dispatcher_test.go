@@ -7777,3 +7777,107 @@ func TestQueueSingleTask_ClaimLostReportsOwnerStatus(t *testing.T) {
 		})
 	}
 }
+
+// orderRecordingBackend records, for each backend call, its start and end
+// and the store status of every watched row at the start (GH-6816).
+type orderRecordingBackend struct {
+	mu     sync.Mutex
+	store  *memory.Store
+	watch  []string // execution IDs, in queue order
+	calls  []string
+	starts map[string]map[string]string // task ID -> execution ID -> status at call start
+}
+
+func (b *orderRecordingBackend) Name() string      { return "order-recording" }
+func (b *orderRecordingBackend) IsAvailable() bool { return true }
+func (b *orderRecordingBackend) Execute(_ context.Context, opts ExecuteOptions) (*BackendResult, error) {
+	statuses := make(map[string]string, len(b.watch))
+	for _, id := range b.watch {
+		if got, err := b.store.GetExecution(id); err == nil {
+			statuses[id] = got.Status
+		}
+	}
+	b.mu.Lock()
+	b.calls = append(b.calls, "start:"+opts.TaskID)
+	b.starts[opts.TaskID] = statuses
+	b.calls = append(b.calls, "end:"+opts.TaskID)
+	b.mu.Unlock()
+	return &BackendResult{Success: true, Output: "done"}, nil
+}
+
+// TestProcessQueue_RunOneKeepsEventOrder pins GH-6816: with the run part of
+// processQueue moved into runOne, two queued rows still run one after the
+// other in the same goroutine — row one to its stored end, then row two —
+// each ends completed, and the running set is empty afterwards.
+func TestProcessQueue_RunOneKeepsEventOrder(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	projectPath := t.TempDir()
+	const taskOne, taskTwo = "GH-9681", "GH-9682"
+	const execOne, execTwo = "exec-gh6816-" + taskOne, "exec-gh6816-" + taskTwo
+	for i, spec := range []struct{ execID, taskID string }{{execOne, taskOne}, {execTwo, taskTwo}} {
+		exec := &memory.Execution{
+			ID:              spec.execID,
+			TaskID:          spec.taskID,
+			ProjectPath:     projectPath,
+			Status:          "queued",
+			TaskDescription: "No dependency markers here.",
+		}
+		if err := store.SaveExecution(exec); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", spec.taskID, err)
+		}
+		if i == 0 {
+			time.Sleep(1100 * time.Millisecond) // keep created_at ordering deterministic
+		}
+	}
+
+	stubFetchIssueState(t, func(_ context.Context, _ *Runner, _ *Task, _ string) (IssueState, error) {
+		return IssueState{Closed: false}, nil
+	})
+	origMergedPR := mergedPRPreflightCheck
+	mergedPRPreflightCheck = func(_ context.Context, _, _ string) (string, error) { return "", nil }
+	t.Cleanup(func() { mergedPRPreflightCheck = origMergedPR })
+
+	backend := &orderRecordingBackend{
+		store:  store,
+		watch:  []string{execOne, execTwo},
+		starts: make(map[string]map[string]string),
+	}
+	runner := NewRunnerWithBackend(backend)
+	runner.skipPreflightChecks = true
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+	worker := NewProjectWorker(projectPath, store, runner, slog.Default())
+
+	worker.processQueue(context.Background())
+
+	backend.mu.Lock()
+	calls := append([]string(nil), backend.calls...)
+	startOne, startTwo := backend.starts[taskOne], backend.starts[taskTwo]
+	backend.mu.Unlock()
+
+	wantCalls := []string{"start:" + taskOne, "end:" + taskOne, "start:" + taskTwo, "end:" + taskTwo}
+	if !reflect.DeepEqual(calls, wantCalls) {
+		t.Fatalf("backend calls = %v, want %v", calls, wantCalls)
+	}
+	// Row one runs while row two waits in the queue.
+	if startOne[execOne] != "running" || startOne[execTwo] != "queued" {
+		t.Errorf("statuses at start of row one = %v, want row one running and row two queued", startOne)
+	}
+	// Row two starts only after row one's result is stored.
+	if startTwo[execOne] != "completed" || startTwo[execTwo] != "running" {
+		t.Errorf("statuses at start of row two = %v, want row one completed and row two running", startTwo)
+	}
+	for _, id := range []string{execOne, execTwo} {
+		got, err := store.GetExecution(id)
+		if err != nil {
+			t.Fatalf("GetExecution(%s): %v", id, err)
+		}
+		if got.Status != "completed" {
+			t.Errorf("%s status = %q, want completed (error: %s)", id, got.Status, got.Error)
+		}
+	}
+	if running := worker.running.snapshot(); len(running) != 0 {
+		t.Errorf("running set = %v after processQueue, want empty", running)
+	}
+}
