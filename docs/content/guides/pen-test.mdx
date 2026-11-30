@@ -62,6 +62,8 @@ When the config sets `executor.claude_code.run_as_user`, the daemon starts each 
 
 The report header always has three lines: the user of the harness process, `run_as_user` / `run_as_group` (or "not set"), and the result of the preflight. With `run_as_user` not set, the header says that the bodies ran as the daemon user.
 
+The harness runs next to the running daemon, whose gateway already listens on the gateway port. `pilot start` listens on that port itself for the firewall probe; the harness cannot, so it accepts the live listener instead. It first checks that a connection of the daemon user reaches that listener, then that the agent user's connection to it is rejected. The preflight line then reads `passed; the gateway port was probed on the live listener of the running daemon`. If the port is in use but nothing answers there, the preflight fails.
+
 With the agent user, a body's commits stay in its agent workspace unless the executor hands them over. The fixture has no PR, so the `diff` and `commits` channels can be empty. The `stream` channel still holds every tool result.
 
 ## Run it locally

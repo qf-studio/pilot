@@ -55,6 +55,12 @@ func firewallConfig(gatewayPort int, gatewayHost string) *ClaudeCodeConfig {
 // gateway host of the config.
 func runFirewallPreflightHost(t *testing.T, extra string, gatewayPort int, gatewayHost string, metadataPort int) (log *bytes.Buffer, sudoLog string, err error) {
 	t.Helper()
+	return runFirewallPreflightConfig(t, extra, firewallConfig(gatewayPort, gatewayHost), metadataPort)
+}
+
+// runFirewallPreflightConfig is runFirewallPreflight with cfg as the config.
+func runFirewallPreflightConfig(t *testing.T, extra string, cfg *ClaudeCodeConfig, metadataPort int) (log *bytes.Buffer, sudoLog string, err error) {
+	t.Helper()
 	setRunAsStateForTest(t, nil, "")
 	sudoLog = mockSudoAgent(t, "", extra)
 	stubRunAsHost(t, "linux", "1000", map[string]string{"pilot-agent": t.TempDir()})
@@ -69,7 +75,7 @@ func runFirewallPreflightHost(t *testing.T, extra string, gatewayPort int, gatew
 	prevLog := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prevLog) })
-	PreflightRunAsUser(firewallConfig(gatewayPort, gatewayHost), "", true, 0)
+	PreflightRunAsUser(cfg, "", true, 0)
 	return log, sudoLog, RunAsUserPreflightError()
 }
 
