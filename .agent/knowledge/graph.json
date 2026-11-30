@@ -1390,6 +1390,11 @@
         "name": "Temp-Directories",
         "aliases": [],
         "domain": "general"
+      },
+      "sudo": {
+        "name": "Sudo",
+        "aliases": [],
+        "domain": "general"
       }
     },
     "tasks": {
@@ -10062,6 +10067,35 @@
         ],
         "created": "2026-11-27",
         "last_validated": "2026-11-27"
+      },
+      "mem-359": {
+        "type": "pitfall",
+        "summary": "Interactive Session Manager sessions on the founder box run as the daemon user, and that user has no general sudo (found 2026-11-30): the session setting Run As is on with the default user ec2-user, and since the agent user set-up of the box (the host script comments out the cloud-init sudo rule) the only sudo rule of that user is to the agent user (pilot-agent). A command of the form 'sudo -iu ec2-user ...' in an interactive session fails with 'user ec2-user is not allowed to execute ... as ec2-user'; the dashboard helper of the laptop (pilot-dash) failed this way and now attaches to the tmux session with no sudo when the session user is already the daemon user. Commands sent with send-command still run as root, so 'sudo -iu ec2-user' works there and the box helper scripts of the sessions are not affected. Before a statement that the daemon or the dashboard is down: read the tmux session list and the board first; here both were up.",
+        "path": "memories/pitfalls/mem-359.md",
+        "confidence": 0.9,
+        "concepts": [
+          "founder-box",
+          "ssm",
+          "dashboard",
+          "agent-isolation",
+          "sudo"
+        ],
+        "created": "2026-11-30",
+        "last_validated": "2026-11-30"
+      },
+      "mem-360": {
+        "type": "learning",
+        "summary": "A Plane work item cannot run a second time in the same daemon process without an SDK change (found 2026-11-30): the SDK poller marks each work item as processed before its run, in a map in memory and in the processed store, and skips a marked item before any label check; a host that builds the poller through the adapter cannot call ClearProcessed. So 'take the done label off and let a person start again' needs two parts: the poller must ask the store for a marked item with no status label (the host can unmark the store), and the host must take the trigger label off too, or the poller starts the second run by itself with no person. The same gap holds for a failed work item whose failed label a person removes. Trace the processed mark before a ticket promises a retry path.",
+        "path": "memories/learnings/mem-360.md",
+        "confidence": 0.9,
+        "concepts": [
+          "plane",
+          "sdk",
+          "poller",
+          "retry"
+        ],
+        "created": "2026-11-30",
+        "last_validated": "2026-11-30"
       }
     }
   },
@@ -15355,7 +15389,8 @@
       "tui-subtask-ghost-rows",
       "stagefailed-conflates-healthy-handoff-with-terminal-failure",
       "mem-285",
-      "mem-309"
+      "mem-309",
+      "mem-359"
     ],
     "dashboard-project-scoping": [
       "TASK-284",
@@ -16390,7 +16425,8 @@
       "poller-labels-in-progress-before-dispatcher-claim-wedge",
       "poller-labels-removed-log-means-never-applied",
       "completed-row-without-live-execution-polled-forever-as-stalled",
-      "linear-sdk-poller-migration-dropped-project-routing"
+      "linear-sdk-poller-migration-dropped-project-routing",
+      "mem-360"
     ],
     "pre-push-gate": [
       "mem-161",
@@ -16459,7 +16495,8 @@
       "mem-286",
       "mem-292",
       "mem-293",
-      "mem-294"
+      "mem-294",
+      "mem-360"
     ],
     "saas": [
       "mem-160",
@@ -16555,7 +16592,8 @@
       "mem-125"
     ],
     "ssm": [
-      "mem-291"
+      "mem-291",
+      "mem-359"
     ],
     "stalled": [
       "mem-171",
@@ -17515,7 +17553,8 @@
     "founder-box": [
       "mem-326",
       "mem-354",
-      "mem-356"
+      "mem-356",
+      "mem-359"
     ],
     "agent-uid-isolation": [
       "mem-339",
@@ -17528,11 +17567,13 @@
     "plane": [
       "mem-352",
       "mem-353",
-      "mem-357"
+      "mem-357",
+      "mem-360"
     ],
     "sdk": [
       "mem-352",
-      "mem-357"
+      "mem-357",
+      "mem-360"
     ],
     "webhook": [
       "mem-353"
@@ -17547,7 +17588,8 @@
       "mem-355"
     ],
     "agent-isolation": [
-      "mem-355"
+      "mem-355",
+      "mem-359"
     ],
     "private-repositories": [
       "mem-355"
@@ -17561,13 +17603,16 @@
     "temp-directories": [
       "mem-356",
       "mem-358"
+    ],
+    "sudo": [
+      "mem-359"
     ]
   },
-  "last_updated": "2026-11-27T18:21:10.441433+00:00",
+  "last_updated": "2026-11-30T08:46:49.259380+00:00",
   "stats": {
-    "total_nodes": 861,
+    "total_nodes": 864,
     "total_edges": 924,
-    "memory_count": 483
+    "memory_count": 485
   },
   "metadata": {
     "last_updated": null
