@@ -1691,3 +1691,132 @@ func TestAgentWorkspaceTipSafeRefusesOddWorkspaces(t *testing.T) {
 		})
 	}
 }
+
+// TestCreateAgentWorkspace_DaemonRepoStepsAreSerial (GH-6810): four creations
+// of one repository at the same time, each with its own manager, run the
+// steps on the daemon's repository one at a time, and each succeeds.
+func TestCreateAgentWorkspace_DaemonRepoStepsAreSerial(t *testing.T) {
+	e := newAgentWorkspaceEnv(t)
+	var mu sync.Mutex
+	inside, maxInside := 0, 0
+	agentWorkspaceCreationSectionHook = func() {
+		mu.Lock()
+		inside++
+		if inside > maxInside {
+			maxInside = inside
+		}
+		mu.Unlock()
+		// Long enough for the other creations to reach the section.
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		inside--
+		mu.Unlock()
+	}
+	t.Cleanup(func() { agentWorkspaceCreationSectionHook = nil })
+
+	const n = 4
+	start := make(chan struct{})
+	errs := make([]error, n)
+	cleanups := make([]func(), n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			m := NewWorktreeManager(e.repo)
+			m.SetBaseBranch("main")
+			<-start
+			task := fmt.Sprintf("GH-%d", 30+i)
+			_, cleanups[i], errs[i] = m.createAgentWorkspace(context.Background(), task, "pilot/"+task, "")
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("creation %d: %v", i, err)
+		}
+		if cleanups[i] != nil {
+			cleanups[i]()
+		}
+	}
+	if maxInside != 1 {
+		t.Errorf("at most %d creations inside the section at the same time, want 1", maxInside)
+	}
+}
+
+// TestCreateAgentWorkspace_ErrorReleasesTheLock (GH-6810): a creation that
+// fails inside the section leaves the creation lock free for the next one.
+func TestCreateAgentWorkspace_ErrorReleasesTheLock(t *testing.T) {
+	e := newAgentWorkspaceEnv(t)
+	entered := false
+	agentWorkspaceCreationSectionHook = func() { entered = true }
+	t.Cleanup(func() { agentWorkspaceCreationSectionHook = nil })
+
+	if _, _, err := NewWorktreeManager(e.repo).createAgentWorkspace(context.Background(), "GH-40", "pilot/GH-40", "refs/heads/no-such-base"); err == nil {
+		t.Fatal("createAgentWorkspace with a base that is not a commit: no error")
+	}
+	if !entered {
+		t.Fatal("the failed creation never entered the section")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, cleanup, err := NewWorktreeManager(e.repo).createAgentWorkspace(context.Background(), "GH-41", "pilot/GH-41", "HEAD")
+		if cleanup != nil {
+			cleanup()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("second creation: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("second creation blocked: the failed creation kept the creation lock")
+	}
+}
+
+// TestCreateAgentWorkspace_LockIsNotHeldAfterReturn (GH-6810): the creation
+// lock of the repository is free when createAgentWorkspace returns, with a
+// workspace or with an error at any step.
+func TestCreateAgentWorkspace_LockIsNotHeldAfterReturn(t *testing.T) {
+	tests := []struct {
+		name    string
+		taskID  string
+		branch  string
+		baseRef string
+		hook    func(t *testing.T, e *agentWorkspaceEnv) func(string)
+		wantErr bool
+	}{
+		{name: "success", taskID: "GH-50", branch: "pilot/GH-50", baseRef: "HEAD"},
+		{name: "refused before the section", taskID: "", branch: "pilot/GH-51", baseRef: "HEAD", wantErr: true},
+		{name: "base is not a commit", taskID: "GH-52", branch: "pilot/GH-52", baseRef: "refs/heads/no-such-base", wantErr: true},
+		{name: "transport fails", taskID: "GH-53", branch: "bad..branch", baseRef: "HEAD", wantErr: true},
+		{name: "check fails", taskID: "GH-54", branch: "pilot/GH-54", baseRef: "HEAD", hook: func(t *testing.T, e *agentWorkspaceEnv) func(string) {
+			return func(ws string) { wsGit(t, ws, "update-ref", "refs/tags/extra", "HEAD") }
+		}, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newAgentWorkspaceEnv(t)
+			if tc.hook != nil {
+				agentWorkspaceAfterTransport = tc.hook(t, e)
+				t.Cleanup(func() { agentWorkspaceAfterTransport = nil })
+			}
+			m := NewWorktreeManager(e.repo)
+			_, cleanup, err := m.createAgentWorkspace(context.Background(), tc.taskID, tc.branch, tc.baseRef)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want an error: %v", err, tc.wantErr)
+			}
+			if !repoCreationLock(e.repo).TryLock() {
+				t.Fatal("the creation lock of the repository is held after createAgentWorkspace returned")
+			}
+			repoCreationLock(e.repo).Unlock()
+			if cleanup != nil {
+				cleanup()
+			}
+		})
+	}
+}

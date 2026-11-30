@@ -71,6 +71,11 @@ const agentWorkspaceStoreScript = `set -C; umask 077; exec cat > "$1"`
 // checks of createAgentWorkspace. Tests only.
 var agentWorkspaceAfterTransport func(wsPath string)
 
+// agentWorkspaceCreationSectionHook is a test seam: when non-nil it is called
+// inside the section of createAgentWorkspace on the daemon's repository (with
+// the repository creation lock held). It is nil in production.
+var agentWorkspaceCreationSectionHook func()
+
 // workspaceProjectID is PROJECT of a workspace name: the first 8 hex
 // characters of the SHA-256 of the canonical path of the daemon's repository.
 func workspaceProjectID(repoPath string) (string, error) {
@@ -175,6 +180,26 @@ func (m *WorktreeManager) createAgentWorkspace(ctx context.Context, taskID, bran
 	if err != nil {
 		return "", nil, err
 	}
+	// GH-6810: the steps on the daemon's repository (the identity, the base
+	// branch, the fetch and its FETCH_HEAD, the SHA, the temporary base ref
+	// and the bundle of the transport, the hard-link check) run under the
+	// creation lock of the repository, so two runs of one repository never
+	// race on a ref lock or read each other's FETCH_HEAD. The removal of a
+	// failed workspace and the steps after the check work only in the clone
+	// and run without it.
+	m.createMu.Lock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			m.createMu.Unlock()
+		}
+	}
+	defer unlock()
+	if agentWorkspaceCreationSectionHook != nil {
+		agentWorkspaceCreationSectionHook()
+	}
+
 	// Before the first git command of the agent user in the workspace.
 	rememberAgentGitIdentity(ctx, project, m.repoPath)
 
@@ -198,13 +223,18 @@ func (m *WorktreeManager) createAgentWorkspace(ctx context.Context, taskID, bran
 	}
 
 	if err := transportWorkspaceBase(ctx, m.repoPath, wsPath, sha, branch, base); err != nil {
+		unlock()
 		remove()
 		return "", nil, err
 	}
 	if agentWorkspaceAfterTransport != nil {
 		agentWorkspaceAfterTransport(wsPath)
 	}
-	if err := verifyAgentWorkspace(ctx, m.repoPath, wsPath, sha, branch, base); err != nil {
+	// The last step on the daemon's repository: hardLinkedObject in the check
+	// reads its object directory (git rev-parse --git-common-dir and a walk).
+	err = verifyAgentWorkspace(ctx, m.repoPath, wsPath, sha, branch, base)
+	unlock()
+	if err != nil {
 		remove()
 		return "", nil, err
 	}
