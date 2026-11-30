@@ -1,6 +1,6 @@
 # TASK-664: Parallel runs — two tickets of one project run at the same time, behind a config value that defaults to one
 
-**Status**: 🚀 **2026-11-30 23:08Z — the gauge pilot_project_inflight_runs merged ([#6830](https://github.com/qf-studio/pilot/issues/6830) → PR#6837) and is reviewed after the merge, no defect. ** Before: 2026-11-30 22:00Z — dispatched: the worker pool ([#6835](https://github.com/qf-studio/pilot/issues/6835)).** Before: 2026-11-30 21:57Z — the function that says whether two tickets can run together (no caller yet) merged ([#6825](https://github.com/qf-studio/pilot/issues/6825) → PR#6833) and is reviewed after the merge, no defect. ** Before: 2026-11-30 21:28Z — the run limit reaches the worker (nothing reads it yet) merged ([#6824](https://github.com/qf-studio/pilot/issues/6824) → PR#6831) and is reviewed after the merge, no defect. ** Before: 2026-11-30 21:03Z — dispatched: the in-flight metric ([#6830](https://github.com/qf-studio/pilot/issues/6830)).** Before: 2026-11-30 20:54Z — the claim of a queued row merged ([#6823](https://github.com/qf-studio/pilot/issues/6823) → PR#6827) and is reviewed after the merge, no defect. ** Before: 2026-11-30 19:25Z — dispatched: the run limit reaches the worker ([#6824](https://github.com/qf-studio/pilot/issues/6824)); the function that says whether two tickets can run together ([#6825](https://github.com/qf-studio/pilot/issues/6825)).** Before: 2026-11-30 19:22Z — dispatched: the claim of a queued row ([#6823](https://github.com/qf-studio/pilot/issues/6823)).** Before: 2026-11-30 19:18Z — the run of one ticket in its own method (a pure move) merged ([#6816](https://github.com/qf-studio/pilot/issues/6816) → PR#6820) and is reviewed after the merge, no defect. ** Before: 2026-11-30 18:34Z — the cleanup of stale worktrees merged ([#6811](https://github.com/qf-studio/pilot/issues/6811) → PR#6819) and is reviewed after the merge, no defect. Phase 1 is complete.** Before: 2026-11-30 18:03Z — the agent workspace takes the creation lock merged ([#6810](https://github.com/qf-studio/pilot/issues/6810) → PR#6817) and is reviewed after the merge, no defect. ** Before: 2026-11-30 17:31Z — dispatched: the run of one ticket in its own method ([#6816](https://github.com/qf-studio/pilot/issues/6816)).** Before: 2026-11-30 17:27Z — the running set of the project worker merged ([#6807](https://github.com/qf-studio/pilot/issues/6807) → PR#6814) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:20Z — the config value max_concurrent_runs (no reader yet) merged ([#6806](https://github.com/qf-studio/pilot/issues/6806) → PR#6809) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
+**Status**: 🚀 **2026-11-30 23:11Z — dispatched: the branch rule of the collision function ([#6839](https://github.com/qf-studio/pilot/issues/6839)).** Before: 2026-11-30 23:08Z — the gauge pilot_project_inflight_runs merged ([#6830](https://github.com/qf-studio/pilot/issues/6830) → PR#6837) and is reviewed after the merge, no defect. ** Before: 2026-11-30 22:00Z — dispatched: the worker pool ([#6835](https://github.com/qf-studio/pilot/issues/6835)).** Before: 2026-11-30 21:57Z — the function that says whether two tickets can run together (no caller yet) merged ([#6825](https://github.com/qf-studio/pilot/issues/6825) → PR#6833) and is reviewed after the merge, no defect. ** Before: 2026-11-30 21:28Z — the run limit reaches the worker (nothing reads it yet) merged ([#6824](https://github.com/qf-studio/pilot/issues/6824) → PR#6831) and is reviewed after the merge, no defect. ** Before: 2026-11-30 21:03Z — dispatched: the in-flight metric ([#6830](https://github.com/qf-studio/pilot/issues/6830)).** Before: 2026-11-30 20:54Z — the claim of a queued row merged ([#6823](https://github.com/qf-studio/pilot/issues/6823) → PR#6827) and is reviewed after the merge, no defect. ** Before: 2026-11-30 19:25Z — dispatched: the run limit reaches the worker ([#6824](https://github.com/qf-studio/pilot/issues/6824)); the function that says whether two tickets can run together ([#6825](https://github.com/qf-studio/pilot/issues/6825)).** Before: 2026-11-30 19:22Z — dispatched: the claim of a queued row ([#6823](https://github.com/qf-studio/pilot/issues/6823)).** Before: 2026-11-30 19:18Z — the run of one ticket in its own method (a pure move) merged ([#6816](https://github.com/qf-studio/pilot/issues/6816) → PR#6820) and is reviewed after the merge, no defect. ** Before: 2026-11-30 18:34Z — the cleanup of stale worktrees merged ([#6811](https://github.com/qf-studio/pilot/issues/6811) → PR#6819) and is reviewed after the merge, no defect. Phase 1 is complete.** Before: 2026-11-30 18:03Z — the agent workspace takes the creation lock merged ([#6810](https://github.com/qf-studio/pilot/issues/6810) → PR#6817) and is reviewed after the merge, no defect. ** Before: 2026-11-30 17:31Z — dispatched: the run of one ticket in its own method ([#6816](https://github.com/qf-studio/pilot/issues/6816)).** Before: 2026-11-30 17:27Z — the running set of the project worker merged ([#6807](https://github.com/qf-studio/pilot/issues/6807) → PR#6814) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:20Z — the config value max_concurrent_runs (no reader yet) merged ([#6806](https://github.com/qf-studio/pilot/issues/6806) → PR#6809) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the tickets), the session (the reads, the box window)
 
@@ -65,13 +65,16 @@ One project can run two tickets at the same time when its config says so. The de
 
 ### Phase 3: Sight before the first window
 - [x] 12. A metric for the runs in flight of each project (#6830)
+- [ ] 14. The collision function lets the default branch of a ticket pass; today its branch rule refuses each production row, so no second run would start (#6839)
 
 ### Phase 4: The window on the box
-- [ ] 13. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 12)
+- [ ] 13. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 12 and 14)
 
 ### Side tracks
 - [ ] The repo primer (a shorter run): its own task document after phase 1
 - [x] Box read 11-30 15:40Z (60 days, read-only): the model process of a run peaks at 287 MB (median), 330 MB (p90), 431 MB (max) — the gate commands are not in that number; the host has 15.8 GB (12.6 GB available) and 4 CPUs; a run beside a run of a different project takes 18.8 min at the median against 17.0 min alone (326 against 378 runs), so the host carries two runs with about 11 % cost; no memory limit shows for two runs, step 8 stays as a safety step
+
+- [x] Estimate on the box 11-30 23:20Z (read-only; a Python copy of the rules of the collision function over the rows of the last 60 days; 294 pairs of a running ticket and the next ticket of its project that waited behind it): with the branch rule as merged, 0 pairs are allowed (each row has TaskBranch set). With the rule of step 14: 61 pairs allowed (20.7 %, a lower bound: each `#N` mention counted as a dependency), 130 refused for a common directory (44.2 %), 74 for a ticket with no `no-decompose` label (25.2 %), 14 for the ID form, 12 for a continuation, 3 for an unknown scope. So about one waiting ticket in five can start at once; the `no-decompose` label on more tickets would raise that
 
 ### Waits for you
 - [ ] The word for the window on the box (step 13): a new kind of box change
@@ -600,6 +603,43 @@ The dashboard and the console. An alert rule. The queue wait histogram. The disp
 
 ---
 
+### LEG P13 — repo: qf-studio/pilot — title: fix(executor): the collision function lets the default branch of a ticket pass — only a branch of a different ticket is a conflict
+
+probe: present qf-studio/pilot func[[:space:]]conflictsWithRunning\(candidate
+probe: present qf-studio/pilot func[[:space:]]soloRunConflict\(e
+probe: present qf-studio/pilot func[[:space:]]mergedPRCheckBranch\(exec
+probe: absent  qf-studio/pilot func[[:space:]]TestConflictsWithRunning_DefaultBranchIsNoConflic[t]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs). The function conflictsWithRunning in `internal/executor/run_conflict.go` says whether a queued ticket can run beside the running tickets of its project. Its helper soloRunConflict refuses a row whose field TaskBranch is not empty, with the reason "a ticket continues an existing branch".
+
+That rule came from a wrong statement in the ticket of this function. The field TaskBranch is set for EACH row: the lifecycle writes task.Branch into it, and the branch of a normal ticket is pilot/ plus its task ID. Measured on a production database on 2026-11-30: 902 of 902 rows of the last 60 days have TaskBranch set. So the function refuses each pair, and a project worker with the run limit 2 would never start a second run.
+
+What the rule must catch: a row whose work lands on the branch of a DIFFERENT ticket (a fix on a borrowed branch, a child of a decomposed ticket on the branch of its parent). The comment of mergedPRCheckBranch in `internal/executor/dispatcher.go` describes both cases. The default branch of a ticket is the text pilot/ plus its task ID.
+
+What must not happen: a row with a branch of a different ticket passes; a row with a continue-branch SHA or an inherited head passes (these two fields stay a conflict as they are).
+
+## Scope
+
+1. `internal/executor/run_conflict.go`, soloRunConflict: the field TaskBranch is a conflict only when it is not empty AND it is not the default branch of the row (pilot/ plus the task ID of the row). The fields ContinueBranchSHA and InheritedHead stay a conflict when not empty. Correct the comment of the rule.
+2. Tests in `internal/executor/run_conflict_test.go`: a new test TestConflictsWithRunning_DefaultBranchIsNoConflict (two rows that can run together, each with its default branch in TaskBranch: no conflict; the same with the branch of a different ticket in the candidate, then in the running row: a conflict with the reason of the branch rule). Change the helper of the table test so that its base rows carry their default branch in TaskBranch, as production rows do; the cases for a task branch use the branch of a different ticket.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestConflictsWithRunning` passes; paste the output into the PR body.
+- [ ] Refuse each row whose TaskBranch is not empty -> TestConflictsWithRunning_DefaultBranchIsNoConflict fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The other rules of the function. The queue function of the worker. The field itself and its writers.
+
+---
+
 ## Out of Scope
 
 - Lanes by complexity class and trust-tier auto-merge (roadmap milestones after this one).
@@ -659,3 +699,4 @@ go test -race -count=1 ./internal/executor/ -run 'TestRepoCreationLock|TestWorkt
 - P9 → https://github.com/qf-studio/pilot/issues/6825
 - P12 → https://github.com/qf-studio/pilot/issues/6830
 - P10 → https://github.com/qf-studio/pilot/issues/6835
+- P13 → https://github.com/qf-studio/pilot/issues/6839
