@@ -172,7 +172,14 @@ func applyKindOverride(rx AcceptanceItem, kind AcceptanceItemKind, answers types
 		if rx.Kind == AcceptanceItemMutation {
 			return rx, false
 		}
+		// GH-6782: the same span rule as the regex path (GH-5617): prefer the
+		// allowlisted spans so a prose span (`--topo-order`) neither runs nor
+		// sends the whole item to "Not verified"; with no allowlisted span,
+		// keep every span so the runner still reports the allowlist reason.
 		cmds := rx.Commands
+		if len(cmds) == 0 {
+			cmds = extractAllowlistedCommandSpans(rx.Text)
+		}
 		if len(cmds) == 0 {
 			cmds = extractInlineCommands(rx.Text)
 		}

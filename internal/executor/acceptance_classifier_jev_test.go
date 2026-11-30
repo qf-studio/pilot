@@ -250,6 +250,54 @@ func TestAcceptanceClassifier_JevMerge(t *testing.T) {
 	}
 }
 
+func TestAcceptanceClassifier_JevPasteOutputPrefersAllowlistedSpans(t *testing.T) {
+	tests := []struct {
+		name     string
+		criteria string
+		wantCmds []string
+	}{
+		{
+			name:     "one allowlisted span and one prose span",
+			criteria: "`go test ./internal/x/` shows the `--topo-order` flag in the output",
+			wantCmds: []string{"go test ./internal/x/"},
+		},
+		{
+			name:     "two allowlisted spans and one prose span keep text order",
+			criteria: "`go build ./...` and then `go vet ./...` print nothing about `--topo-order`",
+			wantCmds: []string{"go build ./...", "go vet ./..."},
+		},
+		{
+			name:     "no allowlisted span keeps every span",
+			criteria: "the log shows `--topo-order` next to `topoSort(x)`",
+			wantCmds: []string{"--topo-order", "topoSort(x)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if rx := ClassifyAcceptanceItem(tt.criteria); rx.Kind != AcceptanceItemOther {
+				t.Fatalf("regex Kind = %q, want %q (the case must exercise the Jev upgrade)", rx.Kind, AcceptanceItemOther)
+			}
+			asker := &fakeAsker{answers: map[string]typesafe.Answer{"kind_1": choice("paste_output", 0.9)}}
+			c := &jevAcceptanceClassifier{asker: asker, minConfidence: 0.8}
+			items, stats := c.Classify(context.Background(), []string{tt.criteria})
+
+			if len(items) != 1 {
+				t.Fatalf("items = %d, want 1", len(items))
+			}
+			got := items[0]
+			if got.Kind != AcceptanceItemPasteOutput {
+				t.Errorf("Kind = %q, want %q", got.Kind, AcceptanceItemPasteOutput)
+			}
+			if stats.Reasons[0] != typesafe.ReasonOverrode {
+				t.Errorf("Reason = %q, want %q", stats.Reasons[0], typesafe.ReasonOverrode)
+			}
+			if strings.Join(got.Commands, "\n") != strings.Join(tt.wantCmds, "\n") || len(got.Commands) != len(tt.wantCmds) {
+				t.Errorf("Commands = %q, want %q", got.Commands, tt.wantCmds)
+			}
+		})
+	}
+}
+
 func TestAcceptanceClassifier_JevAskErrorKeepsRegex(t *testing.T) {
 	asker := &fakeAsker{err: errors.New("typesafe: status 529")}
 	c := &jevAcceptanceClassifier{asker: asker, minConfidence: 0.8}
