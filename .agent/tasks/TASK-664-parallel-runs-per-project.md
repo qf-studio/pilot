@@ -60,7 +60,7 @@ One project can run two tickets at the same time when its config says so. The de
 - [x] 7. A queued row is claimed with one conditional update, so two takers of one row cannot both win (#6823)
 - [ ] 8. The dispatcher learns the run limit of each project from the config; the worker stores it and nothing reads it yet (#6824)
 - [ ] 9. A function says whether a queued ticket can run beside the running tickets of its project; no caller yet (#6825)
-- [ ] 10. The worker starts up to its limit of runs; a second run takes only a ticket that the function of step 9 allows (ticket not written, needs 7, 8, 9)
+- [ ] 10. The worker starts up to its limit of runs; a second run takes only a ticket that the function of step 9 allows (ticket written, waits for 8 and 9)
 - [ ] 11. Stop, pause, the upgrade drain and the status count each run of a worker (ticket not written, needs 10)
 
 ### Phase 3: Sight before the first window
@@ -451,6 +451,65 @@ What must not happen: the function says "no conflict" when it cannot read a fact
 ## Out of scope
 
 Each caller of the function. The queue function. The SDK poller and its hold. A change of the patterns of `internal/executor/scope.go`.
+
+---
+
+### LEG P10 — repo: qf-studio/pilot — title: feat(executor): a project worker with the run limit two runs two tickets at the same time — with the limit one nothing changes
+
+probe: present qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]runOne\(ctx
+probe: present qf-studio/pilot func[[:space:]]\(l[[:space:]]\*ExecutionLifecycle\)[[:space:]]Claim\(execID
+probe: present qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]runLimit\(
+probe: present qf-studio/pilot func[[:space:]]conflictsWithRunning\(candidate
+probe: absent  qf-studio/pilot func[[:space:]]TestProcessQueue_TwoSlots_RunsTwoAtTheSameTim[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 10). The parts are in place: the queue function processQueue of ProjectWorker in `internal/executor/dispatcher.go` has a scheduling part (the checks that skip or hold a row, then the claim of the row with lifecycle.Claim) and calls the method runOne for the run of the claimed row; the worker knows its limit (runLimit: 1 or 2); the function conflictsWithRunning says whether a queued row can run beside the running rows; the worker keeps its running tickets in a set. Today processQueue calls runOne and waits for it, so one ticket runs at a time.
+
+This ticket lets a worker with the limit 2 start a second runOne while the first runs. No project has the limit 2 until an operator sets max_concurrent_runs, so production does not change with this ticket alone.
+
+Rules of the design (each one is a requirement):
+
+- With the limit 1 the code path is the path of today: processQueue calls runOne in its own goroutine and waits for it; the order of the store writes and events of each test of today is the same.
+- The scheduling part stays in one goroutine (the goroutine of processQueue). Its local maps (the rows held in this cycle, the rows whose transition failed) are never read or written from a run goroutine. Only runOne runs in a second goroutine.
+- With the limit 2, after a row is claimed and its start is recorded, processQueue starts runOne for it in a new goroutine and goes on to the next pick while fewer runs than the limit are in flight.
+- A pick while a run is in flight asks conflictsWithRunning with the candidate row and the rows in flight. A row with a conflict is left queued for this pass (it is not held, not failed, not changed) and the next row is looked at; write one Debug line with the reason.
+- When the limit is reached, or no queued row can start, and a run is in flight, processQueue waits for the first of: a run that ended, a new signal of the worker, the stop signal, the end of the context. After a run that ended or a new signal it looks at the queue again.
+- The result of runOne comes back to the scheduling goroutine over a channel. When it is true (the normal end), the scheduling goroutine clears its two maps, as the loop does today after runOne returns true.
+- processQueue returns only when no run is in flight. After the stop signal or the end of the context it starts no new run and waits for the runs in flight (their context is the context of the worker).
+- The admission pause is checked before each start of a run, also the second one. With the pause on and a run in flight, processQueue starts no new run and waits for the run in flight before it returns.
+- Each run goroutine recovers a panic of runOne: it logs it with the task ID, removes the ticket from the running set, and reports an end that is not normal to the scheduling goroutine. The slot is free again. (The row stays running and the recovery of stale rows handles it, as after a panic today.) The deferred cleanup of the worktree inside the run still runs during the panic.
+- No ticket runs two times: the claim decides; a row in flight is never picked again in the same pass.
+
+What must not happen: a data race on the maps of the scheduling part; a worker that returns from processQueue while a run is in flight; a second run that starts beside a row that conflictsWithRunning refuses; a changed behaviour of a worker with the limit 1.
+
+## Scope
+
+1. `internal/executor/dispatcher.go`: processQueue as the rules say. Keep the rows in flight in a local map of the scheduling goroutine (task ID to row), filled at the start of a run and emptied when its result arrives.
+2. Tests in `internal/executor/dispatcher_test.go`, with the fake backends of the dispatcher tests that block until the test releases them (the tests of the admission pause use one):
+   - TestProcessQueue_LimitOneStaysSerial (two queued rows, the limit 1: the second backend call starts only after the first ended).
+   - TestProcessQueue_TwoSlots_RunsTwoAtTheSameTime (the limit 2, two rows that can run together: both backend calls are in progress at the same time; both rows end completed; the running set is empty at the end).
+   - TestProcessQueue_TwoSlots_ConflictingRowWaits (the limit 2, the second row has a conflict: it starts only after the first ended, and it does run in the same call of processQueue).
+   - TestProcessQueue_TwoSlots_ThirdRowStartsWhenASlotIsFree (three rows that can run together: never more than two in progress; each one runs once).
+   - TestProcessQueue_TwoSlots_ReturnsOnlyWhenNoRunIsInFlight (the stop signal while two runs are in progress: processQueue returns after both ended).
+   - TestProcessQueue_TwoSlots_AdmissionPauseBlocksTheSecondStart.
+   - TestProcessQueue_TwoSlots_PanicFreesTheSlot (the first backend call panics: the process does not die, the ticket leaves the running set, the second row runs).
+   Each test runs with the race detector.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestProcessQueue` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestDispatcher` passes; paste the output into the PR body.
+- [ ] Start the second run with no call of conflictsWithRunning -> TestProcessQueue_TwoSlots_ConflictingRowWaits fails
+- [ ] Return from processQueue after the stop signal with no wait for the runs in flight -> TestProcessQueue_TwoSlots_ReturnsOnlyWhenNoRunIsInFlight fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The functions of the Dispatcher for stop, pause and the upgrade drain, and the status (the next ticket). A metric. A limit above 2. A change of the limit of a worker that runs. The config and its validation. The recovery of stale rows.
 
 ---
 
