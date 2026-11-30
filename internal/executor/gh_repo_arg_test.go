@@ -543,15 +543,21 @@ func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 		e := newHandOverPushEnv(t)
 		writeWorkspaceGraph(t, e.ws)
 		mockSudoSlow(t, "0.04")
+		logs := captureLog(t)
 		path := filepath.Join(e.ws, graphJSONRelPath)
 
+		// The cancel comes after the third good read, not after a time: the
+		// time of one read is the time of the machine.
+		const goodBeforeCancel = 3
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		time.AfterFunc(500*time.Millisecond, cancel)
 		var reads memoryGraphReads
 		var err error
 		good := 0
-		for i := 0; i < 1000; i++ {
+		for i := 0; i < 2*goodBeforeCancel; i++ {
+			if good == goodBeforeCancel {
+				cancel()
+			}
 			var raw []byte
 			if raw, err = readMemoryGraphFile(ctx, &reads, path); err != nil {
 				break
@@ -561,11 +567,20 @@ func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 			}
 			good++
 		}
-		if !errors.Is(err, context.Canceled) || os.IsNotExist(err) {
-			t.Errorf("reads after the cancel = %v, want context.Canceled", err)
+		if good != goodBeforeCancel {
+			t.Errorf("good reads before the cancel = %d, want %d", good, goodBeforeCancel)
 		}
-		if good == 0 || good >= 1000 {
-			t.Errorf("good reads before the cancel = %d, want some and not all", good)
+		if !errors.Is(err, context.Canceled) || os.IsNotExist(err) {
+			t.Errorf("read after the cancel = %v, want context.Canceled", err)
+		}
+		reads.mu.Lock()
+		used := reads.used
+		reads.mu.Unlock()
+		if used != 0 {
+			t.Errorf("read budget used = %s after good reads and a cancel, want none", used)
+		}
+		if w := logLines(logs.String(), "WARN", budgetWarn); len(w) != 0 {
+			t.Errorf("budget Warn lines %q after a cancel, want none", w)
 		}
 	})
 }
