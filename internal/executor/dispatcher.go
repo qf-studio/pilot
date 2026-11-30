@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -3254,7 +3255,7 @@ func (d *Dispatcher) recordInheritedHead(ctx context.Context, task *Task, execID
 }
 
 // queueBlockInfo reports whether the project's worker is currently busy
-// processing another task and, if so, which task is blocking and what
+// processing another task and, if so, which tasks are blocking and what
 // position (1-indexed, tail of the FIFO queue) the newly-saved row holds.
 // GH-3732.
 func (d *Dispatcher) queueBlockInfo(projectPath string) (blockedBy string, position int, busy bool) {
@@ -3269,7 +3270,8 @@ func (d *Dispatcher) queueBlockInfo(projectPath string) (blockedBy string, posit
 	if !status.IsProcessing {
 		return "", 0, false
 	}
-	return status.CurrentTaskID, status.QueuedCount, true
+	// GH-6807: name every running task, oldest first.
+	return strings.Join(status.RunningTaskIDs, ", "), status.QueuedCount, true
 }
 
 // ensureWorker creates a worker for the project if it doesn't exist and starts it.
@@ -3362,17 +3364,13 @@ func (d *Dispatcher) GetRunningTaskIDs() []string {
 
 	var ids []string
 	for _, worker := range d.workers {
-		// Read currentTaskID/processing directly instead of worker.Status(),
+		// Read the running set/processing directly instead of worker.Status(),
 		// which also queries the store for QueuedCount — unneeded here and
 		// this can be called on every sweep tick.
 		if !worker.processing.Load() {
 			continue
 		}
-		if v := worker.currentTaskID.Load(); v != nil {
-			if taskID, ok := v.(string); ok && taskID != "" {
-				ids = append(ids, taskID)
-			}
-		}
+		ids = append(ids, worker.running.snapshot()...)
 	}
 	return ids
 }
@@ -3423,7 +3421,9 @@ func (d *Dispatcher) QueuedOrRunningCount(projectPath string) int {
 	status := worker.Status()
 	count := status.QueuedCount
 	if status.IsProcessing {
-		count++
+		// GH-6807: each running task counts. A worker that is processing
+		// but has not picked its task yet still counts one, as before.
+		count += max(1, len(status.RunningTaskIDs))
 	}
 	return count
 }
@@ -3618,25 +3618,83 @@ func (d *Dispatcher) WaitForExecution(ctx context.Context, execID string, pollIn
 
 // WorkerStatus represents the current state of a project worker.
 type WorkerStatus struct {
-	ProjectPath   string
-	IsProcessing  bool
+	ProjectPath  string
+	IsProcessing bool
+	// CurrentTaskID is the oldest entry of RunningTaskIDs, or "" (GH-6807).
 	CurrentTaskID string
-	QueuedCount   int
+	// RunningTaskIDs holds the tasks the worker runs now, oldest first.
+	RunningTaskIDs []string
+	QueuedCount    int
+}
+
+// runningSet holds the task IDs a ProjectWorker runs now, in the order they
+// were added (GH-6807, TASK-664). Today a worker runs one task at a time, so
+// it holds zero or one ID; the set is the storage a second run needs.
+type runningSet struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+// add appends id; an empty id or one already present is ignored.
+func (s *runningSet) add(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.ids, id) {
+		s.ids = append(s.ids, id)
+	}
+}
+
+// remove drops id; an absent id is ignored.
+func (s *runningSet) remove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := slices.Index(s.ids, id); i >= 0 {
+		s.ids = slices.Delete(s.ids, i, i+1)
+	}
+}
+
+// snapshot returns a copy of the IDs, oldest first, or nil when empty.
+func (s *runningSet) snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ids) == 0 {
+		return nil
+	}
+	return slices.Clone(s.ids)
+}
+
+// first returns the oldest ID, or "".
+func (s *runningSet) first() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ids) == 0 {
+		return ""
+	}
+	return s.ids[0]
+}
+
+func (s *runningSet) len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.ids)
 }
 
 // ProjectWorker processes tasks for a single project serially.
 // Only one task runs at a time per project to prevent git conflicts.
 type ProjectWorker struct {
-	projectPath   string
-	store         *memory.Store
-	lifecycle     *ExecutionLifecycle
-	runner        *Runner
-	log           *slog.Logger
-	signal        chan struct{}
-	processing    atomic.Bool
-	currentTaskID atomic.Value // stores string
-	stopCh        chan struct{}
-	mu            sync.Mutex
+	projectPath string
+	store       *memory.Store
+	lifecycle   *ExecutionLifecycle
+	runner      *Runner
+	log         *slog.Logger
+	signal      chan struct{}
+	processing  atomic.Bool
+	running     runningSet
+	stopCh      chan struct{}
+	mu          sync.Mutex
 
 	// admissionPaused is shared with the owning Dispatcher (see
 	// Dispatcher.admissionPaused / ensureWorker). nil for a ProjectWorker
@@ -3778,8 +3836,9 @@ func (w *ProjectWorker) dropBillingCredential(execID string) {
 // Status returns the current worker status.
 func (w *ProjectWorker) Status() WorkerStatus {
 	taskID := ""
-	if v := w.currentTaskID.Load(); v != nil {
-		taskID = v.(string)
+	running := w.running.snapshot()
+	if len(running) > 0 {
+		taskID = running[0]
 	}
 
 	// Get queue count
@@ -3789,10 +3848,11 @@ func (w *ProjectWorker) Status() WorkerStatus {
 	}
 
 	return WorkerStatus{
-		ProjectPath:   w.projectPath,
-		IsProcessing:  w.processing.Load(),
-		CurrentTaskID: taskID,
-		QueuedCount:   queuedCount,
+		ProjectPath:    w.projectPath,
+		IsProcessing:   w.processing.Load(),
+		CurrentTaskID:  taskID,
+		RunningTaskIDs: running,
+		QueuedCount:    queuedCount,
 	}
 }
 
@@ -3883,7 +3943,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		if exec == nil {
 			return // Queue empty, or only held tasks remain
 		}
-		w.currentTaskID.Store(exec.TaskID)
+		w.running.add(exec.TaskID)
 
 		// GH-6326: name only held tasks whose rows are still queued.
 		heldTaskIDs := make([]string, 0, len(heldThisCycle))
@@ -3928,7 +3988,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 			w.recordExecutionEvent(exec.ID, memory.StageCompleted, "terminal-success ledger guard: task already completed")
 			w.runner.EmitProgress(exec.TaskID, "Completed", 100, "already completed per execution ledger")
 			w.dropBillingCredential(exec.ID)
-			w.currentTaskID.Store("")
+			w.running.remove(exec.TaskID)
 			continue
 		} else if allShipped, childIDs, evidence, cErr := decomposedChildrenAllComplete(w.store, exec.TaskID, w.projectPath, w.log); cErr != nil {
 			w.log.Warn("Failed to check cross-task-id dispatch guard before pickup",
@@ -3963,7 +4023,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 			w.recordExecutionEvent(exec.ID, memory.StageCompleted, fmt.Sprintf("cross-task-id dispatch guard: children already completed (%s)", strings.Join(childIDs, ", ")))
 			w.runner.EmitProgress(exec.TaskID, "Completed", 100, "already completed via decomposed children (cross-task-id guard)")
 			w.dropBillingCredential(exec.ID)
-			w.currentTaskID.Store("")
+			w.running.remove(exec.TaskID)
 			continue
 		}
 
@@ -4054,7 +4114,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 						slog.String("execution_id", exec.ID), slog.Any("error", clrErr))
 				}
 				w.dropBillingCredential(exec.ID)
-				w.currentTaskID.Store("")
+				w.running.remove(exec.TaskID)
 				continue
 			} else {
 				// GH-5193: prefer the live body just fetched above over the
@@ -4145,7 +4205,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 					}
 					w.runner.EmitProgress(exec.TaskID, "NeedsHuman", 100, escDetail)
 					w.dropBillingCredential(exec.ID)
-					w.currentTaskID.Store("")
+					w.running.remove(exec.TaskID)
 					// Unlike the not-yet-escalated case below, the row is now
 					// parked (no longer queued/pending) — continue so THIS
 					// tick's loop advances to the next queued row (for this
@@ -4155,7 +4215,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 					continue
 				}
 
-				w.currentTaskID.Store("")
+				w.running.remove(exec.TaskID)
 				// Not yet escalated: the row stays queued/pending unchanged,
 				// so GetQueuedTasksForProject would hand back this exact same
 				// row again immediately. GH-5572: remember it for the rest of
@@ -4213,6 +4273,9 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 			// GH-6026: the row stays queued, so the sweep would keep its key.
 			w.dropBillingCredential(exec.ID)
 			transitionFailed[exec.ID] = struct{}{}
+			// GH-6807: the old single value was overwritten by the next pick;
+			// a set must drop the ID or it stays listed as running.
+			w.running.remove(exec.TaskID)
 			continue
 		}
 
@@ -4252,7 +4315,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 					if mergedNum, numOK := extractPRNumberFromURL(mergedURL); numOK && mergedNum == fromPR {
 						w.supersedeMergedOriginBorrow(ctx, exec, task, fromPR, mergedURL)
 						w.dropBillingCredential(exec.ID)
-						w.currentTaskID.Store("")
+						w.running.remove(exec.TaskID)
 						continue
 					}
 				}
@@ -4266,7 +4329,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 				w.runner.recordExternalMerge(exec.ProjectPath, mergedURL)
 				w.runner.EmitProgress(exec.TaskID, "Completed", 100, "work already merged: "+mergedURL)
 				w.dropBillingCredential(exec.ID)
-				w.currentTaskID.Store("")
+				w.running.remove(exec.TaskID)
 				continue
 			}
 		}
@@ -4295,7 +4358,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 				if w.runner.monitor != nil {
 					w.runner.monitor.Fail(exec.TaskID, credErr.Error())
 				}
-				w.currentTaskID.Store("")
+				w.running.remove(exec.TaskID)
 				continue
 			}
 			billingCred = cred
@@ -4431,7 +4494,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 			}
 		}
 
-		w.currentTaskID.Store("")
+		w.running.remove(exec.TaskID)
 
 		// GH-6326: a run has completed and its result is stored. Forget the
 		// held rows and failed transitions so the next pick checks them once

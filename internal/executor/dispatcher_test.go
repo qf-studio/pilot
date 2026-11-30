@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -308,7 +309,7 @@ func TestDispatcher_GetRunningTaskIDs(t *testing.T) {
 
 	liveWorker := NewProjectWorker("/proj-live", store, runner, log)
 	liveWorker.processing.Store(true)
-	liveWorker.currentTaskID.Store("GH-4412")
+	liveWorker.running.add("GH-4412")
 	dispatcher.mu.Lock()
 	dispatcher.workers["/proj-live"] = liveWorker
 	dispatcher.mu.Unlock()
@@ -361,7 +362,7 @@ func TestDispatcher_QueuedOrRunningCount(t *testing.T) {
 	// Worker actively processing, still no queued tasks: 1.
 	liveWorker := NewProjectWorker("/proj-live", store, runner, log)
 	liveWorker.processing.Store(true)
-	liveWorker.currentTaskID.Store("GH-4454")
+	liveWorker.running.add("GH-4454")
 	dispatcher.mu.Lock()
 	dispatcher.workers["/proj-live"] = liveWorker
 	dispatcher.mu.Unlock()
@@ -400,6 +401,165 @@ func TestDispatcher_QueuedOrRunningCount(t *testing.T) {
 	queuedWorker.processing.Store(true)
 	if got := dispatcher.QueuedOrRunningCount("/proj-queued"); got != 3 {
 		t.Errorf("expected 3 for a worker with 2 queued tasks and processing, got %d", got)
+	}
+}
+
+// TestRunningSet_AddRemoveSnapshot pins the storage of a worker's running
+// tasks (GH-6807): insertion order, a double add, a remove of an absent ID,
+// and a snapshot that is a copy. Run with -race: several goroutines use the
+// set at once.
+func TestRunningSet_AddRemoveSnapshot(t *testing.T) {
+	var s runningSet
+	if got := s.snapshot(); got != nil {
+		t.Errorf("empty snapshot = %v, want nil", got)
+	}
+	if got := s.first(); got != "" {
+		t.Errorf("empty first = %q, want \"\"", got)
+	}
+
+	s.add("GH-1")
+	s.add("GH-2")
+	s.add("GH-1") // double add keeps one entry in its first place
+	s.add("")     // empty ID is ignored
+	if got, want := s.snapshot(), []string{"GH-1", "GH-2"}; !slices.Equal(got, want) {
+		t.Errorf("snapshot = %v, want %v", got, want)
+	}
+	if got := s.len(); got != 2 {
+		t.Errorf("len = %d, want 2", got)
+	}
+	if got := s.first(); got != "GH-1" {
+		t.Errorf("first = %q, want GH-1", got)
+	}
+
+	s.remove("GH-404") // absent: no change
+	if got := s.len(); got != 2 {
+		t.Errorf("len after absent remove = %d, want 2", got)
+	}
+
+	snap := s.snapshot()
+	snap[0] = "MUTATED"
+	if got := s.first(); got != "GH-1" {
+		t.Errorf("first after snapshot write = %q, want GH-1 (snapshot must be a copy)", got)
+	}
+
+	s.remove("GH-1")
+	if got, want := s.snapshot(), []string{"GH-2"}; !slices.Equal(got, want) {
+		t.Errorf("snapshot after remove = %v, want %v", got, want)
+	}
+	if got := s.first(); got != "GH-2" {
+		t.Errorf("first after remove = %q, want GH-2", got)
+	}
+	s.remove("GH-2")
+	if got := s.len(); got != 0 {
+		t.Errorf("len after removing all = %d, want 0", got)
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			id := fmt.Sprintf("GH-%d", g)
+			for i := 0; i < 100; i++ {
+				s.add(id)
+				_ = s.snapshot()
+				_ = s.first()
+				_ = s.len()
+				s.remove(id)
+			}
+		}(g)
+	}
+	wg.Wait()
+	if got := s.len(); got != 0 {
+		t.Errorf("len after concurrent add/remove pairs = %d, want 0 (%v)", got, s.snapshot())
+	}
+}
+
+// TestWorkerStatus_CurrentTaskIDFirstOfSet pins that Status keeps
+// CurrentTaskID as the oldest running task and lists every running task in
+// RunningTaskIDs (GH-6807).
+func TestWorkerStatus_CurrentTaskIDFirstOfSet(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	w := NewProjectWorker("/proj-status", store, NewRunner(), slog.Default())
+	if st := w.Status(); st.CurrentTaskID != "" || st.RunningTaskIDs != nil {
+		t.Errorf("idle status = %q / %v, want \"\" / nil", st.CurrentTaskID, st.RunningTaskIDs)
+	}
+
+	w.running.add("GH-10")
+	st := w.Status()
+	if st.CurrentTaskID != "GH-10" || !slices.Equal(st.RunningTaskIDs, []string{"GH-10"}) {
+		t.Errorf("one run: status = %q / %v, want GH-10 / [GH-10]", st.CurrentTaskID, st.RunningTaskIDs)
+	}
+
+	w.running.add("GH-11")
+	st = w.Status()
+	if st.CurrentTaskID != "GH-10" || !slices.Equal(st.RunningTaskIDs, []string{"GH-10", "GH-11"}) {
+		t.Errorf("two runs: status = %q / %v, want GH-10 / [GH-10 GH-11]", st.CurrentTaskID, st.RunningTaskIDs)
+	}
+
+	w.running.remove("GH-10")
+	if st = w.Status(); st.CurrentTaskID != "GH-11" {
+		t.Errorf("after the oldest ends: CurrentTaskID = %q, want GH-11", st.CurrentTaskID)
+	}
+}
+
+// TestDispatcher_GetRunningTaskIDs_TwoOfOneProject pins that every running
+// task of one worker is reported, in the order of its set (GH-6807).
+func TestDispatcher_GetRunningTaskIDs_TwoOfOneProject(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	dispatcher := NewDispatcher(store, NewRunner(), nil)
+	w := NewProjectWorker("/proj-two", store, NewRunner(), slog.Default())
+	w.processing.Store(true)
+	w.running.add("GH-20")
+	w.running.add("GH-21")
+	dispatcher.mu.Lock()
+	dispatcher.workers["/proj-two"] = w
+	dispatcher.mu.Unlock()
+
+	if got, want := dispatcher.GetRunningTaskIDs(), []string{"GH-20", "GH-21"}; !slices.Equal(got, want) {
+		t.Errorf("GetRunningTaskIDs = %v, want %v", got, want)
+	}
+
+	// The guard of today: a worker that is not processing reports nothing.
+	w.processing.Store(false)
+	if got := dispatcher.GetRunningTaskIDs(); len(got) != 0 {
+		t.Errorf("GetRunningTaskIDs of an idle worker = %v, want none", got)
+	}
+}
+
+// TestQueuedOrRunningCount_CountsEveryRunning pins that each running task of
+// a worker counts, not one for a busy worker (GH-6807): two running and one
+// queued give three.
+func TestQueuedOrRunningCount_CountsEveryRunning(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	const projectPath = "/proj-count-two"
+	if err := store.SaveExecution(&memory.Execution{
+		ID:          "TEST-COUNT-QUEUED",
+		TaskID:      "TEST-COUNT-QUEUED",
+		ProjectPath: projectPath,
+		Status:      "queued",
+		CreatedAt:   time.Now(),
+	}); err != nil {
+		t.Fatalf("save queued execution: %v", err)
+	}
+
+	dispatcher := NewDispatcher(store, NewRunner(), nil)
+	w := NewProjectWorker(projectPath, store, NewRunner(), slog.Default())
+	w.processing.Store(true)
+	w.running.add("GH-30")
+	w.running.add("GH-31")
+	dispatcher.mu.Lock()
+	dispatcher.workers[projectPath] = w
+	dispatcher.mu.Unlock()
+
+	if got := dispatcher.QueuedOrRunningCount(projectPath); got != 3 {
+		t.Errorf("QueuedOrRunningCount = %d, want 3 (two running, one queued)", got)
 	}
 }
 
@@ -6041,7 +6201,7 @@ func TestDispatcher_QueueSingleTask_BlockLogging(t *testing.T) {
 				// racing a real worker.
 				worker := NewProjectWorker(projectPath, store, runner, dispatcher.log)
 				worker.processing.Store(true)
-				worker.currentTaskID.Store(tc.blockedTaskID)
+				worker.running.add(tc.blockedTaskID)
 				dispatcher.mu.Lock()
 				dispatcher.workers[projectPath] = worker
 				dispatcher.mu.Unlock()
