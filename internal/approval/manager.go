@@ -22,7 +22,8 @@ type Manager struct {
 	pending       map[string]*pendingRequest
 	cancelled     map[string]struct{} // request IDs cancelled by Cancel; later decisions are ignored (GH-6131)
 	ruleEvaluator *RuleEvaluator
-	stateWriter   PRStateWriter // optional; persists decisions for async dispatch
+	stateWriter   PRStateWriter        // optional; persists decisions for async dispatch
+	pendingStore  PendingApprovalStore // optional; persists the pending-approval row before the send (GH-6788)
 	mu            sync.RWMutex
 	log           *slog.Logger
 }
@@ -284,6 +285,33 @@ func (m *Manager) WithStateWriter(w PRStateWriter) *Manager {
 	return m
 }
 
+// WithPendingStore attaches the pending-approval store so SubmitApprovalRequest
+// writes the request's row before the handler sends the message (GH-6788).
+// Returns m to allow builder-style chaining.
+func (m *Manager) WithPendingStore(store PendingApprovalStore) *Manager {
+	m.pendingStore = store
+	return m
+}
+
+// pendingApprovalRow builds the persisted row of req. Every field comes from
+// the request, none from the sent message, so the row can be written before
+// the send.
+func pendingApprovalRow(req *Request) *memory.PendingApproval {
+	return &memory.PendingApproval{
+		ID:               req.ID,
+		TaskID:           req.TaskID,
+		Stage:            string(req.Stage),
+		Title:            req.Title,
+		Description:      req.Description,
+		Metadata:         req.Metadata,
+		Approvers:        req.Approvers,
+		PreferredChannel: req.PreferredChannel,
+		Project:          req.Project,
+		CreatedAt:        req.CreatedAt,
+		ExpiresAt:        req.ExpiresAt,
+	}
+}
+
 // SubmitApprovalRequest dispatches an approval request without blocking.
 // It sends the request through the appropriate handler and returns the
 // request ID immediately. The decision is later recorded via RecordDecision
@@ -401,11 +429,31 @@ func (m *Manager) SubmitApprovalRequest(ctx context.Context, req *Request) (stri
 			req.Stage, registered)
 	}
 
+	// GH-6788: write the pending-approval row before the send, so a crash
+	// between the send and the write can't leave a live message that no
+	// restarted daemon rehydrates. The console handler is skipped: its row is
+	// the request itself, it inserts it and fails on an insert error.
+	persisted := false
+	if m.pendingStore != nil && handler.Name() != consoleChannelName {
+		if err := m.pendingStore.InsertPendingApproval(pendingApprovalRow(req)); err != nil {
+			m.log.Warn("failed to persist pending approval",
+				slog.String("request_id", req.ID), slog.Any("error", err))
+		} else {
+			persisted = true
+		}
+	}
+
 	dispatchCtx, cancel := context.WithTimeout(context.Background(), timeout)
 
 	responseCh, err := handler.SendApprovalRequest(dispatchCtx, req)
 	if err != nil {
 		cancel()
+		if persisted {
+			if derr := m.pendingStore.DeletePendingApproval(req.ID); derr != nil {
+				m.log.Warn("failed to delete pending approval after failed send",
+					slog.String("request_id", req.ID), slog.Any("error", derr))
+			}
+		}
 		return "", fmt.Errorf("failed to send approval request: %w", err)
 	}
 

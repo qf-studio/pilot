@@ -1190,6 +1190,11 @@ Examples:
 
 				// Create approval manager for autopilot
 				approvalMgr = approval.NewManager(cfg.Approval)
+				// GH-6788: the manager writes the pending-approval row before
+				// the handler sends the message.
+				if gwStore != nil {
+					approvalMgr.WithPendingStore(gwStore)
+				}
 
 				// Register Telegram approval handler if enabled
 				if cfg.Adapters.Telegram != nil && cfg.Adapters.Telegram.Enabled && cfg.Adapters.Telegram.BotToken != "" &&
@@ -3070,6 +3075,12 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 				_ = store.Close()
 			}
 		}()
+	}
+
+	// GH-6788: the manager writes the pending-approval row before the handler
+	// sends the message; the handlers keep the store for Rehydrate and deletes.
+	if store != nil {
+		approvalMgr.WithPendingStore(store)
 	}
 
 	// Attach persistence store and rehydrate pending approvals after restart.

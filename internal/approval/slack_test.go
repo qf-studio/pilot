@@ -172,7 +172,7 @@ func TestSlackHandler_SendApprovalRequest_RehydrateDestinationParity(t *testing.
 		ExpiresAt:        time.Now().Add(time.Hour),
 	}
 
-	if _, err := sendHandler.SendApprovalRequest(context.Background(), req); err != nil {
+	if _, err := sendWithRow(context.Background(), store, sendHandler, req); err != nil {
 		t.Fatalf("SendApprovalRequest: unexpected error: %v", err)
 	}
 	if sendClient.lastMessage == nil {
@@ -181,7 +181,7 @@ func TestSlackHandler_SendApprovalRequest_RehydrateDestinationParity(t *testing.
 	sentChannel := sendClient.lastMessage.Channel
 
 	// Simulate a restart: a fresh handler (same configured default channel)
-	// rehydrating the row that was just persisted by SendApprovalRequest.
+	// rehydrating the row that was persisted before SendApprovalRequest.
 	rehydrateClient := &mockSlackClient{}
 	rehydrateHandler := NewSlackHandler(rehydrateClient, "#default-approvals").WithStore(store)
 	if err := rehydrateHandler.Rehydrate(context.Background()); err != nil {
@@ -223,7 +223,7 @@ func TestSlackHandler_SendApprovalRequest_RehydrateDestinationParity_ApproverOnl
 		ExpiresAt:        time.Now().Add(time.Hour),
 	}
 
-	if _, err := sendHandler.SendApprovalRequest(context.Background(), req); err != nil {
+	if _, err := sendWithRow(context.Background(), store, sendHandler, req); err != nil {
 		t.Fatalf("SendApprovalRequest: unexpected error: %v", err)
 	}
 	sentChannel := sendClient.lastMessage.Channel
@@ -565,53 +565,23 @@ func TestSlackHandler_CancelRequest_NotFound(t *testing.T) {
 // These mirror the Telegram handler's GH-3825 test suite in telegram_test.go,
 // reusing its mockPendingStore/mockDecisionRecorder test doubles (same package).
 
-func TestSlackHandler_WithStore_PersistOnSend(t *testing.T) {
+// TestSlackHandler_WithStore_SendWritesNoRow: the Manager writes the
+// pending-approval row before the send (GH-6788); the handler writes none.
+func TestSlackHandler_WithStore_SendWritesNoRow(t *testing.T) {
 	client := &mockSlackClient{}
 	store := newMockPendingStore()
 	handler := NewSlackHandler(client, "#approvals").WithStore(store)
 
 	req := &Request{
 		ID: "persist-1", TaskID: "T-1", Stage: StagePreMerge,
-		Title: "Test", ExpiresAt: time.Now().Add(time.Hour),
-	}
-	if _, err := handler.SendApprovalRequest(context.Background(), req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if store.len() != 1 {
-		t.Fatalf("expected 1 persisted row, got %d", store.len())
-	}
-	row := store.get("persist-1")
-	if row == nil {
-		t.Fatal("expected row to be stored")
-	}
-	if row.TaskID != "T-1" {
-		t.Errorf("expected TaskID T-1, got %s", row.TaskID)
-	}
-}
-
-// TestSlackHandler_WithStore_PersistsProject is the GH-4773 round-trip
-// regression test: SendApprovalRequest must copy req.Project onto the
-// persisted memory.PendingApproval row.
-func TestSlackHandler_WithStore_PersistsProject(t *testing.T) {
-	client := &mockSlackClient{}
-	store := newMockPendingStore()
-	handler := NewSlackHandler(client, "#approvals").WithStore(store)
-
-	req := &Request{
-		ID: "persist-project-1", TaskID: "T-1", Stage: StagePreMerge,
 		Title: "Test", Project: "/home/user/projects/pilot", ExpiresAt: time.Now().Add(time.Hour),
 	}
 	if _, err := handler.SendApprovalRequest(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	row := store.get("persist-project-1")
-	if row == nil {
-		t.Fatal("expected row to be stored")
-	}
-	if row.Project != "/home/user/projects/pilot" {
-		t.Errorf("row.Project = %q, want /home/user/projects/pilot", row.Project)
+	if store.len() != 0 {
+		t.Fatalf("expected no row written by the handler, got %d", store.len())
 	}
 }
 
@@ -624,7 +594,7 @@ func TestSlackHandler_WithStore_DeleteOnInteraction(t *testing.T) {
 		ID: "del-int-1", TaskID: "T-2", Stage: StagePreMerge,
 		Title: "Test", ExpiresAt: time.Now().Add(time.Hour),
 	}
-	if _, err := handler.SendApprovalRequest(context.Background(), req); err != nil {
+	if _, err := sendWithRow(context.Background(), store, handler, req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if store.len() != 1 {
