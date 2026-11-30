@@ -3601,6 +3601,22 @@
           "https://github.com/qf-studio/pilot/pull/6799",
           "https://github.com/qf-studio/pilot/pull/6800"
         ]
+      },
+      "TASK-664": {
+        "path": ".agent/tasks/TASK-664-parallel-runs-per-project.md",
+        "title": "Parallel runs \u2014 two tickets of one project run at the same time, behind a config value that defaults to one",
+        "status": "dispatched",
+        "concepts": [
+          "knowledge",
+          "deployment",
+          "context",
+          "testing"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6804",
+          "https://github.com/qf-studio/pilot/issues/6806",
+          "https://github.com/qf-studio/pilot/issues/6807"
+        ]
       }
     },
     "memories": {
@@ -14771,6 +14787,26 @@
       "from": "TASK-663",
       "to": "knowledge",
       "type": "implements"
+    },
+    {
+      "from": "TASK-664",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-664",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-664",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-664",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15415,7 +15451,8 @@
       "TASK-660",
       "TASK-661",
       "TASK-662",
-      "TASK-663"
+      "TASK-663",
+      "TASK-664"
     ],
     "conversational-bot": [
       "mem-036",
@@ -15742,7 +15779,8 @@
       "TASK-660",
       "TASK-661",
       "TASK-662",
-      "TASK-663"
+      "TASK-663",
+      "TASK-664"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16284,7 +16322,8 @@
       "TASK-656",
       "TASK-660",
       "TASK-661",
-      "TASK-663"
+      "TASK-663",
+      "TASK-664"
     ],
     "labels": [
       "mem-100",
@@ -16892,7 +16931,8 @@
       "TASK-662",
       "mem-357",
       "mem-358",
-      "TASK-663"
+      "TASK-663",
+      "TASK-664"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17665,10 +17705,10 @@
       "mem-359"
     ]
   },
-  "last_updated": "2026-11-30T10:22:26.308158+00:00",
+  "last_updated": "2026-11-30T15:37:16.676632+00:00",
   "stats": {
-    "total_nodes": 865,
-    "total_edges": 929,
+    "total_nodes": 866,
+    "total_edges": 933,
     "memory_count": 485
   },
   "metadata": {
