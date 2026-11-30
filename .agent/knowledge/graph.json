@@ -3579,18 +3579,18 @@
         ]
       },
       "TASK-663": {
-        "path": ".agent/tasks/TASK-663-roadmap-refresh-follow-ups.md",
+        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/task-651-step5-spec/.agent/tasks/TASK-663-roadmap-refresh-follow-ups.md",
         "title": "Roadmap refresh follow-ups of 11-30 \u2014 the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split",
         "status": "dispatched",
         "concepts": [
           "api",
+          "deployment",
           "context",
-          "testing",
-          "deployment"
+          "knowledge",
+          "testing"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6782",
-          "https://github.com/qf-studio/pilot/pull/6784"
+          "https://github.com/qf-studio/pilot/issues/6788"
         ]
       }
     },
@@ -14757,6 +14757,11 @@
       "from": "TASK-663",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "knowledge",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16269,7 +16274,8 @@
       "TASK-651",
       "TASK-656",
       "TASK-660",
-      "TASK-661"
+      "TASK-661",
+      "TASK-663"
     ],
     "labels": [
       "mem-100",
@@ -17650,10 +17656,10 @@
       "mem-359"
     ]
   },
-  "last_updated": "2026-11-30T09:21:06.208744+00:00",
+  "last_updated": "2026-11-30T10:22:26.308158+00:00",
   "stats": {
     "total_nodes": 865,
-    "total_edges": 928,
+    "total_edges": 929,
     "memory_count": 485
   },
   "metadata": {
