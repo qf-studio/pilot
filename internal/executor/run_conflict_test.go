@@ -8,10 +8,12 @@ import (
 )
 
 // safeRunRow returns a row that can run beside a different ticket: GitHub,
-// no-decompose, no branch fields, and a text that names one directory.
+// no-decompose, its default branch pilot/<task ID> in TaskBranch as production
+// rows carry it, no other branch field, and a text that names one directory.
 func safeRunRow(taskID, dir string) *memory.Execution {
 	return &memory.Execution{
 		TaskID:            taskID,
+		TaskBranch:        "pilot/" + taskID,
 		TaskTitle:         "feat: change " + dir,
 		TaskDescription:   "Edit " + dir + "/file.go only.",
 		TaskSourceAdapter: "github",
@@ -100,16 +102,16 @@ func TestConflictsWithRunning(t *testing.T) {
 			reason:    runConflictMayDecompose,
 		},
 		{
-			name:      "candidate has a task branch",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-1" }),
+			name:      "candidate has the branch of a different ticket",
+			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-9" }),
 			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
-			name:      "running row has a task branch",
+			name:      "running row has the branch of a different ticket",
 			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-2" })},
+			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-9" })},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
@@ -253,6 +255,32 @@ func TestConflictsWithRunning(t *testing.T) {
 				t.Errorf("conflictsWithRunning() = (%v, %q), want (%v, %q)", got, reason, tt.want, tt.reason)
 			}
 		})
+	}
+}
+
+// GH-6839: every production row records its branch, so the default branch
+// pilot/<task ID> of the row itself must not count as a continued branch.
+func TestConflictsWithRunning_DefaultBranchIsNoConflict(t *testing.T) {
+	candidate := safeRunRow("GH-1", "internal/alpha")
+	running := safeRunRow("GH-2", "internal/beta")
+	if candidate.TaskBranch != "pilot/GH-1" || running.TaskBranch != "pilot/GH-2" {
+		t.Fatalf("rows lack their default branch: %q, %q", candidate.TaskBranch, running.TaskBranch)
+	}
+	if got, reason := conflictsWithRunning(candidate, []*memory.Execution{running}); got {
+		t.Fatalf("default branches: conflictsWithRunning() = (true, %q), want (false, \"\")", reason)
+	}
+
+	// A child of a decomposed ticket works on the branch of its parent.
+	borrowed := safeRunRow("GH-1", "internal/alpha")
+	borrowed.TaskBranch = "pilot/GH-100"
+	if got, reason := conflictsWithRunning(borrowed, []*memory.Execution{running}); !got || reason != runConflictContinuesBranch {
+		t.Errorf("candidate on a different ticket's branch: conflictsWithRunning() = (%v, %q), want (true, %q)", got, reason, runConflictContinuesBranch)
+	}
+
+	borrowedRunning := safeRunRow("GH-2", "internal/beta")
+	borrowedRunning.TaskBranch = "pilot/GH-100"
+	if got, reason := conflictsWithRunning(candidate, []*memory.Execution{borrowedRunning}); !got || reason != runConflictContinuesBranch {
+		t.Errorf("running row on a different ticket's branch: conflictsWithRunning() = (%v, %q), want (true, %q)", got, reason, runConflictContinuesBranch)
 	}
 }
 
