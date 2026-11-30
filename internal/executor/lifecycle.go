@@ -262,6 +262,18 @@ func (l *ExecutionLifecycle) Transition(execID string, s Status) error {
 	return err
 }
 
+// Claim moves a queued or pending execID to running and reports whether this
+// caller won the row (GH-6823). It writes what Transition(execID,
+// ExecStatusRunning) writes, but only while the row is still queued or
+// pending, so two takers of one row cannot both win. With no store it claims,
+// as Transition succeeds with no store.
+func (l *ExecutionLifecycle) Claim(execID string) (bool, error) {
+	if l.store == nil || execID == "" {
+		return true, nil
+	}
+	return l.store.ClaimQueuedExecution(execID)
+}
+
 // FinishOutcome is what Finish computed and persisted, so callers can drive
 // their own side effects (execution_events stage mapping, progress
 // callbacks) off the same classification instead of re-deriving it.

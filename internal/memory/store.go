@@ -3322,6 +3322,33 @@ func (s *Store) UpdateExecutionStatusIfNotTerminal(id, status string, errorMsg .
 	return applied, err
 }
 
+// ClaimQueuedExecution moves a queued or pending row to running in one
+// conditional UPDATE and reports whether this caller won it (GH-6823). It
+// writes the same columns as UpdateExecutionStatusIfNotTerminal(id, "running"):
+// status and started_at. Unlike that guard, whose "not terminal" condition a
+// row already running also meets, the condition here is "queued or pending",
+// so of two callers that claim one row exactly one gets true. A row that is
+// running, terminal or missing gives false with a nil error.
+func (s *Store) ClaimQueuedExecution(id string) (claimed bool, err error) {
+	err = s.withRetry("ClaimQueuedExecution", func() error {
+		result, execErr := s.db.Exec(`
+			UPDATE executions
+			SET status = 'running', started_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND status IN ('queued', 'pending')
+		`, id)
+		if execErr != nil {
+			return execErr
+		}
+		affected, raErr := result.RowsAffected()
+		if raErr != nil {
+			return raErr
+		}
+		claimed = affected == 1
+		return nil
+	})
+	return claimed, err
+}
+
 // logRejectedTerminalWrite logs the ERROR evidence trail for a CAS write
 // rejected by UpdateExecutionStatusIfNotTerminal / MarkExecutionCompletedIfNotTerminal
 // (GH-4423): both the attempted status and the row's actual current status,
