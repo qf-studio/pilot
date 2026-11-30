@@ -1380,6 +1380,13 @@ type ClaudeCodeConfig struct {
 	// set, a RunAsGatewayPort of 0 or below is then a refusal, not a skip of
 	// the gateway part of the probe (GH-6480). Not YAML-configurable.
 	RunAsGatewayRequired bool `yaml:"-"`
+	// RunAsGatewayLiveListenerOK accepts a listener of another process on the
+	// gateway port: where the probe cannot listen because the port is in use,
+	// it proves the listener answers the daemon user and probes the agent
+	// user against it (GH-6829). Set by the pen test harness, which runs
+	// next to a running daemon; never by the daemon start. Not
+	// YAML-configurable.
+	RunAsGatewayLiveListenerOK bool `yaml:"-"`
 
 	// EnvPassthrough lists environment variable names that survive the
 	// model-subprocess env scrub (GH-5275/GH-5276) even if they would

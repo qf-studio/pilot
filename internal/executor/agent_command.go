@@ -76,6 +76,13 @@ type runAsSettings struct {
 	// gatewayRequired is RunAsGatewayRequired: set by the daemon start, where
 	// a gateway port of 0 or below is a refusal.
 	gatewayRequired bool
+	// gatewayLiveListenerOK is RunAsGatewayLiveListenerOK: a listener of
+	// another process on the gateway port is accepted by checkRunAsFirewall.
+	gatewayLiveListenerOK bool
+	// gatewayLiveListener is set by checkRunAsFirewall when it probed the
+	// gateway port on a live listener of another process on at least one
+	// address.
+	gatewayLiveListener bool
 }
 
 // runAsState is the process-wide state of the option: the settings and the
@@ -234,6 +241,16 @@ func RunAsWorkspaceRoot() string {
 	return ""
 }
 
+// RunAsGatewayLiveListenerUsed reports whether the last PreflightRunAsUser
+// passed with the gateway port probed on the live listener of another
+// process (RunAsGatewayLiveListenerOK). The pen test harness names it in the
+// header of its report.
+func RunAsGatewayLiveListenerUsed() bool {
+	runAsMu.RLock()
+	defer runAsMu.RUnlock()
+	return runAsCur.failed == "" && runAsCur.settings != nil && runAsCur.settings.gatewayLiveListener
+}
+
 // sudoArgs is the sudo prefix shared by the spawn, the probe and the kill.
 func (s *runAsSettings) sudoArgs() []string {
 	args := []string{"-n", "-u", s.user}
@@ -359,7 +376,9 @@ func resolveRunAs(userName, group string) (*runAsSettings, string) {
 // user, the data directory of the daemon or a parent of one of them, and the
 // host checks of checkRunAsWorkspaceRoot pass. Last, the modes of the data
 // directory of the daemon (checkRunAsDataDirModes) and, as the last probe,
-// the firewall of the agent user (checkRunAsFirewall). On any failure it logs one Error line naming the check and sets the
+// the firewall of the agent user (checkRunAsFirewall; with
+// RunAsGatewayLiveListenerOK a live listener on the gateway port is
+// accepted). On any failure it logs one Error line naming the check and sets the
 // process-wide flag: every model spawn then returns an error and no process
 // starts, and the API backends run no request and no tool. It never falls
 // back to a run as the daemon user. A passed result is kept for the same
@@ -373,10 +392,11 @@ func PreflightRunAsUser(cfg *ClaudeCodeConfig, backendType string, useWorktree b
 	var rawUser, rawGroup, rawRoot, rawDataDir string
 	var gatewayPort int
 	var gatewayHost string
-	var gatewayRequired bool
+	var gatewayRequired, gatewayLiveListenerOK bool
 	if cfg != nil {
 		rawUser, rawGroup, rawRoot, rawDataDir = cfg.RunAsUser, cfg.RunAsGroup, cfg.RunAsWorkspaceDir, cfg.RunAsDataDir
 		gatewayPort, gatewayHost, gatewayRequired = cfg.RunAsGatewayPort, cfg.RunAsGatewayHost, cfg.RunAsGatewayRequired
+		gatewayLiveListenerOK = cfg.RunAsGatewayLiveListenerOK
 	}
 	userName, group := strings.TrimSpace(rawUser), strings.TrimSpace(rawGroup)
 	root := strings.TrimSpace(rawRoot)
@@ -411,6 +431,7 @@ func PreflightRunAsUser(cfg *ClaudeCodeConfig, backendType string, useWorktree b
 		runAsCur.settings.workspaceRoot == root && runAsCur.settings.dataDir == dataDir &&
 		runAsCur.settings.gatewayPort == gatewayPort && runAsCur.settings.gatewayHost == gatewayHost &&
 		runAsCur.settings.gatewayRequired == gatewayRequired &&
+		runAsCur.settings.gatewayLiveListenerOK == gatewayLiveListenerOK &&
 		runAsCur.useWorktree == useWorktree && runAsCur.poolSize == worktreePoolSize
 	runAsMu.RUnlock()
 	if same {
@@ -460,6 +481,7 @@ func PreflightRunAsUser(cfg *ClaudeCodeConfig, backendType string, useWorktree b
 			failed = "run_as_user requires worktree_pool_size 0"
 		default:
 			s.workspaceRoot, s.dataDir, s.gatewayPort, s.gatewayHost = root, dataDir, gatewayPort, gatewayHost
+			s.gatewayLiveListenerOK = gatewayLiveListenerOK
 			// The tools and the temporary directory of a gate, as the agent
 			// user with the environment of a gate (checkRunAsGateTools).
 			failed = runAsGateToolsCheck(s)
@@ -478,7 +500,7 @@ func PreflightRunAsUser(cfg *ClaudeCodeConfig, backendType string, useWorktree b
 		}
 	}
 	s.workspaceRoot, s.dataDir, s.gatewayPort, s.gatewayHost = root, dataDir, gatewayPort, gatewayHost
-	s.gatewayRequired = gatewayRequired
+	s.gatewayRequired, s.gatewayLiveListenerOK = gatewayRequired, gatewayLiveListenerOK
 	if failed != "" {
 		slog.Default().Error("run_as_user preflight failed: no model process and no tool of the model will run",
 			slog.String("check", failed),
@@ -883,6 +905,13 @@ var runAsLocalIPv4s = localIPv4s
 // connection to it fails at once: one with no answer by the time limit
 // proves no rule (a slow sudo) and is a refusal. The metadata address is
 // rejected without a reset, and a timeout there is a block.
+//
+// Decision (GH-6829): with gatewayLiveListenerOK (the pen test harness, next
+// to a running daemon) a listen that fails with "address already in use" is
+// not a refusal: a listener already holds the port, and it gives the same
+// proof. A connection of the daemon user must reach it first, else the port
+// is in use but nothing answers there and the probe proves nothing. Every
+// other listen error stays a refusal, and the daemon start never sets it.
 func checkRunAsFirewall(s *runAsSettings) string {
 	// A port above 65535 cannot be listened on; refuse it before the control
 	// connection, which would make the refusal wait (GH-6516).
@@ -900,6 +929,8 @@ func checkRunAsFirewall(s *runAsSettings) string {
 	}
 
 	var gateways []net.Listener
+	var targets []gatewayTarget
+	var live bool
 	defer func() {
 		for _, l := range gateways {
 			_ = l.Close()
@@ -916,28 +947,38 @@ func checkRunAsFirewall(s *runAsSettings) string {
 				slog.String("gateway_host", s.gatewayHost))
 		}
 		for _, h := range addrs {
-			l, err := net.Listen("tcp", net.JoinHostPort(h, strconv.Itoa(port)))
-			if err != nil {
+			addr := net.JoinHostPort(h, strconv.Itoa(port))
+			l, err := net.Listen("tcp", addr)
+			if err == nil {
+				gateways = append(gateways, l)
+				targets = append(targets, gatewayTarget{addr: l.Addr().String(), host: l.Addr().(*net.TCPAddr).IP.String()})
+				continue
+			}
+			if !s.gatewayLiveListenerOK || !errors.Is(err, syscall.EADDRINUSE) {
 				return fmt.Sprintf("firewall probe: the daemon cannot listen on the gateway port %d on %s", port, h)
 			}
-			gateways = append(gateways, l)
+			if !runAsDaemonDial(addr, runAsDialTimeout) {
+				return fmt.Sprintf("firewall probe: the gateway port %d on %s is in use and no listener answered a connection of the daemon user within %s", port, h, runAsDialTimeout)
+			}
+			live = true
+			targets = append(targets, gatewayTarget{addr: addr, host: h})
 		}
 	}
 
 	var wg sync.WaitGroup
 	var metadata agentDialResult
-	results := make([]agentDialResult, len(gateways))
+	results := make([]agentDialResult, len(targets))
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		metadata = runAsAgentDial(s, runAsMetadataAddr, runAsDialTimeout)
 	}()
-	for i, l := range gateways {
+	for i, g := range targets {
 		wg.Add(1)
 		go func(i int, addr string) {
 			defer wg.Done()
 			results[i] = runAsAgentDial(s, addr, runAsDialTimeout)
-		}(i, l.Addr().String())
+		}(i, g.addr)
 	}
 	wg.Wait()
 	switch metadata {
@@ -946,8 +987,8 @@ func checkRunAsFirewall(s *runAsSettings) string {
 	case agentDialNotRun:
 		return "firewall probe: the probe of the metadata address " + runAsMetadataAddr + " did not run as the agent user"
 	}
-	for i, l := range gateways {
-		host := l.Addr().(*net.TCPAddr).IP.String()
+	for i, g := range targets {
+		host := g.host
 		switch results[i] {
 		case agentDialConnected:
 			return fmt.Sprintf("firewall: the agent user reached the gateway port %d on %s", s.gatewayPort, host)
@@ -957,7 +998,34 @@ func checkRunAsFirewall(s *runAsSettings) string {
 			return fmt.Sprintf("firewall probe: the probe of the gateway port %d on %s did not run as the agent user", s.gatewayPort, host)
 		}
 	}
+	if live {
+		s.gatewayLiveListener = true
+		slog.Default().Info("run_as_user firewall probe: the gateway port was probed on the live listener of another process",
+			slog.String("run_as_user", s.user),
+			slog.Int("gateway_port", s.gatewayPort))
+	}
 	return ""
+}
+
+// gatewayTarget is one address of the gateway port the agent user must not
+// reach: on a listener of the probe, or on a live listener of another process
+// (RunAsGatewayLiveListenerOK). host names the address in a refusal.
+type gatewayTarget struct {
+	addr string
+	host string
+}
+
+// runAsDaemonDial opens one TCP connection to addr from the daemon process,
+// not through sudo, bounded by timeout, and reports whether it connected: the
+// proof that a live listener holds the gateway port (GH-6829). Tests replace
+// it.
+var runAsDaemonDial = func(addr string, timeout time.Duration) bool {
+	c, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
 }
 
 // loopbackGatewayHost reports whether the gateway host binds loopback only:
