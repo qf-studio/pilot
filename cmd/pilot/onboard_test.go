@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/qf-studio/pilot/internal/adapters/github"
 	"github.com/qf-studio/pilot/internal/adapters/plane"
+	"github.com/qf-studio/pilot/internal/adapters/slack"
 	"github.com/qf-studio/pilot/internal/adapters/telegram"
 	"github.com/qf-studio/pilot/internal/config"
 	"github.com/qf-studio/pilot/internal/testutil"
@@ -197,161 +197,211 @@ func TestPersonaRouting(t *testing.T) {
 	}
 }
 
-// TestValidateGitHubConn tests GitHub connection validation.
-// Note: Current implementation is a stub that only checks for empty token.
+// stubGitHubOnboardClient points validateGitHubConn at a test server for the
+// length of the test, so no test reaches the real GitHub API.
+func stubGitHubOnboardClient(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	orig := newGitHubOnboardClient
+	newGitHubOnboardClient = func(token string) *github.Client {
+		return github.NewClientWithBaseURL(token, srv.URL)
+	}
+	t.Cleanup(func() { newGitHubOnboardClient = orig })
+}
+
+// TestValidateGitHubConn: an empty token is refused before any API call.
 func TestValidateGitHubConn(t *testing.T) {
-	tests := []struct {
-		name    string
-		token   string
-		wantErr bool
-	}{
-		{
-			name:    "valid token",
-			token:   testutil.FakeGitHubToken,
-			wantErr: false,
-		},
-		{
-			name:    "empty token",
-			token:   "",
-			wantErr: true,
-		},
-	}
+	var calls int
+	stubGitHubOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateGitHubConn(tt.token)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("validateGitHubConn() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
+	if err := validateGitHubConn(""); err == nil || !strings.Contains(err.Error(), "token is required") {
+		t.Errorf("validateGitHubConn(\"\") error = %v, want token is required", err)
+	}
+	if calls != 0 {
+		t.Errorf("API calls = %d, want 0", calls)
 	}
 }
 
-// TestValidateGitHubConnWithServer demonstrates GitHub validation with httptest server.
-// Uses GetRepository as a proxy for auth validation since the client doesn't have GetAuthenticatedUser.
-func TestValidateGitHubConnWithServer(t *testing.T) {
-	tests := []struct {
-		name       string
-		statusCode int
-		response   interface{}
-		wantErr    bool
-	}{
-		{
-			name:       "success - valid token",
-			statusCode: http.StatusOK,
-			response:   github.Repository{Name: "test-repo"},
-			wantErr:    false,
-		},
-		{
-			name:       "unauthorized - invalid token",
-			statusCode: http.StatusUnauthorized,
-			response:   map[string]string{"message": "Bad credentials"},
-			wantErr:    true,
-		},
+// TestValidateGitHubConnAcceptsValidToken: the wizard asks GitHub for the
+// authenticated user with the token and accepts the token the API accepts.
+func TestValidateGitHubConnAcceptsValidToken(t *testing.T) {
+	var userCalls int
+	stubGitHubOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+testutil.FakeGitHubToken {
+			t.Errorf("Authorization = %q, want the token as bearer", got)
+		}
+		if r.URL.Path != "/user" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		userCalls++
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"login": "pilot-test", "id": 1})
+	})
+
+	if err := validateGitHubConn(testutil.FakeGitHubToken); err != nil {
+		t.Fatalf("validateGitHubConn() error = %v", err)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer "+testutil.FakeGitHubToken {
-					t.Errorf("unexpected auth header: %s", r.Header.Get("Authorization"))
-				}
-				w.WriteHeader(tt.statusCode)
-				_ = json.NewEncoder(w).Encode(tt.response)
-			}))
-			defer server.Close()
-
-			// Use the GitHub client with test server base URL
-			client := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
-			_, err := client.GetRepository(context.Background(), "owner", "repo")
-
-			if (err != nil) != tt.wantErr {
-				t.Errorf("GetRepository() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
+	if userCalls != 1 {
+		t.Errorf("GET /user calls = %d, want 1", userCalls)
 	}
 }
 
-// TestValidateSlackConn tests Slack connection validation.
-// Note: Current implementation validates token format (xoxb- prefix).
+// TestValidateGitHubConnRejectsBadToken: a token the API answers with 401 is
+// refused, with the cause of the API in the error.
+func TestValidateGitHubConnRejectsBadToken(t *testing.T) {
+	stubGitHubOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+	})
+
+	err := validateGitHubConn(testutil.FakeGitHubToken)
+	if err == nil {
+		t.Fatal("validateGitHubConn() error = nil, want the token refused")
+	}
+	if !strings.Contains(err.Error(), "token refused") {
+		t.Errorf("error = %q, want it to say the token was refused", err)
+	}
+	if !strings.Contains(err.Error(), "Bad credentials") {
+		t.Errorf("error = %q, want the cause of the API", err)
+	}
+}
+
+// TestValidateGitHubConnErrorHasNoToken: a refusal whose body echoes the
+// request credential does not carry the token into the wizard error.
+func TestValidateGitHubConnErrorHasNoToken(t *testing.T) {
+	stubGitHubOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"message": "Bad credentials for " + r.Header.Get("Authorization"),
+		})
+	})
+
+	err := validateGitHubConn(testutil.FakeGitHubToken)
+	if err == nil {
+		t.Fatal("validateGitHubConn() error = nil, want the token refused")
+	}
+	if strings.Contains(err.Error(), testutil.FakeGitHubToken) {
+		t.Errorf("error %q contains the token", err)
+	}
+}
+
+// onboardSlackToken is the fake Slack bot token with the prefix the wizard
+// requires.
+const onboardSlackToken = "xoxb-" + testutil.FakeSlackBotToken
+
+// stubSlackOnboardClient points validateSlackConn at a test server for the
+// length of the test, so no test reaches the real Slack API.
+func stubSlackOnboardClient(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	orig := newSlackOnboardClient
+	newSlackOnboardClient = func(token string) *slack.Client {
+		return slack.NewClientWithBaseURL(token, srv.URL)
+	}
+	t.Cleanup(func() { newSlackOnboardClient = orig })
+}
+
+// TestValidateSlackConn: a token without the xoxb- prefix is refused before
+// any API call.
 func TestValidateSlackConn(t *testing.T) {
+	var calls int
+	stubSlackOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	for _, token := range []string{"", testutil.FakeSlackBotToken} {
+		if _, err := validateSlackConn(token); err == nil || !strings.Contains(err.Error(), "xoxb-") {
+			t.Errorf("validateSlackConn(%q) error = %v, want the prefix error", token, err)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("API calls = %d, want 0", calls)
+	}
+}
+
+// TestValidateSlackConnCallsAuthTest: the wizard calls auth.test with the
+// token and names the bot from its answer, or keeps the placeholder name.
+func TestValidateSlackConnCallsAuthTest(t *testing.T) {
 	tests := []struct {
 		name    string
-		token   string
+		answer  string
 		wantBot string
-		wantErr bool
 	}{
-		{
-			name:    "valid token format",
-			token:   "xoxb-test-token",
-			wantBot: "pilot-bot", // Stub always returns "pilot-bot"
-			wantErr: false,
-		},
-		{
-			name:    "invalid token format - no xoxb prefix",
-			token:   "invalid-format",
-			wantBot: "",
-			wantErr: true,
-		},
-		{
-			name:    "empty token",
-			token:   "",
-			wantBot: "",
-			wantErr: true,
-		},
+		{"bot name of the API", `{"ok":true,"user":"pilot-test-bot","team":"Test"}`, "pilot-test-bot"},
+		{"placeholder when no name", `{"ok":true}`, "pilot-bot"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			botName, err := validateSlackConn(tt.token)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("validateSlackConn() error = %v, wantErr %v", err, tt.wantErr)
-				return
+			var authTests int
+			stubSlackOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Authorization"); got != "Bearer "+onboardSlackToken {
+					t.Errorf("Authorization = %q, want the token as bearer", got)
+				}
+				if r.URL.Path != "/auth.test" {
+					t.Errorf("path = %q, want /auth.test", r.URL.Path)
+				}
+				authTests++
+				_, _ = w.Write([]byte(tt.answer))
+			})
+
+			botName, err := validateSlackConn(onboardSlackToken)
+			if err != nil {
+				t.Fatalf("validateSlackConn() error = %v", err)
 			}
-			if !tt.wantErr && botName != tt.wantBot {
-				t.Errorf("validateSlackConn() botName = %v, want %v", botName, tt.wantBot)
+			if botName != tt.wantBot {
+				t.Errorf("validateSlackConn() botName = %q, want %q", botName, tt.wantBot)
+			}
+			if authTests != 1 {
+				t.Errorf("auth.test calls = %d, want 1", authTests)
 			}
 		})
 	}
 }
 
-// TestValidateSlackConnWithServer tests Slack validation with httptest server.
-func TestValidateSlackConnWithServer(t *testing.T) {
-	tests := []struct {
-		name       string
-		statusCode int
-		response   interface{}
-		wantBot    string
-		wantErr    bool
-	}{
-		{
-			name:       "success",
-			statusCode: http.StatusOK,
-			response:   map[string]interface{}{"ok": true, "user": "pilot-bot"},
-			wantBot:    "pilot-bot",
-			wantErr:    false,
-		},
-		{
-			name:       "auth error",
-			statusCode: http.StatusOK,
-			response:   map[string]interface{}{"ok": false, "error": "invalid_auth"},
-			wantBot:    "",
-			wantErr:    true,
-		},
+// TestValidateSlackConnRejectsNotOk: a token auth.test answers with ok false
+// is refused, with the cause of the API in the error.
+func TestValidateSlackConnRejectsNotOk(t *testing.T) {
+	stubSlackOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":false,"error":"invalid_auth"}`))
+	})
+
+	botName, err := validateSlackConn(onboardSlackToken)
+	if err == nil {
+		t.Fatalf("validateSlackConn() = %q, nil; want the token refused", botName)
 	}
+	if !strings.Contains(err.Error(), "token refused") {
+		t.Errorf("error = %q, want it to say the token was refused", err)
+	}
+	if !strings.Contains(err.Error(), "invalid_auth") {
+		t.Errorf("error = %q, want the cause of the API", err)
+	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(tt.statusCode)
-				_ = json.NewEncoder(w).Encode(tt.response)
-			}))
-			defer server.Close()
-
-			// Note: Would need to inject test server URL into Slack client
-			// For now, just validate the test server setup
-			_ = server
+// TestValidateSlackConnErrorHasNoToken: a refusal whose error echoes the
+// request credential does not carry the token into the wizard error.
+func TestValidateSlackConnErrorHasNoToken(t *testing.T) {
+	stubSlackOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":    false,
+			"error": "invalid_auth for " + r.Header.Get("Authorization"),
 		})
+	})
+
+	_, err := validateSlackConn(onboardSlackToken)
+	if err == nil {
+		t.Fatal("validateSlackConn() error = nil, want the token refused")
+	}
+	if strings.Contains(err.Error(), testutil.FakeSlackBotToken) {
+		t.Errorf("error %q contains the token", err)
 	}
 }
 

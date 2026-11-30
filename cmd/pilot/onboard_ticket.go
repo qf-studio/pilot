@@ -18,6 +18,7 @@ import (
 	"github.com/qf-studio/pilot/internal/adapters/jira"
 	"github.com/qf-studio/pilot/internal/adapters/linear"
 	"github.com/qf-studio/pilot/internal/adapters/plane"
+	"github.com/qf-studio/pilot/internal/adapters/redact"
 	"github.com/qf-studio/pilot/internal/config"
 )
 
@@ -940,11 +941,22 @@ func handleValidationFailure(state *OnboardState, adapterName string, retryFunc 
 // Validation stubs - these will be replaced by onboard_validate.go (Issue 5)
 // For now they return nil to allow compilation and testing
 
+// newGitHubOnboardClient builds the client validateGitHubConn probes with.
+// Injectable so tests can point it at a test server.
+var newGitHubOnboardClient = github.NewClient
+
+// validateGitHubConn checks the token against the GitHub API: the
+// authenticated user, with the installation-token fallback of the verifier.
 func validateGitHubConn(token string) error {
-	// Stub: Will be implemented in onboard_validate.go (Issue 5)
-	// Real implementation will call GitHub API to verify token
 	if token == "" {
 		return fmt.Errorf("token is required")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := github.NewVerifier(newGitHubOnboardClient(token), "").Verify(ctx); err != nil {
+		return fmt.Errorf("token refused: %w", redact.Error(err, token))
 	}
 	return nil
 }
