@@ -46,6 +46,15 @@ func planePollerRegistration() PollerRegistration {
 			sdkCfg, interval := planeSDKConfig(deps.Cfg.Adapters.Plane, onPRCreated != nil)
 			registerPlaneDoneNotifier(planeDone, deps.AutopilotController, deps.AutopilotControllers)
 
+			// GH-6779: a PR that closes with no merge opens its work item for a
+			// second run. A nil *StateStore must not become a non-nil interface.
+			var processed planeUnmarker
+			if deps.AutopilotStateStore != nil {
+				processed = deps.AutopilotStateStore
+			}
+			planeClose := newPlaneCloseNotifier(planeClient, deps.Cfg.Adapters.Plane.WorkspaceSlug, sdkCfg.TriggerLabel, processed)
+			registerPlaneCloseNotifier(planeClose, deps.AutopilotController, deps.AutopilotControllers)
+
 			pollerDeps := sdkcore.PollerDeps{
 				Handler: sdkcore.IssueHandlerFunc(func(issueCtx context.Context, ev sdkcore.IssueEvent) (*sdkcore.IssueResult, error) {
 					// GH-2132: Notify task started
