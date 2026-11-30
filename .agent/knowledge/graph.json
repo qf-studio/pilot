@@ -1518,7 +1518,7 @@
         ]
       },
       "TASK-386": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-386-knowledge-graph-ci-drift-gate.md",
+        "path": ".agent/tasks/archive/TASK-386-knowledge-graph-ci-drift-gate.md",
         "title": "Task 386 Knowledge Graph Ci Drift Gate",
         "status": "unknown",
         "concepts": [
@@ -1532,7 +1532,7 @@
         ]
       },
       "TASK-387": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-387-executor-memory-injection.md",
+        "path": ".agent/tasks/archive/TASK-387-executor-memory-injection.md",
         "title": "Task 387 Executor Memory Injection",
         "status": "unknown",
         "concepts": [
@@ -1566,7 +1566,7 @@
         ]
       },
       "TASK-390": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/grot-dashboard-redesign/.agent/tasks/TASK-390-grot-dashboard-redesign.md",
+        "path": ".agent/tasks/archive/TASK-390-grot-dashboard-redesign.md",
         "title": "Dashboard TUI redesign \u2014 grot design system",
         "status": "unknown",
         "concepts": [
@@ -1593,7 +1593,7 @@
         ]
       },
       "TASK-394": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-394-epic-subissue-execution-ledger.md",
+        "path": ".agent/tasks/archive/TASK-394-epic-subissue-execution-ledger.md",
         "title": "Epic Sub-Issue Execution Ledger \u2014 kill double-intake, FK failures, starved success metrics",
         "status": "completed",
         "concepts": [
@@ -1608,7 +1608,7 @@
         ]
       },
       "TASK-395": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-395-epic-reconcile-false-positives.md",
+        "path": ".agent/tasks/archive/TASK-395-epic-reconcile-false-positives.md",
         "title": "Epic reconcile shipped-check false positives \u2014 parent in own child set, post-close escalation, stale needs-clarification",
         "status": "in-progress",
         "concepts": [
@@ -1622,7 +1622,7 @@
         ]
       },
       "TASK-396": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-396-release-sha-propagation.md",
+        "path": ".agent/tasks/archive/TASK-396-release-sha-propagation.md",
         "title": "Release SHA propagation \u2014 unconditional HeadSHA\u2190PostMergeSHA copy-back in handleReleasing",
         "status": "completed",
         "concepts": [
@@ -1636,7 +1636,7 @@
         ]
       },
       "TASK-397": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-397-m7-close-out.md",
+        "path": ".agent/tasks/archive/TASK-397-m7-close-out.md",
         "title": "M7 close-out \u2014 final dead-code deletion + #3423 milestone closure",
         "status": "unknown",
         "concepts": [
@@ -1649,7 +1649,7 @@
         ]
       },
       "TASK-398": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-398-dashboard-grom-panel-navigation.md",
+        "path": ".agent/tasks/archive/TASK-398-dashboard-grom-panel-navigation.md",
         "title": "Dashboard grom-style panel navigation \u2014 spatial focus, zoom, fluid layout",
         "status": "completed",
         "concepts": [
@@ -1662,7 +1662,7 @@
         ]
       },
       "TASK-399": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-399-dashboard-status-truthfulness.md",
+        "path": ".agent/tasks/archive/TASK-399-dashboard-status-truthfulness.md",
         "title": "Dashboard history shows shipped issues as running/failed \u2014 reconcile persisted execution status against terminal truth",
         "status": "dispatched",
         "concepts": [
@@ -1676,7 +1676,7 @@
         ]
       },
       "TASK-400": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-400-throughput-histograms-dead-on-live-path.md",
+        "path": ".agent/tasks/archive/TASK-400-throughput-histograms-dead-on-live-path.md",
         "title": "Task 400 Throughput Histograms Dead On Live Path",
         "status": "dispatched",
         "concepts": [
@@ -1688,7 +1688,7 @@
         ]
       },
       "TASK-401": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-401-epic-parent-duplicate-reimplementation.md",
+        "path": ".agent/tasks/archive/TASK-401-epic-parent-duplicate-reimplementation.md",
         "title": "Task 401 Epic Parent Duplicate Reimplementation",
         "status": "completed",
         "concepts": [
@@ -1701,7 +1701,7 @@
         ]
       },
       "TASK-402": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-402-sibling-merge-wait-dependency.md",
+        "path": ".agent/tasks/archive/TASK-402-sibling-merge-wait-dependency.md",
         "title": "Task 402 Sibling Merge Wait Dependency",
         "status": "completed",
         "concepts": [
@@ -1711,7 +1711,7 @@
         ]
       },
       "TASK-403": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-403-canary-lifecycle-scenarios.md",
+        "path": ".agent/tasks/archive/TASK-403-canary-lifecycle-scenarios.md",
         "title": "Canary lifecycle scenarios \u2014 scenario abstraction, epic-flow canary, canary metrics isolation",
         "status": "completed",
         "concepts": [
@@ -1738,7 +1738,7 @@
         ]
       },
       "TASK-407": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-407-dispatch-admission-claim.md",
+        "path": ".agent/tasks/archive/TASK-407-dispatch-admission-claim.md",
         "title": "Atomic dispatch-admission claim \u2014 make duplicate execution structurally impossible",
         "status": "completed",
         "concepts": [
@@ -1754,7 +1754,7 @@
         ]
       },
       "TASK-410": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-410-executor-memory-file-deletion-guard.md",
+        "path": ".agent/tasks/archive/TASK-410-executor-memory-file-deletion-guard.md",
         "title": "Task 410 Executor Memory File Deletion Guard",
         "status": "unknown",
         "concepts": [
@@ -1765,7 +1765,7 @@
         ]
       },
       "TASK-411": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-411-nightly-ledger-backup-s3.md",
+        "path": ".agent/tasks/archive/TASK-411-nightly-ledger-backup-s3.md",
         "title": "Nightly ledger backup to S3 \u2014 script + systemd units + restore SOP",
         "status": "unknown",
         "concepts": [
@@ -1779,7 +1779,7 @@
         ]
       },
       "TASK-412": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-412-self-upgrade-preflight-and-loud-failure.md",
+        "path": ".agent/tasks/archive/TASK-412-self-upgrade-preflight-and-loud-failure.md",
         "title": "Self-upgrade must preflight binary writability and fail loudly",
         "status": "unknown",
         "concepts": [
@@ -1789,7 +1789,7 @@
         ]
       },
       "TASK-413": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-413-poller-respect-backoff-stop-dispatch-loop.md",
+        "path": ".agent/tasks/archive/TASK-413-poller-respect-backoff-stop-dispatch-loop.md",
         "title": "Poller must respect repick backoff \u2014 kill the 30s dispatch\u2192reject loop",
         "status": "unknown",
         "concepts": [
@@ -1804,7 +1804,7 @@
         ]
       },
       "TASK-414": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-414-per-project-board-sync.md",
+        "path": ".agent/tasks/archive/TASK-414-per-project-board-sync.md",
         "title": "Task 414 Per Project Board Sync",
         "status": "unknown",
         "concepts": [
@@ -1818,7 +1818,7 @@
         ]
       },
       "TASK-416": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-416-resolvedenv-builtin-default-environment.md",
+        "path": ".agent/tasks/archive/TASK-416-resolvedenv-builtin-default-environment.md",
         "title": "Task 416 Resolvedenv Builtin Default Environment",
         "status": "unknown",
         "concepts": [
@@ -1828,7 +1828,7 @@
         ]
       },
       "TASK-418": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-418-ci-infra-failure-classification.md",
+        "path": ".agent/tasks/archive/TASK-418-ci-infra-failure-classification.md",
         "title": "CI infra-failure classification \u2014 retry transient GitHub outages instead of closing PRs",
         "status": "completed",
         "concepts": [
@@ -1881,7 +1881,7 @@
         ]
       },
       "TASK-422": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-422-epic-abort-orphans-child-executions.md",
+        "path": ".agent/tasks/archive/TASK-422-epic-abort-orphans-child-executions.md",
         "title": "Task 422 Epic Abort Orphans Child Executions",
         "status": "unknown",
         "concepts": [
@@ -1893,7 +1893,7 @@
         ]
       },
       "TASK-423": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-423-epic-no-commits-guard-stale-ref.md",
+        "path": ".agent/tasks/archive/TASK-423-epic-no-commits-guard-stale-ref.md",
         "title": "Task 423 Epic No Commits Guard Stale Ref",
         "status": "unknown",
         "concepts": [
@@ -1905,7 +1905,7 @@
         ]
       },
       "TASK-424": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-424-memory-guards-origin-relative-base.md",
+        "path": ".agent/tasks/archive/TASK-424-memory-guards-origin-relative-base.md",
         "title": "Memory-doc guards diff against stale local base ref \u2014 make all three legs origin-relative",
         "status": "unknown",
         "concepts": [
@@ -1916,7 +1916,7 @@
         ]
       },
       "TASK-425": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-425-graph-drift-local-prevention.md",
+        "path": ".agent/tasks/archive/TASK-425-graph-drift-local-prevention.md",
         "title": "Graph drift local prevention \u2014 check-graph in pre-commit/pre-push + `--fix` auto-index",
         "status": "unknown",
         "concepts": [
@@ -1926,7 +1926,7 @@
         ]
       },
       "TASK-426": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-426-pre-push-gate-lint-findings.md",
+        "path": ".agent/tasks/archive/TASK-426-pre-push-gate-lint-findings.md",
         "title": "Fix 4 lint findings blocking the local pre-push gate",
         "status": "unknown",
         "concepts": [
@@ -1937,7 +1937,7 @@
         ]
       },
       "TASK-427": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-427-sdk-poller-fresh-fetch-discarded.md",
+        "path": ".agent/tasks/archive/TASK-427-sdk-poller-fresh-fetch-discarded.md",
         "title": "Task 427 Sdk Poller Fresh Fetch Discarded",
         "status": "dispatched",
         "concepts": [
@@ -1949,7 +1949,7 @@
         ]
       },
       "TASK-431": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-431-required-checks-name-mismatch.md",
+        "path": ".agent/tasks/archive/TASK-431-required-checks-name-mismatch.md",
         "title": "Task 431 Required Checks Name Mismatch",
         "status": "unknown",
         "concepts": [
@@ -1961,7 +1961,7 @@
         ]
       },
       "TASK-436": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-436-is-canary-intake-wire.md",
+        "path": ".agent/tasks/archive/TASK-436-is-canary-intake-wire.md",
         "title": "Task 436 Is Canary Intake Wire",
         "status": "unknown",
         "concepts": [
@@ -1973,7 +1973,7 @@
         ]
       },
       "TASK-437": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-437-duplicate-execution-race-prevention.md",
+        "path": ".agent/tasks/archive/TASK-437-duplicate-execution-race-prevention.md",
         "title": "GH-4648/4649 duplicate-execution race \u2014 incident record + prevention cluster",
         "status": "unknown",
         "concepts": [
@@ -1986,7 +1986,7 @@
         ]
       },
       "TASK-441": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-441-contract-hardening-tune-up.md",
+        "path": ".agent/tasks/archive/TASK-441-contract-hardening-tune-up.md",
         "title": "Contract hardening tune-up \u2014 seams, dead-man signals, tripwires",
         "status": "completed",
         "concepts": [
@@ -2002,7 +2002,7 @@
         ]
       },
       "TASK-448": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-448-metrics-30d-window.md",
+        "path": ".agent/tasks/archive/TASK-448-metrics-30d-window.md",
         "title": "Task 448 Metrics 30D Window",
         "status": "unknown",
         "concepts": [
@@ -2015,7 +2015,7 @@
         ]
       },
       "TASK-449": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-449-c14-pilot-approval-endpoint.md",
+        "path": ".agent/tasks/archive/TASK-449-c14-pilot-approval-endpoint.md",
         "title": "Task 449 C14 Pilot Approval Endpoint",
         "status": "unknown",
         "concepts": [
@@ -2030,7 +2030,7 @@
         ]
       },
       "TASK-450": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-450-execution-events-endpoint.md",
+        "path": ".agent/tasks/archive/TASK-450-execution-events-endpoint.md",
         "title": "Task 450 Execution Events Endpoint",
         "status": "unknown",
         "concepts": [
@@ -2043,7 +2043,7 @@
         ]
       },
       "TASK-453": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-453-prepush-docs-fastpath.md",
+        "path": ".agent/tasks/archive/TASK-453-prepush-docs-fastpath.md",
         "title": "Task 453 Prepush Docs Fastpath",
         "status": "unknown",
         "concepts": [
@@ -2056,7 +2056,7 @@
         ]
       },
       "TASK-454": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-454-approval-channel-routing-fidelity.md",
+        "path": ".agent/tasks/archive/TASK-454-approval-channel-routing-fidelity.md",
         "title": "Task 454 Approval Channel Routing Fidelity",
         "status": "unknown",
         "concepts": [
@@ -2069,7 +2069,7 @@
         ]
       },
       "TASK-455": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-455-approval-project-identity.md",
+        "path": ".agent/tasks/archive/TASK-455-approval-project-identity.md",
         "title": "Task 455 Approval Project Identity",
         "status": "unknown",
         "concepts": [
@@ -2083,7 +2083,7 @@
         ]
       },
       "TASK-456": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-456-project-approval-override.md",
+        "path": ".agent/tasks/archive/TASK-456-project-approval-override.md",
         "title": "Task 456 Project Approval Override",
         "status": "unknown",
         "concepts": [
@@ -2095,7 +2095,7 @@
         ]
       },
       "TASK-457": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-457-structural-infra-classification.md",
+        "path": ".agent/tasks/archive/TASK-457-structural-infra-classification.md",
         "title": "Task 457 Structural Infra Classification",
         "status": "unknown",
         "concepts": [
@@ -2107,7 +2107,7 @@
         ]
       },
       "TASK-458": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-458-platform-outage-breaker.md",
+        "path": ".agent/tasks/archive/TASK-458-platform-outage-breaker.md",
         "title": "Task 458 Platform Outage Breaker",
         "status": "unknown",
         "concepts": [
@@ -2120,7 +2120,7 @@
         ]
       },
       "TASK-459": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-459-irreversible-action-audit.md",
+        "path": ".agent/tasks/archive/TASK-459-irreversible-action-audit.md",
         "title": "Irreversible-action audit \u2014 destructive sites require typed verdicts with positive evidence",
         "status": "completed",
         "concepts": [
@@ -2135,7 +2135,7 @@
         ]
       },
       "TASK-460": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-460-delivery-evidence-false-success.md",
+        "path": ".agent/tasks/TASK-460-delivery-evidence-false-success.md",
         "title": "Delivery-evidence audit \u2014 green CI is not proof the requested change shipped (false-success class)",
         "status": "dispatched",
         "concepts": [
@@ -2154,7 +2154,7 @@
         ]
       },
       "TASK-461": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-461-app-cutover-sdk-token-wiring.md",
+        "path": ".agent/tasks/archive/TASK-461-app-cutover-sdk-token-wiring.md",
         "title": "GitHub App cutover \u2014 SDK-client token wiring (two legs + operator steps)",
         "status": "completed",
         "concepts": [
@@ -2170,7 +2170,7 @@
         ]
       },
       "TASK-462": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-462-dashboard-fleet-wide-metrics-scope.md",
+        "path": ".agent/tasks/archive/TASK-462-dashboard-fleet-wide-metrics-scope.md",
         "title": "Task 462 Dashboard Fleet Wide Metrics Scope",
         "status": "completed",
         "concepts": [
@@ -2182,7 +2182,7 @@
         ]
       },
       "TASK-463": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-463-gateway-chat-api.md",
+        "path": ".agent/tasks/archive/TASK-463-gateway-chat-api.md",
         "title": "C17 pilot leg \u2014 gateway operator chat API (web transport for the comms brain)",
         "status": "completed",
         "concepts": [
@@ -2195,7 +2195,7 @@
         ]
       },
       "TASK-467": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-467-durable-recovery-owner-designation.md",
+        "path": ".agent/tasks/archive/TASK-467-durable-recovery-owner-designation.md",
         "title": "Task 467 Durable Recovery Owner Designation",
         "status": "completed",
         "concepts": [
@@ -2209,7 +2209,7 @@
         ]
       },
       "TASK-468": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-468-recovery-owner-death-handling.md",
+        "path": ".agent/tasks/archive/TASK-468-recovery-owner-death-handling.md",
         "title": "Task 468 Recovery Owner Death Handling",
         "status": "completed",
         "concepts": [
@@ -2222,7 +2222,7 @@
         ]
       },
       "TASK-469": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-469-chat-api-gateway-wiring-latestseq.md",
+        "path": ".agent/tasks/archive/TASK-469-chat-api-gateway-wiring-latestseq.md",
         "title": "Task 469 Chat Api Gateway Wiring Latestseq",
         "status": "completed",
         "concepts": [
@@ -2234,7 +2234,7 @@
         ]
       },
       "TASK-470": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-470-excerpt-bundle-budget-reconcile.md",
+        "path": ".agent/tasks/archive/TASK-470-excerpt-bundle-budget-reconcile.md",
         "title": "Task 470 Excerpt Bundle Budget Reconcile",
         "status": "completed",
         "concepts": [
@@ -2246,7 +2246,7 @@
         ]
       },
       "TASK-471": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-471-canary-declined-rows-two-legs.md",
+        "path": ".agent/tasks/archive/TASK-471-canary-declined-rows-two-legs.md",
         "title": "Task 471 Canary Declined Rows Two Legs",
         "status": "completed",
         "concepts": [
@@ -2257,7 +2257,7 @@
         ]
       },
       "TASK-472": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-472-ci-wait-reentry-clock-reset.md",
+        "path": ".agent/tasks/archive/TASK-472-ci-wait-reentry-clock-reset.md",
         "title": "Task 472 Ci Wait Reentry Clock Reset",
         "status": "completed",
         "concepts": [
@@ -2268,7 +2268,7 @@
         ]
       },
       "TASK-473": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-473-review-claim-guard-owner-health.md",
+        "path": ".agent/tasks/archive/TASK-473-review-claim-guard-owner-health.md",
         "title": "Task 473 Review Claim Guard Owner Health",
         "status": "completed",
         "concepts": [
@@ -2281,7 +2281,7 @@
         ]
       },
       "TASK-474": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-474-ci-wait-sha-change-clock-reset.md",
+        "path": ".agent/tasks/archive/TASK-474-ci-wait-sha-change-clock-reset.md",
         "title": "Task 474 Ci Wait Sha Change Clock Reset",
         "status": "completed",
         "concepts": [
@@ -2292,7 +2292,7 @@
         ]
       },
       "TASK-475": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-475-review-guard-test-dedup-reuse-ci-claim-release.md",
+        "path": ".agent/tasks/archive/TASK-475-review-guard-test-dedup-reuse-ci-claim-release.md",
         "title": "Task 475 Review Guard Test Dedup Reuse Ci Claim Release",
         "status": "completed",
         "concepts": [
@@ -2305,7 +2305,7 @@
         ]
       },
       "TASK-476": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-476-running-version-observability.md",
+        "path": ".agent/tasks/archive/TASK-476-running-version-observability.md",
         "title": "Running-version observability \u2014 build_info metric, real /health version, doctor 3-way check",
         "status": "dispatched",
         "concepts": [
@@ -2316,7 +2316,7 @@
         ]
       },
       "TASK-477": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-477-deadman-rules-never-loaded.md",
+        "path": ".agent/tasks/archive/TASK-477-deadman-rules-never-loaded.md",
         "title": "Dead-man streak alerts can never fire \u2014 daemon rule set omits all dead-man rules (kill-drill A find)",
         "status": "dispatched",
         "concepts": [
@@ -2327,7 +2327,7 @@
         ]
       },
       "TASK-479": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-479-ghguard-parser-parity.md",
+        "path": ".agent/tasks/archive/TASK-479-ghguard-parser-parity.md",
         "title": "gh-guard parser parity \u2014 the guard must derive what `gh` derives",
         "status": "completed",
         "concepts": [
@@ -2340,7 +2340,7 @@
         ]
       },
       "TASK-480": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-480-safe-noop-decline-contract.md",
+        "path": ".agent/tasks/archive/TASK-480-safe-noop-decline-contract.md",
         "title": "Safe no-op / decline contract \u2014 a dedicated signal, never the mandatory exit signal",
         "status": "completed",
         "concepts": [
@@ -2352,7 +2352,7 @@
         ]
       },
       "TASK-481": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-481-review-followup-defects.md",
+        "path": ".agent/tasks/archive/TASK-481-review-followup-defects.md",
         "title": "Three independent defects surfaced by the lkshrk PR review",
         "status": "completed",
         "concepts": [
@@ -2368,7 +2368,7 @@
         ]
       },
       "TASK-482": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-482-approval-callback-authorization.md",
+        "path": ".agent/tasks/archive/TASK-482-approval-callback-authorization.md",
         "title": "Authorize approval decisions \u2014 Telegram callback + Slack interaction (fixes #5149)",
         "status": "dispatched",
         "concepts": [
@@ -2380,7 +2380,7 @@
         ]
       },
       "TASK-483": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-483-spec-guard-hardening-docs.md",
+        "path": ".agent/tasks/archive/TASK-483-spec-guard-hardening-docs.md",
         "title": "Spec-guard hardening + intake-gate docs (fixes #5150, #5152)",
         "status": "dispatched",
         "concepts": [
@@ -2390,7 +2390,7 @@
         ]
       },
       "TASK-484": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-484-dashboard-metrics-cards-honesty.md",
+        "path": ".agent/tasks/archive/TASK-484-dashboard-metrics-cards-honesty.md",
         "title": "Dashboard metrics cards \u2014 honest labeling, legible cached band, Claude 5 pricing",
         "status": "dispatched",
         "concepts": [
@@ -2420,7 +2420,7 @@
         ]
       },
       "TASK-486": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-486-iteration-limit-close-mode-gate.md",
+        "path": ".agent/tasks/archive/TASK-486-iteration-limit-close-mode-gate.md",
         "title": "Mode-gate the iteration-limit PR closes + document both limit fields (GH-5227)",
         "status": "completed",
         "concepts": [
@@ -2776,7 +2776,7 @@
         ]
       },
       "TASK-576": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-576-outbound-messaging-gaps.md",
+        "path": ".agent/tasks/archive/TASK-576-outbound-messaging-gaps.md",
         "title": "Outbound messaging gaps \u2014 approvals and notices that silently go nowhere",
         "status": "in-progress",
         "concepts": [
@@ -2788,7 +2788,7 @@
         ]
       },
       "TASK-577": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/archive/TASK-577-orphan-pilot-branch-sweeper.md",
+        "path": ".agent/tasks/archive/TASK-577-orphan-pilot-branch-sweeper.md",
         "title": "Task 577 Orphan Pilot Branch Sweeper",
         "status": "dispatched",
         "concepts": [
@@ -2813,7 +2813,7 @@
         ]
       },
       "TASK-581": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-581-bootstrap-unit-economics.md",
+        "path": ".agent/tasks/TASK-581-bootstrap-unit-economics.md",
         "title": "Bootstrap unit economics \u2014 measure deep-research cost per repo size, set the per-repo cap and the degrade path",
         "status": "backlog",
         "concepts": [
@@ -2829,7 +2829,7 @@
         ]
       },
       "TASK-589": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-589-daemon-owned-daily-ticket-cap.md",
+        "path": ".agent/tasks/TASK-589-daemon-owned-daily-ticket-cap.md",
         "title": "Daemon-owned daily ticket cap \u2014 one hold at `Begin`, console renders the cap and shows the notice",
         "status": "dispatched",
         "concepts": [
@@ -2879,9 +2879,9 @@
         ]
       },
       "TASK-596": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.agent/tasks/TASK-596-operator-pause-resume-admission-and-usage-limit-pause.md",
+        "path": ".agent/tasks/archive/TASK-596-operator-pause-resume-admission-and-usage-limit-pause.md",
         "title": "operator pause / resume of task admission, and an automatic admission pause on a Claude usage-limit failure",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "api",
           "theory of mind",
@@ -3192,7 +3192,7 @@
         ]
       },
       "TASK-646": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/task646/.agent/tasks/TASK-646-move-pilot-cloud-docs-to-private-repo.md",
+        "path": ".agent/tasks/archive/TASK-646-move-pilot-cloud-docs-to-private-repo.md",
         "title": "Move Pilot Cloud docs out of the public `pilot` repo into `pilot-console/.agent`",
         "status": "completed",
         "concepts": [
@@ -3207,9 +3207,9 @@
         ]
       },
       "TASK-647": {
-        "path": ".agent/tasks/TASK-647-research-page-subagent-context-chat-events.md",
+        "path": ".agent/tasks/archive/TASK-647-research-page-subagent-context-chat-events.md",
         "title": "Research page `subagent` + `context` chat events \u2014 the daemon reports sub-agent start/done with durations and the turn's Navigator read counts (pilot#5810, roadmap P17 / U9)",
-        "status": "shipped",
+        "status": "completed",
         "concepts": [
           "frontend",
           "markers",
@@ -3270,7 +3270,7 @@
         ]
       },
       "TASK-651": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/task-651-step5-spec/.agent/tasks/TASK-651-agent-uid-isolation.md",
+        "path": ".agent/tasks/TASK-651-agent-uid-isolation.md",
         "title": "Agent isolation \u2014 agent sessions under a separate Unix user, read-only GitHub token per run, secrets from SSM",
         "status": "dispatched",
         "concepts": [
@@ -3381,7 +3381,7 @@
         ]
       },
       "TASK-652": {
-        "path": ".agent/tasks/TASK-652-dashboard-banner-model-line-billing-word.md",
+        "path": ".agent/tasks/archive/TASK-652-dashboard-banner-model-line-billing-word.md",
         "title": "Dashboard banner \u2014 model line and a plain billing word, both inside the banner",
         "status": "completed",
         "concepts": [
@@ -3393,7 +3393,7 @@
         ]
       },
       "TASK-653": {
-        "path": ".agent/tasks/TASK-653-one-price-table.md",
+        "path": ".agent/tasks/archive/TASK-653-one-price-table.md",
         "title": "One price table \u2014 the same rates for the cost estimate, the dashboard card and the replay recorder",
         "status": "completed",
         "concepts": [
@@ -3496,7 +3496,8 @@
           "https://github.com/qf-studio/pilot/issues/6751",
           "https://github.com/qf-studio/pilot/issues/6761",
           "https://github.com/qf-studio/studio-sdk/issues/193",
-          "https://github.com/qf-studio/pilot/issues/6779"
+          "https://github.com/qf-studio/pilot/issues/6779",
+          "https://github.com/qf-studio/pilot/pull/6780"
         ]
       },
       "TASK-659": {
@@ -3574,6 +3575,20 @@
           "context",
           "api",
           "deployment"
+        ]
+      },
+      "TASK-663": {
+        "path": ".agent/tasks/TASK-663-roadmap-refresh-follow-ups.md",
+        "title": "Roadmap refresh follow-ups of 11-30 \u2014 the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split",
+        "status": "dispatched",
+        "concepts": [
+          "api",
+          "context",
+          "testing",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6782"
         ]
       }
     },
@@ -14720,6 +14735,26 @@
       "from": "TASK-662",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -14919,7 +14954,8 @@
       "TASK-658",
       "TASK-659",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-663"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15362,7 +15398,8 @@
       "TASK-659",
       "TASK-660",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-663"
     ],
     "conversational-bot": [
       "mem-036",
@@ -15688,7 +15725,8 @@
       "TASK-659",
       "TASK-660",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-663"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16836,7 +16874,8 @@
       "TASK-661",
       "TASK-662",
       "mem-357",
-      "mem-358"
+      "mem-358",
+      "TASK-663"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17609,10 +17648,10 @@
       "mem-359"
     ]
   },
-  "last_updated": "2026-11-30T08:46:49.259380+00:00",
+  "last_updated": "2026-11-30T09:21:06.208744+00:00",
   "stats": {
-    "total_nodes": 864,
-    "total_edges": 924,
+    "total_nodes": 865,
+    "total_edges": 928,
     "memory_count": 485
   },
   "metadata": {

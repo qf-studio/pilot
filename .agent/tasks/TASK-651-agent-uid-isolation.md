@@ -3874,7 +3874,7 @@ sudo -n -u pilot-agent curl -s -m 2 http://127.0.0.1:9091/health   # must fail
 ## Refs
 
 - `.agent/system/agent-isolation-design.md`
-- `.agent/tasks/TASK-650-secret-exposure-hardening.md` · `.agent/tasks/TASK-461-app-cutover-sdk-token-wiring.md`
+- `.agent/tasks/TASK-650-secret-exposure-hardening.md` · `.agent/tasks/archive/TASK-461-app-cutover-sdk-token-wiring.md`
 - `.agent/sops/operations/secret-leak-response.md` · `.agent/sops/development/dispatch-task-legs-to-pilot.md`
 - Memories mem-300, mem-301, mem-302, mem-303, mem-304, mem-305
 
