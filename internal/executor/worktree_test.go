@@ -1665,3 +1665,311 @@ func TestWorktreeManagers_CreationIsSerial(t *testing.T) {
 		t.Fatalf("max managers inside the creation section at one time = %d, want 1", got)
 	}
 }
+
+// isolateWorktreeTempDir points os.TempDir at a fresh directory of the test,
+// so the scan of the stale worktree cleanup only sees the directories of the
+// test, and returns it.
+func isolateWorktreeTempDir(t *testing.T) string {
+	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if got := os.TempDir(); got != tmp {
+		t.Fatalf("os.TempDir() = %q after setting TMPDIR, want %q", got, tmp)
+	}
+	return tmp
+}
+
+// runTestGit runs git in dir with a scrubbed environment and returns its
+// trimmed output; it fails the test when git fails.
+func runTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = testutil.ScrubbedGitEnv()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// testBranchExists reports whether the local branch exists in repo.
+func testBranchExists(t *testing.T, repo, branch string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = repo
+	cmd.Env = testutil.ScrubbedGitEnv()
+	return cmd.Run() == nil
+}
+
+// testIsListedWorktree reports whether git lists path as a worktree of repo.
+func testIsListedWorktree(t *testing.T, repo, path string) bool {
+	t.Helper()
+	want := canonicalRepoPath(path)
+	for _, line := range strings.Split(runTestGit(t, repo, "worktree", "list", "--porcelain"), "\n") {
+		if p, ok := strings.CutPrefix(line, "worktree "); ok && canonicalRepoPath(p) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// setupIsolatedTestRepoWithRemote creates a repository whose default branch is
+// branch, with a bare origin in t.TempDir that has the branch and an
+// origin/HEAD that points at it.
+func setupIsolatedTestRepoWithRemote(t *testing.T, branch string) string {
+	t.Helper()
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+	}
+
+	remote := t.TempDir()
+	runTestGit(t, remote, "init", "--bare", "-b", branch)
+
+	local := t.TempDir()
+	runTestGit(t, local, "init", "-b", branch)
+	runTestGit(t, local, "config", "user.email", "test@example.com")
+	runTestGit(t, local, "config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(local, "README.md"), []byte("# Test\n"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	runTestGit(t, local, "add", ".")
+	runTestGit(t, local, "commit", "-m", "Initial commit")
+	runTestGit(t, local, "remote", "add", "origin", remote)
+	runTestGit(t, local, "push", "-u", "origin", "HEAD:"+branch)
+	runTestGit(t, local, "remote", "set-head", "origin", branch)
+	return local
+}
+
+func TestCleanupStale_SkipsLiveWorktreeOfOtherRun(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	// The first run of the repository holds a live worktree: its directory is
+	// pilot-worktree-GH-1-<number>.
+	first := NewWorktreeManager(repo)
+	r1, err := first.CreateWorktreeWithBranch(ctx, "GH-1", "pilot/GH-1-first", "main")
+	if err != nil {
+		t.Fatalf("first run: CreateWorktreeWithBranch: %v", err)
+	}
+	defer r1.Cleanup()
+
+	// A second run of the same repository, with its own manager, whose task ID
+	// sanitizes to the same text (GH/1 -> GH-1) and whose branch text (GH-1) is
+	// contained in the name of the first directory: the directory of the first
+	// run matches the scan of the second, only the registry protects it.
+	second := NewWorktreeManager(repo)
+	r2, err := second.CreateWorktreeWithBranch(ctx, "GH/1", "GH-1", "main")
+	if err != nil {
+		t.Fatalf("second run: CreateWorktreeWithBranch: %v", err)
+	}
+	defer r2.Cleanup()
+
+	if !isStaleWorktreeDirOfTask(filepath.Base(r1.Path), sanitizeBranchName("GH/1")) {
+		t.Fatalf("test setup: %s does not match the scan of task GH/1", r1.Path)
+	}
+	if _, err := os.Stat(r1.Path); err != nil {
+		t.Fatalf("the live worktree of the first run was removed by the cleanup of the second: %v", err)
+	}
+	if !testIsListedWorktree(t, repo, r1.Path) {
+		t.Fatalf("git no longer lists the live worktree %s of the first run", r1.Path)
+	}
+	if got := runTestGit(t, r1.Path, "branch", "--show-current"); got != "pilot/GH-1-first" {
+		t.Fatalf("first worktree is on %q, want pilot/GH-1-first", got)
+	}
+}
+
+func TestCleanupStale_RemovesStaleDirOfSameTask(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	tmp := isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	// A worktree left by an earlier run of the same task that no run uses.
+	stale := filepath.Join(tmp, "pilot-worktree-GH-2-1234567890")
+	runTestGit(t, repo, "worktree", "add", "--detach", stale, "main")
+	if isLiveWorktree(stale) {
+		t.Fatalf("test setup: %s is registered as live", stale)
+	}
+
+	m := NewWorktreeManager(repo)
+	r, err := m.CreateWorktreeWithBranch(ctx, "GH-2", "pilot/GH-2", "main")
+	if err != nil {
+		t.Fatalf("CreateWorktreeWithBranch: %v", err)
+	}
+	defer r.Cleanup()
+
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale directory %s of the same task still exists (stat err %v)", stale, err)
+	}
+	if testIsListedWorktree(t, repo, stale) {
+		t.Fatalf("git still lists the stale worktree %s", stale)
+	}
+	if _, err := os.Stat(r.Path); err != nil {
+		t.Fatalf("new worktree %s: %v", r.Path, err)
+	}
+}
+
+func TestCleanupStale_NoPrefixCollision(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	tmp := isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	// Directories of other tasks that no run uses: task GH-12, and a task
+	// whose name contains the branch text pilot-GH-1 of task GH-1.
+	others := []string{
+		filepath.Join(tmp, "pilot-worktree-GH-12-1234567890"),
+		filepath.Join(tmp, "pilot-worktree-x-pilot-GH-12-1234567890"),
+	}
+	for _, dir := range others {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	m := NewWorktreeManager(repo)
+	r, err := m.CreateWorktreeWithBranch(ctx, "GH-1", "pilot/GH-1", "main")
+	if err != nil {
+		t.Fatalf("CreateWorktreeWithBranch: %v", err)
+	}
+	defer r.Cleanup()
+
+	for _, dir := range others {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("directory %s of a different task was removed by the cleanup of task GH-1: %v", dir, err)
+		}
+	}
+}
+
+func TestCleanupStale_DirNameMatch(t *testing.T) {
+	tests := []struct {
+		name     string
+		taskSafe string
+		want     bool
+	}{
+		{"pilot-worktree-GH-1-1700000000000000000", "GH-1", true},
+		{"pilot-worktree-GH-12-1700000000000000000", "GH-1", false},
+		{"pilot-worktree-GH-1-2-1700000000000000000", "GH-1", false},
+		{"pilot-worktree-x-pilot-GH-1-1700000000000000000", "pilot-GH-1", false},
+		{"pilot-worktree-GH-1-", "GH-1", false},
+		{"pilot-worktree-GH-1-12a", "GH-1", false},
+		{"pilot-worktree-pool-0", "GH-1", false},
+		{"other-GH-1-123", "GH-1", false},
+	}
+	for _, tt := range tests {
+		if got := isStaleWorktreeDirOfTask(tt.name, tt.taskSafe); got != tt.want {
+			t.Errorf("isStaleWorktreeDirOfTask(%q, %q) = %v, want %v", tt.name, tt.taskSafe, got, tt.want)
+		}
+	}
+}
+
+func TestCleanupStale_BaseBranchNotMain(t *testing.T) {
+	repo := setupIsolatedTestRepoWithRemote(t, "trunk")
+	tmp := isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	// A stale worktree of branch pilot/GH-5 with no commit of its own, and one
+	// of branch pilot/GH-6 with a commit of its own; no run uses either.
+	runTestGit(t, repo, "worktree", "add", "-b", "pilot/GH-5", filepath.Join(tmp, "stale-GH-5"), "origin/trunk")
+	wt6 := filepath.Join(tmp, "stale-GH-6")
+	runTestGit(t, repo, "worktree", "add", "-b", "pilot/GH-6", wt6, "origin/trunk")
+	if err := os.WriteFile(filepath.Join(wt6, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatalf("write work.txt: %v", err)
+	}
+	runTestGit(t, wt6, "add", ".")
+	runTestGit(t, wt6, "commit", "-m", "work")
+
+	m := NewWorktreeManager(repo)
+	if got := m.resolveBaseBranch(ctx); got != "trunk" {
+		t.Fatalf("test setup: resolveBaseBranch = %q, want trunk", got)
+	}
+
+	m.cleanupStaleWorktreeForBranch(ctx, "GH-5", "pilot/GH-5")
+	if testBranchExists(t, repo, "pilot/GH-5") {
+		t.Errorf("stale branch pilot/GH-5 with no commit of its own was not deleted")
+	}
+
+	m.cleanupStaleWorktreeForBranch(ctx, "GH-6", "pilot/GH-6")
+	if !testBranchExists(t, repo, "pilot/GH-6") {
+		t.Errorf("branch pilot/GH-6 with a commit of its own was deleted")
+	}
+}
+
+func TestCleanupStale_NoBaseRefKeepsBranch(t *testing.T) {
+	// No origin: the ref origin/main does not exist, so the branch is kept.
+	repo := setupIsolatedTestRepo(t)
+	tmp := isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	runTestGit(t, repo, "worktree", "add", "-b", "pilot/GH-7", filepath.Join(tmp, "stale-GH-7"), "main")
+
+	m := NewWorktreeManager(repo)
+	m.cleanupStaleWorktreeForBranch(ctx, "GH-7", "pilot/GH-7")
+	if !testBranchExists(t, repo, "pilot/GH-7") {
+		t.Errorf("branch pilot/GH-7 was deleted although origin/main does not exist")
+	}
+}
+
+func TestLiveWorktreeRegistry_RemovedOnCleanup(t *testing.T) {
+	repo := setupIsolatedTestRepoWithRemote(t, "main")
+	isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	t.Run("CreateWorktreeWithBranch", func(t *testing.T) {
+		m := NewWorktreeManager(repo)
+		r, err := m.CreateWorktreeWithBranch(ctx, "GH-8", "pilot/GH-8", "")
+		if err != nil {
+			t.Fatalf("CreateWorktreeWithBranch: %v", err)
+		}
+		if !isLiveWorktree(r.Path) {
+			t.Fatalf("%s is not live after creation", r.Path)
+		}
+		r.Cleanup()
+		if isLiveWorktree(r.Path) {
+			t.Fatalf("%s is still live after cleanup", r.Path)
+		}
+	})
+
+	t.Run("CreateWorktree", func(t *testing.T) {
+		m := NewWorktreeManager(repo)
+		r, err := m.CreateWorktree(ctx, "GH-9")
+		if err != nil {
+			t.Fatalf("CreateWorktree: %v", err)
+		}
+		if !isLiveWorktree(r.Path) {
+			t.Fatalf("%s is not live after creation", r.Path)
+		}
+		r.Cleanup()
+		if isLiveWorktree(r.Path) {
+			t.Fatalf("%s is still live after cleanup", r.Path)
+		}
+	})
+
+	t.Run("Acquire", func(t *testing.T) {
+		m := NewWorktreeManagerWithPool(repo, 1)
+		defer m.Close()
+		if err := m.WarmPool(ctx); err != nil {
+			t.Fatalf("WarmPool: %v", err)
+		}
+		if m.PoolAvailable() != 1 {
+			t.Fatalf("PoolAvailable = %d, want 1", m.PoolAvailable())
+		}
+		r, err := m.Acquire(ctx, "GH-10", "pilot/GH-10", "")
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		if m.PoolAvailable() != 0 {
+			t.Fatalf("test setup: Acquire did not take the pooled worktree")
+		}
+		if !isLiveWorktree(r.Path) {
+			t.Fatalf("%s is not live after Acquire", r.Path)
+		}
+		r.Cleanup()
+		if isLiveWorktree(r.Path) {
+			t.Fatalf("%s is still live after release", r.Path)
+		}
+	})
+}
