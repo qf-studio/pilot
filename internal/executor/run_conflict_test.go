@@ -229,6 +229,15 @@ func TestConflictsWithRunning(t *testing.T) {
 			reason:    runConflictDependency,
 		},
 		{
+			// GH-6835: the gap the review of PR 6833 found — only the running
+			// text names the dependency, and the scopes are apart.
+			name:      "running ticket names the candidate as a dependency, different directories",
+			candidate: safeRunRow("GH-10", "cmd/pilot"),
+			running:   []*memory.Execution{with(safeRunRow("GH-20", "internal/gateway"), func(e *memory.Execution) { e.TaskDescription += "\nDepends on: #10" })},
+			want:      true,
+			reason:    runConflictDependency,
+		},
+		{
 			name:      "second running row conflicts",
 			candidate: safeRunRow("GH-1", "internal/alpha"),
 			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta"), safeRunRow("GH-3", "internal/alpha")},

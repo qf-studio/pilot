@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -8299,5 +8300,393 @@ func TestDispatcher_MaxRunsIsClamped(t *testing.T) {
 		if got[p] != w {
 			t.Errorf("runLimit(%s) with fn = %d: got %d, want %d", p, values[p], got[p], w)
 		}
+	}
+}
+
+// gatedBackend holds each call until the test releases the task ID of the
+// call (GH-6835). It records the starts and ends, and the largest number of
+// calls in progress at the same time. A call for panicTaskID panics at once.
+type gatedBackend struct {
+	mu          sync.Mutex
+	starts      []string
+	ends        []string
+	inFlight    int
+	maxInFlight int
+	release     map[string]chan struct{}
+	panicTaskID string
+	started     chan string
+}
+
+func newGatedBackend(taskIDs ...string) *gatedBackend {
+	b := &gatedBackend{
+		release: make(map[string]chan struct{}, len(taskIDs)),
+		started: make(chan string, len(taskIDs)+1),
+	}
+	for _, id := range taskIDs {
+		b.release[id] = make(chan struct{})
+	}
+	return b
+}
+
+func (b *gatedBackend) Name() string      { return "gated" }
+func (b *gatedBackend) IsAvailable() bool { return true }
+func (b *gatedBackend) Execute(ctx context.Context, opts ExecuteOptions) (*BackendResult, error) {
+	b.mu.Lock()
+	b.starts = append(b.starts, opts.TaskID)
+	b.inFlight++
+	b.maxInFlight = max(b.maxInFlight, b.inFlight)
+	gate := b.release[opts.TaskID]
+	b.mu.Unlock()
+	b.started <- opts.TaskID
+
+	defer func() {
+		b.mu.Lock()
+		b.inFlight--
+		b.ends = append(b.ends, opts.TaskID)
+		b.mu.Unlock()
+	}()
+	if opts.TaskID == b.panicTaskID {
+		panic("gated backend: panic for " + opts.TaskID)
+	}
+	select {
+	case <-gate:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &BackendResult{Success: true, Output: "gated success"}, nil
+}
+
+// open releases the call of taskID.
+func (b *gatedBackend) open(taskID string) { close(b.release[taskID]) }
+
+// snapshot returns a copy of the starts and ends and the largest number of
+// calls in progress at the same time.
+func (b *gatedBackend) snapshot() (starts, ends []string, maxInFlight int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.starts), slices.Clone(b.ends), b.maxInFlight
+}
+
+// waitStart waits for the next backend call to start and returns its task ID.
+func (b *gatedBackend) waitStart(t *testing.T) string {
+	t.Helper()
+	select {
+	case id := <-b.started:
+		return id
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for a backend call to start")
+		return ""
+	}
+}
+
+// noStart fails the test when a backend call starts within a short window.
+func (b *gatedBackend) noStart(t *testing.T, why string) {
+	t.Helper()
+	select {
+	case id := <-b.started:
+		t.Fatalf("backend call for %s started; %s", id, why)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// parallelQueue seeds one queued row per entry of rows (oldest first) and
+// returns a worker for their project with the given run limit (GH-6835).
+// Each row gets the execution ID "exec-<task ID>".
+func parallelQueue(t *testing.T, limit int, backend Backend, rows ...*memory.Execution) (*ProjectWorker, *memory.Store) {
+	t.Helper()
+	store, cleanup := setupTestStore(t)
+	t.Cleanup(cleanup)
+
+	projectPath := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	for i, row := range rows {
+		row.ID = "exec-" + row.TaskID
+		row.ProjectPath = projectPath
+		row.Status = "queued"
+		row.CreatedAt = base.Add(time.Duration(i) * time.Second)
+		if err := store.SaveExecution(row); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", row.TaskID, err)
+		}
+	}
+
+	stubFetchIssueState(t, func(_ context.Context, _ *Runner, _ *Task, _ string) (IssueState, error) {
+		return IssueState{Closed: false}, nil
+	})
+	origMergedPR := mergedPRPreflightCheck
+	mergedPRPreflightCheck = func(_ context.Context, _, _ string) (string, error) { return "", nil }
+	t.Cleanup(func() { mergedPRPreflightCheck = origMergedPR })
+
+	runner := NewRunnerWithBackend(backend)
+	runner.skipPreflightChecks = true
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+	worker := NewProjectWorker(projectPath, store, runner, slog.Default())
+	worker.maxRuns = limit
+	return worker, store
+}
+
+// startProcessQueue runs processQueue in a goroutine; the channel closes when
+// it returns.
+func startProcessQueue(worker *ProjectWorker) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.processQueue(context.Background())
+	}()
+	return done
+}
+
+func waitReturn(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("processQueue did not return")
+	}
+}
+
+func assertNotReturned(t *testing.T, done <-chan struct{}, why string) {
+	t.Helper()
+	select {
+	case <-done:
+		t.Fatalf("processQueue returned; %s", why)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func assertExecStatus(t *testing.T, store *memory.Store, execID, want string) {
+	t.Helper()
+	got, err := store.GetExecution(execID)
+	if err != nil {
+		t.Fatalf("GetExecution(%s): %v", execID, err)
+	}
+	if got.Status != want {
+		t.Errorf("%s status = %q, want %q (error: %s)", execID, got.Status, want, got.Error)
+	}
+}
+
+// TestProcessQueue_LimitOneStaysSerial pins GH-6835: with the limit 1 two
+// rows that could run together still run one after the other.
+func TestProcessQueue_LimitOneStaysSerial(t *testing.T) {
+	const a, b = "GH-9701", "GH-9702"
+	backend := newGatedBackend(a, b)
+	worker, store := parallelQueue(t, 1, backend, safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"))
+
+	done := startProcessQueue(worker)
+	if got := backend.waitStart(t); got != a {
+		t.Fatalf("first call = %s, want %s", got, a)
+	}
+	backend.noStart(t, "with the limit 1 the second row must wait for the first")
+	backend.open(a)
+	if got := backend.waitStart(t); got != b {
+		t.Fatalf("second call = %s, want %s", got, b)
+	}
+	backend.open(b)
+	waitReturn(t, done)
+
+	starts, ends, maxInFlight := backend.snapshot()
+	if maxInFlight != 1 {
+		t.Errorf("max calls in progress = %d, want 1", maxInFlight)
+	}
+	if want := []string{a, b}; !reflect.DeepEqual(starts, want) || !reflect.DeepEqual(ends, want) {
+		t.Errorf("starts = %v, ends = %v, want both %v", starts, ends, want)
+	}
+	assertExecStatus(t, store, "exec-"+a, "completed")
+	assertExecStatus(t, store, "exec-"+b, "completed")
+}
+
+// TestProcessQueue_TwoSlots_RunsTwoAtTheSameTime pins GH-6835: with the
+// limit 2 two rows that can run together are in progress at the same time.
+func TestProcessQueue_TwoSlots_RunsTwoAtTheSameTime(t *testing.T) {
+	const a, b = "GH-9711", "GH-9712"
+	backend := newGatedBackend(a, b)
+	worker, store := parallelQueue(t, 2, backend, safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"))
+
+	done := startProcessQueue(worker)
+	first, second := backend.waitStart(t), backend.waitStart(t)
+	if got := []string{first, second}; !slices.Contains(got, a) || !slices.Contains(got, b) {
+		t.Fatalf("calls in progress = %v, want %s and %s", got, a, b)
+	}
+	if running := worker.running.snapshot(); len(running) != 2 {
+		t.Errorf("running set = %v, want two IDs", running)
+	}
+	backend.open(a)
+	backend.open(b)
+	waitReturn(t, done)
+
+	if _, _, maxInFlight := backend.snapshot(); maxInFlight != 2 {
+		t.Errorf("max calls in progress = %d, want 2", maxInFlight)
+	}
+	assertExecStatus(t, store, "exec-"+a, "completed")
+	assertExecStatus(t, store, "exec-"+b, "completed")
+	if running := worker.running.snapshot(); len(running) != 0 {
+		t.Errorf("running set = %v after processQueue, want empty", running)
+	}
+}
+
+// TestProcessQueue_TwoSlots_ConflictingRowWaits pins GH-6835: a row that
+// conflictsWithRunning refuses stays queued while the first runs, and starts
+// in the same processQueue call once the first ended.
+func TestProcessQueue_TwoSlots_ConflictingRowWaits(t *testing.T) {
+	const a, b = "GH-9721", "GH-9722"
+	backend := newGatedBackend(a, b)
+	// Both texts name internal/alpha: a scope conflict.
+	worker, store := parallelQueue(t, 2, backend, safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/alpha"))
+
+	done := startProcessQueue(worker)
+	if got := backend.waitStart(t); got != a {
+		t.Fatalf("first call = %s, want %s", got, a)
+	}
+	backend.noStart(t, "the second row conflicts with the run in flight")
+	assertExecStatus(t, store, "exec-"+b, "queued")
+
+	backend.open(a)
+	if got := backend.waitStart(t); got != b {
+		t.Fatalf("second call = %s, want %s", got, b)
+	}
+	backend.open(b)
+	waitReturn(t, done)
+
+	starts, ends, maxInFlight := backend.snapshot()
+	if maxInFlight != 1 {
+		t.Errorf("max calls in progress = %d, want 1", maxInFlight)
+	}
+	if want := []string{a, b}; !reflect.DeepEqual(starts, want) || !reflect.DeepEqual(ends, want) {
+		t.Errorf("starts = %v, ends = %v, want both %v", starts, ends, want)
+	}
+	assertExecStatus(t, store, "exec-"+a, "completed")
+	assertExecStatus(t, store, "exec-"+b, "completed")
+}
+
+// TestProcessQueue_TwoSlots_ThirdRowStartsWhenASlotIsFree pins GH-6835:
+// three rows that can run together never have more than two calls in
+// progress, the third starts when a slot is free, and each runs once.
+func TestProcessQueue_TwoSlots_ThirdRowStartsWhenASlotIsFree(t *testing.T) {
+	const a, b, c = "GH-9731", "GH-9732", "GH-9733"
+	backend := newGatedBackend(a, b, c)
+	worker, store := parallelQueue(t, 2, backend,
+		safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"), safeRunRow(c, "internal/gamma"))
+
+	done := startProcessQueue(worker)
+	first, second := backend.waitStart(t), backend.waitStart(t)
+	if got := []string{first, second}; !slices.Contains(got, a) || !slices.Contains(got, b) {
+		t.Fatalf("first two calls = %v, want %s and %s", got, a, b)
+	}
+	backend.noStart(t, "both slots are taken")
+	assertExecStatus(t, store, "exec-"+c, "queued")
+
+	backend.open(a)
+	if got := backend.waitStart(t); got != c {
+		t.Fatalf("third call = %s, want %s", got, c)
+	}
+	backend.open(b)
+	backend.open(c)
+	waitReturn(t, done)
+
+	starts, _, maxInFlight := backend.snapshot()
+	if maxInFlight != 2 {
+		t.Errorf("max calls in progress = %d, want 2", maxInFlight)
+	}
+	slices.Sort(starts)
+	if want := []string{a, b, c}; !reflect.DeepEqual(starts, want) {
+		t.Errorf("starts = %v, want each of %v once", starts, want)
+	}
+	for _, id := range []string{a, b, c} {
+		assertExecStatus(t, store, "exec-"+id, "completed")
+	}
+}
+
+// TestProcessQueue_TwoSlots_ReturnsOnlyWhenNoRunIsInFlight pins GH-6835:
+// after the stop signal processQueue starts no run and returns only after
+// both runs in flight ended.
+func TestProcessQueue_TwoSlots_ReturnsOnlyWhenNoRunIsInFlight(t *testing.T) {
+	const a, b, c = "GH-9741", "GH-9742", "GH-9743"
+	backend := newGatedBackend(a, b, c)
+	worker, store := parallelQueue(t, 2, backend,
+		safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"), safeRunRow(c, "internal/gamma"))
+
+	done := startProcessQueue(worker)
+	backend.waitStart(t)
+	backend.waitStart(t)
+
+	worker.Stop()
+	assertNotReturned(t, done, "two runs are in flight")
+	backend.open(a)
+	assertNotReturned(t, done, "a run is in flight")
+	backend.open(b)
+	waitReturn(t, done)
+
+	if starts, _, _ := backend.snapshot(); len(starts) != 2 {
+		t.Errorf("starts = %v, want only the two started before the stop", starts)
+	}
+	assertExecStatus(t, store, "exec-"+a, "completed")
+	assertExecStatus(t, store, "exec-"+b, "completed")
+	assertExecStatus(t, store, "exec-"+c, "queued")
+}
+
+// TestProcessQueue_TwoSlots_AdmissionPauseBlocksTheSecondStart pins GH-6835:
+// the admission pause is checked before the second start too, and
+// processQueue waits for the run in flight before it returns.
+func TestProcessQueue_TwoSlots_AdmissionPauseBlocksTheSecondStart(t *testing.T) {
+	const a, b = "GH-9751", "GH-9752"
+	backend := newGatedBackend(a, b)
+	worker, store := parallelQueue(t, 2, backend, safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"))
+
+	// The pause is set during the pickup of the first row, after the check
+	// for that row: the first run starts, the second must not.
+	paused := &atomic.Bool{}
+	worker.setAdmissionPaused(paused)
+	stubFetchIssueState(t, func(_ context.Context, _ *Runner, task *Task, _ string) (IssueState, error) {
+		if task.ID == a {
+			paused.Store(true)
+		}
+		return IssueState{Closed: false}, nil
+	})
+
+	done := startProcessQueue(worker)
+	if got := backend.waitStart(t); got != a {
+		t.Fatalf("first call = %s, want %s", got, a)
+	}
+	backend.noStart(t, "admission is paused")
+	assertNotReturned(t, done, "a run is in flight")
+	assertExecStatus(t, store, "exec-"+b, "queued")
+
+	backend.open(a)
+	waitReturn(t, done)
+
+	assertExecStatus(t, store, "exec-"+a, "completed")
+	assertExecStatus(t, store, "exec-"+b, "queued")
+	if starts, _, _ := backend.snapshot(); !reflect.DeepEqual(starts, []string{a}) {
+		t.Errorf("starts = %v, want only %s", starts, a)
+	}
+}
+
+// TestProcessQueue_TwoSlots_PanicFreesTheSlot pins GH-6835: a panic of a run
+// does not end the process; the ticket leaves the running set and its slot
+// is free for the next row. The second row conflicts with the first, so it
+// can start only once the panicked run gave its slot back.
+func TestProcessQueue_TwoSlots_PanicFreesTheSlot(t *testing.T) {
+	const a, b = "GH-9761", "GH-9762"
+	backend := newGatedBackend(a, b)
+	backend.panicTaskID = a
+	worker, store := parallelQueue(t, 2, backend, safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/alpha"))
+
+	done := startProcessQueue(worker)
+	if got := backend.waitStart(t); got != a {
+		t.Fatalf("first call = %s, want %s", got, a)
+	}
+	if got := backend.waitStart(t); got != b {
+		t.Fatalf("second call = %s, want %s", got, b)
+	}
+	pollUntil(t, 5*time.Second, "the panicked task to leave the running set", func() bool {
+		return !slices.Contains(worker.running.snapshot(), a)
+	})
+	backend.open(b)
+	waitReturn(t, done)
+
+	// The panicked row stays running for the stale-row recovery.
+	assertExecStatus(t, store, "exec-"+a, "running")
+	assertExecStatus(t, store, "exec-"+b, "completed")
+	if running := worker.running.snapshot(); len(running) != 0 {
+		t.Errorf("running set = %v after processQueue, want empty", running)
 	}
 }
