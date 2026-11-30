@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -3309,6 +3310,14 @@ func (d *Dispatcher) ensureWorker(projectPath string) {
 	if d.maxRunsFn != nil {
 		worker.maxRuns = clampRunLimit(d.maxRunsFn(projectPath))
 	}
+	// GH-6835: the config finds a project by an exact match of its path, so a
+	// different spelling silently leaves the limit at 1; this line shows the
+	// limit arrived.
+	if worker.maxRuns > 1 {
+		d.log.Info("Project worker runs tickets in parallel",
+			slog.String("project", projectPath),
+			slog.Int("max_concurrent_runs", worker.maxRuns))
+	}
 	d.workers[projectPath] = worker
 
 	// Start worker in background
@@ -3657,8 +3666,8 @@ func clampRunLimit(n int) int {
 }
 
 // runningSet holds the task IDs a ProjectWorker runs now, in the order they
-// were added (GH-6807, TASK-664). Today a worker runs one task at a time, so
-// it holds zero or one ID; the set is the storage a second run needs.
+// were added (GH-6807, TASK-664). It holds at most as many IDs as the run
+// limit of the worker (GH-6835).
 type runningSet struct {
 	mu  sync.Mutex
 	ids []string
@@ -3711,8 +3720,9 @@ func (s *runningSet) len() int {
 	return len(s.ids)
 }
 
-// ProjectWorker processes tasks for a single project serially.
-// Only one task runs at a time per project to prevent git conflicts.
+// ProjectWorker processes tasks for a single project. With the run limit 1
+// (the default) one task runs at a time; with 2 a second task runs beside the
+// first when conflictsWithRunning allows it (GH-6835).
 type ProjectWorker struct {
 	projectPath string
 	store       *memory.Store
@@ -3761,7 +3771,7 @@ type ProjectWorker struct {
 	// maxRuns is the number of runs of this project at the same time, 1 or 2
 	// (GH-6824, TASK-664). NewProjectWorker sets 1; ensureWorker sets the
 	// value of Dispatcher.maxRunsFn. Read through runLimit; processQueue
-	// does not read it yet.
+	// starts a second run beside the first only with 2 (GH-6835).
 	maxRuns int
 }
 
@@ -3917,12 +3927,53 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 	// re-pick it at once with no backoff; the next poll retries it instead.
 	transitionFailed := make(map[string]struct{})
 
+	// GH-6835 (TASK-664): with the run limit 2, each run goes to its own
+	// goroutine and reports its end over runEnds. inFlight (execution ID ->
+	// row) holds those runs; conflicted holds the rows left queued in this
+	// pass because they conflict with a run in flight. Only this goroutine
+	// reads or writes inFlight, conflicted and the two maps above. With the
+	// limit 1 both stay empty and runOne runs in this goroutine, as before.
+	runLimit := w.runLimit()
+	inFlight := make(map[string]*memory.Execution)
+	conflicted := make(map[string]struct{})
+	runEnds := make(chan runEnd, maxWorkerRuns)
+	endRun := func(e runEnd) {
+		delete(inFlight, e.execID)
+		clear(conflicted)
+		if e.normal {
+			// GH-6326: same as after a run in this goroutine, below.
+			clear(heldThisCycle)
+			clear(transitionFailed)
+		}
+	}
+	// waitAllRuns blocks until no run is in flight; processQueue returns only then.
+	waitAllRuns := func() {
+		for len(inFlight) > 0 {
+			endRun(<-runEnds)
+		}
+	}
+	// waitForChange blocks until a run ends, a new signal arrives, the stop
+	// signal or the end of ctx; the loop then looks at the queue again (or
+	// stops at its top). A pass ends here, so conflicted is emptied.
+	waitForChange := func() {
+		select {
+		case e := <-runEnds:
+			endRun(e)
+		case <-w.signal:
+		case <-w.stopCh:
+		case <-ctx.Done():
+		}
+		clear(conflicted)
+	}
+
 	for {
 		// Check if we should stop
 		select {
 		case <-ctx.Done():
+			waitAllRuns()
 			return
 		case <-w.stopCh:
+			waitAllRuns()
 			return
 		default:
 		}
@@ -3933,8 +3984,17 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		// iteration and runs to completion below; only the NEXT pickup is
 		// gated here. Queued rows are left exactly as-is — pollers/retries
 		// may keep inserting them — so nothing is lost, it just waits.
+		// GH-6835: each start passes this check, the second one too; the
+		// runs in flight end before processQueue returns.
 		if w.admissionPaused != nil && w.admissionPaused.Load() {
+			waitAllRuns()
 			return
+		}
+
+		// GH-6835: every slot is taken; wait for a run to end.
+		if len(inFlight) >= runLimit {
+			waitForChange()
+			continue
 		}
 
 		// Get next queued task for THIS project, skipping rows already held
@@ -3943,10 +4003,13 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		// Held rows stay queued/pending in the store, so the next processQueue
 		// cycle (every poll / wakeHeldWorkers tick) re-checks them first —
 		// hold semantics (re-check per poll, escalation count) are unchanged.
-		limit := len(heldThisCycle) + len(transitionFailed) + 1
+		// GH-6835: the rows in flight and the rows left for a conflict count
+		// too, so a row behind them is in the window.
+		limit := len(heldThisCycle) + len(transitionFailed) + len(inFlight) + len(conflicted) + 1
 		tasks, err := w.store.GetQueuedTasksForProject(w.projectPath, limit)
 		if err != nil {
 			w.log.Error("Failed to get queued tasks", slog.Any("error", err))
+			waitAllRuns()
 			return
 		}
 
@@ -3970,9 +4033,15 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 					delete(transitionFailed, id)
 				}
 			}
+			for id := range conflicted {
+				if _, queued := queuedIDs[id]; !queued {
+					delete(conflicted, id)
+				}
+			}
 		}
 
 		var exec *memory.Execution
+		newConflict := false
 		for _, cand := range tasks {
 			if _, held := heldThisCycle[cand.ID]; held {
 				continue
@@ -3980,11 +4049,37 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 			if _, failed := transitionFailed[cand.ID]; failed {
 				continue
 			}
+			if _, running := inFlight[cand.ID]; running {
+				continue
+			}
+			if _, left := conflicted[cand.ID]; left {
+				continue
+			}
+			// GH-6835: a row that must not run beside the runs in flight
+			// stays queued, untouched, for this pass.
+			if len(inFlight) > 0 {
+				if conflict, reason := conflictsWithRunning(cand, inFlightRows(inFlight)); conflict {
+					w.log.Debug("Queued task left queued: it conflicts with a run in flight",
+						slog.String("execution_id", cand.ID),
+						slog.String("task_id", cand.TaskID),
+						slog.String("reason", reason))
+					conflicted[cand.ID] = struct{}{}
+					newConflict = true
+					continue
+				}
+			}
 			exec = cand
 			break
 		}
 		if exec == nil {
-			return // Queue empty, or only held tasks remain
+			if newConflict {
+				continue // read again: the window now reaches past the conflicted rows
+			}
+			if len(inFlight) == 0 {
+				return // Queue empty, or only held tasks remain
+			}
+			waitForChange()
+			continue
 		}
 		w.running.add(exec.TaskID)
 
@@ -4343,6 +4438,19 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		// Emit progress callback for task started
 		w.runner.EmitProgress(exec.TaskID, "Running", 2, fmt.Sprintf("Worker started: %s", truncateForLog(exec.TaskTitle, 40)))
 
+		// GH-6835: with the limit 2 the run goes to its own goroutine and
+		// this loop goes on to the next pick.
+		if runLimit > 1 {
+			if len(inFlight) > 0 {
+				w.log.Info("Starting a second run beside a run in flight",
+					slog.String("task_id", exec.TaskID),
+					slog.Any("running_task_ids", inFlightTaskIDs(inFlight)))
+			}
+			inFlight[exec.ID] = exec
+			w.startRun(ctx, exec, task, runEnds)
+			continue
+		}
+
 		if !w.runOne(ctx, exec, task) {
 			continue
 		}
@@ -4574,6 +4682,56 @@ func (w *ProjectWorker) runOne(ctx context.Context, exec *memory.Execution, task
 
 	w.running.remove(exec.TaskID)
 	return true
+}
+
+// runEnd is the end of a run processQueue started in its own goroutine
+// (GH-6835): normal is the result of runOne, false after a panic.
+type runEnd struct {
+	execID string
+	normal bool
+}
+
+// startRun runs runOne in a new goroutine and sends its end to ends, which
+// must have room for every run in flight. A panic of runOne is logged with
+// the task ID and drops the task from the running set; the deferred cleanup
+// inside the run has run by then. The row stays running for the stale-row
+// recovery, as after a panic of the serial loop (GH-6835).
+func (w *ProjectWorker) startRun(ctx context.Context, exec *memory.Execution, task *Task, ends chan<- runEnd) {
+	go func() {
+		normal := false
+		defer func() {
+			if r := recover(); r != nil {
+				w.log.Error("Run panicked; its slot is free again",
+					slog.String("execution_id", exec.ID),
+					slog.String("task_id", exec.TaskID),
+					slog.Any("panic", r),
+					slog.String("stack", string(debug.Stack())))
+				w.running.remove(exec.TaskID)
+			}
+			ends <- runEnd{execID: exec.ID, normal: normal}
+		}()
+		normal = w.runOne(ctx, exec, task)
+	}()
+}
+
+// inFlightRows returns the rows of inFlight, oldest first.
+func inFlightRows(inFlight map[string]*memory.Execution) []*memory.Execution {
+	rows := make([]*memory.Execution, 0, len(inFlight))
+	for _, e := range inFlight {
+		rows = append(rows, e)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].CreatedAt.Before(rows[j].CreatedAt) })
+	return rows
+}
+
+// inFlightTaskIDs returns the task IDs of inFlight, oldest first.
+func inFlightTaskIDs(inFlight map[string]*memory.Execution) []string {
+	rows := inFlightRows(inFlight)
+	ids := make([]string, len(rows))
+	for i, e := range rows {
+		ids[i] = e.TaskID
+	}
+	return ids
 }
 
 // recordExecutionEvent writes a best-effort stage-transition record to the
