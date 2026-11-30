@@ -4,10 +4,10 @@
 **State 2026-11-30** (code on `origin/main` `7ce79bcf1`; box config read 11-30 09:11Z):
 - **Shipped:** A gate fast path (#4771 → PR#4776), B1 channel routing (#4772 → PR#4782), B2 project identity (#4773 → PR#4783), B3 per-project override (#4774 → PR#4795), the follow-ups #4777, #4778, #4781, the per-channel and per-project approvers (#5753 → PR#5754; #5755, #5757, #5760), the `console` approval channel (#4757; #6290 → PR#6302), branch protection on `main` (11-02).
 - **B5, the per-project flip: in use on the box.** The box config holds per-project `require_approval` values (both `true` and `false`) with an `approval_source` of `telegram` or `slack` for each.
-- **Partly shipped: B4.** `InsertPendingApproval` is still called from each handler (`slack.go`, `telegram.go`, `github.go`, `console.go`), not from `Manager`; the send-before-persist window is open.
+- **B4 shipped 2026-11-30:** the Manager writes the pending-approval row before the send and deletes it after a failed send ([#6788](https://github.com/qf-studio/pilot/issues/6788) → PR#6789; the console handler keeps its own write). State before: `InsertPendingApproval` is still called from each handler (`slack.go`, `telegram.go`, `github.go`, `console.go`), not from `Manager`; the send-before-persist window is open.
 - **The review-gate policy call is closed in another way:** founder decision 2026-10-29 (mem-275, TASK-620) — a pre-PR reviewer with one fix round; the review after the merge is a sampled audit; a pull request that still gets REQUEST-CHANGES escalates (#5962 → PR#5963).
 - **Not started:** the sensitive-path predicate. **Not checked:** per-project destinations, the webhook-mode Telegram handler.
-- **Next step, no founder decision in front of it:** move `InsertPendingApproval` into `Manager` (one small ticket; `handler == nil` semantics must not change).
+- **Next step:** none without a decision. Open decisions: a sensitive-path predicate for a selective review; per-project destinations.
 **Owner intent**: personal projects route approval asks to Telegram, work projects to Slack; per-project `require_approval`; eventually console/dashboard approvals (S4 exit already requires a dashboard-only approval week). Review-gate policy call stays open until the per-project flip (B5) is evaluable.
 
 ## Context (measured 2026-08-06)

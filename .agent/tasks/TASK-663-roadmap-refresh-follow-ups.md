@@ -1,6 +1,6 @@
 # TASK-663: Roadmap refresh follow-ups of 11-30 — the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split
 
-**Status**: 🚀 **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
+**Status**: 🚀 **2026-11-30 11:09Z — the approval change merged ([#6788](https://github.com/qf-studio/pilot/issues/6788) → PR#6789) and is reviewed after the merge (the tests pass, three mutations each fail the intended test; no defect). Both tickets of this task are merged; neither is in a release yet. Open: the release, the box version, the founder decision on enforce mode for the Jev acceptance gate.** Before: **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the ticket), the session (the reads)
 
@@ -45,7 +45,7 @@ The acceptance gate can be switched to enforce mode with no known defect. The ap
 
 ### Side tracks
 - [x] Read how each approval handler writes the pending-approval row: no field comes from the sent message, so the Manager can write the whole row before the send
-- [ ] The Manager writes the pending-approval row before the send (#6788)
+- [x] The Manager writes the pending-approval row before the send (#6788)
 - [x] Read the execution rows on the box for the retry share and the run durations; the numbers are in the throughput roadmap (15 % of tickets have a second run; a run is 18 minutes at the median; 93 % of runs are one complexity class)
 
 ### Waits for you

@@ -3498,7 +3498,8 @@
           "https://github.com/qf-studio/studio-sdk/issues/193",
           "https://github.com/qf-studio/pilot/issues/6779",
           "https://github.com/qf-studio/pilot/pull/6780",
-          "https://github.com/qf-studio/pilot/issues/6783"
+          "https://github.com/qf-studio/pilot/issues/6783",
+          "https://github.com/qf-studio/pilot/issues/6791"
         ]
       },
       "TASK-659": {
@@ -3590,7 +3591,8 @@
           "testing"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6788"
+          "https://github.com/qf-studio/pilot/issues/6788",
+          "https://github.com/qf-studio/pilot/pull/6789"
         ]
       }
     },
