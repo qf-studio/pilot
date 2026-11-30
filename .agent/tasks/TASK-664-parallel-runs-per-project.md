@@ -1,6 +1,6 @@
 # TASK-664: Parallel runs — two tickets of one project run at the same time, behind a config value that defaults to one
 
-**Status**: 🚀 **2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
+**Status**: 🚀 **2026-11-30 16:20Z — the config value max_concurrent_runs (no reader yet) merged ([#6806](https://github.com/qf-studio/pilot/issues/6806) → PR#6809) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the tickets), the session (the reads, the box window)
 
@@ -49,29 +49,43 @@ One project can run two tickets at the same time when its config says so. The de
 ## Route
 
 ### Phase 1: Two creations for one repository are safe
-- [ ] 1. Each WorktreeManager of one repository shares one creation lock (#6804)
-- [ ] 2. The creation of an agent workspace takes the same lock around its git commands on the daemon's repository (ticket not filed, needs 1)
-- [ ] 3. The cleanup of stale worktrees touches only the worktrees of its own ticket and uses the real base branch (ticket written; it changes the same file as 1, so it waits for 1)
+- [x] 1. Each WorktreeManager of one repository shares one creation lock (#6804)
+- [ ] 2. The creation of an agent workspace takes the same lock around its git commands on the daemon's repository (#6810)
+- [ ] 3. The cleanup of stale worktrees touches only the worktrees of its own ticket and uses the real base branch (#6811)
 
 ### Phase 2: The dispatcher can hold two runs
-- [ ] 4. A config value for the number of runs of one project, default one, with no reader yet (#6806)
+- [x] 4. A config value for the number of runs of one project, default one, with no reader yet (#6806)
 - [ ] 5. The readers of the dispatcher that assume one running ticket for each project work with a set of running tickets (#6807)
-- [ ] 6. The project worker runs up to the configured number of tickets; a row is claimed before its run starts; stop and pause wait for each run (ticket not written, needs 4, 5)
+- [ ] 6. The run of one ticket moves out of the queue function into its own method, with no change of behaviour (ticket written, waits for 5: the same file)
+- [ ] 7. A queued row is claimed with one conditional update, so two takers of one row cannot both win (ticket written, waits for 6: the same file)
+- [ ] 8. The worker starts up to the configured number of runs; a second run takes only a ticket that cannot collide with the running one (ticket not written, needs 4, 6, 7)
+- [ ] 9. Stop, pause, the upgrade drain and the status count each run of a worker (ticket not written, needs 8)
 
-### Phase 3: Guards before the first window
-- [ ] 7. A ticket with no scope in its text runs alone; the scope guard also covers retries and fix tickets (ticket not written, needs 6)
-- [ ] 8. A second run starts only when the free memory of the host is above a limit (ticket not written, needs 6)
-- [ ] 9. A metric for the runs in flight of each project; a test that the daily ticket cap holds with two runs (ticket not written, needs 6)
+### Phase 3: Sight before the first window
+- [ ] 10. A metric for the runs in flight of each project; the accessor of the config value caps at two (ticket not written, needs 8)
 
 ### Phase 4: The window on the box
-- [ ] 10. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 9)
+- [ ] 11. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 10)
 
 ### Side tracks
 - [ ] The repo primer (a shorter run): its own task document after phase 1
 - [x] Box read 11-30 15:40Z (60 days, read-only): the model process of a run peaks at 287 MB (median), 330 MB (p90), 431 MB (max) — the gate commands are not in that number; the host has 15.8 GB (12.6 GB available) and 4 CPUs; a run beside a run of a different project takes 18.8 min at the median against 17.0 min alone (326 against 378 runs), so the host carries two runs with about 11 % cost; no memory limit shows for two runs, step 8 stays as a safety step
 
 ### Waits for you
-- [ ] The word for the window on the box (step 10): a new kind of box change
+- [ ] The word for the window on the box (step 11): a new kind of box change
+
+---
+
+## Design of the worker pool (code research 2026-11-30 16:27Z)
+
+- **The scheduling part stays in one goroutine.** The checks that skip or hold a row and the two local maps of the loop are not safe for two goroutines. Only the run part (after the transition) runs beside a second one.
+- **The claim decides who has a row** (step 7). The transition of today does not: its condition also matches a running row.
+- **A second run takes only a ticket that cannot collide** (step 8). The guard refuses a row when: its task ID is already running; it or the running ticket has no `no-decompose` label (an epic runs its children inline, and the takeover of a self-owned child assumes one runner); it has a task branch, a continue-branch SHA or an inherited head (a fix or a continuation on a borrowed branch); its source is not GitHub (only the GitHub poller holds back tickets with the same directories); its text names no directory (the SDK poller never groups such a ticket, so two of them can touch the same files); its text names the running ticket as a dependency, or the reverse.
+- **Each run goroutine needs its own panic guard and its own removal from the running set**; today a panic unwinds through the one worker goroutine.
+- **The worker must listen while runs are in flight** (a new signal, stop, the context, a freed slot); today it is blocked inside the run.
+- **Stop cancels the one context of the worker and waits; the queue function must join its run goroutines before it returns** (step 9). The upgrade drain polls GetRunningTaskIDs, which must give each run. The admission pause is checked at the pick and must also stand before a second slot is filled.
+- **Not in the first cut: a memory guard.** The box numbers show no memory limit for two runs (see the side track), and no helper for the free memory of the host exists. The window of step 11 reads the memory each day; a guard is written only when the window shows a need.
+- **Not verified, to check in the tickets:** the ID form of decomposed subtasks; whether a prerequisite that runs with no pull request yet holds its dependant; two near arms of the usage-limit pause.
 
 ---
 
@@ -280,6 +294,79 @@ A second run of one project (the worker pool). The config value max_concurrent_r
 
 ---
 
+### LEG P6 — repo: qf-studio/pilot — title: refactor(executor): the run of one ticket moves out of the queue function of the project worker into its own method — no change of behaviour
+
+probe: present qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]processQueue\(
+probe: present qf-studio/pilot func[[:space:]]TestProcessQueue_HeldTaskDoesNotStarveRunnableTasks\(
+probe: present qf-studio/pilot type[[:space:]]runningSet[[:space:]]struct
+probe: absent  qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]runOn[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 6). The queue function processQueue of ProjectWorker in `internal/executor/dispatcher.go` is one long loop. For each queued row it does two things in one body: (1) the scheduling part: the checks that can skip or hold the row (the ledger of finished work, the children of a decomposed ticket, the closed GitHub issue, the base-presence hold) and the transition of the row to running; (2) the run part, from the check for a merged pull request after the transition to the end of the loop body: the billing key, runner.Execute, the classification of the result, the events, the rate limit signal, Persist, the effort and usage writes, and the removal of the ticket from the running set.
+
+A later ticket lets the worker start the run part of two rows at the same time. This ticket only moves the run part into a method. One row still runs at a time, in the same goroutine, and each result is the result of today.
+
+What must not happen: a changed order of the store writes and events of a run; a changed row status on any exit path; a ticket that stays in the running set after the method returns on any path; the two local maps of the loop (the rows held in this cycle, the rows whose transition failed) used from the new method (they stay in the loop; where the run part clears them today at its normal end, the loop clears them after the method returns, with the same condition).
+
+## Scope
+
+1. `internal/executor/dispatcher.go`: a method of ProjectWorker (name it runOne) that takes the context, the execution row and what the run part needs from the loop, and holds the run part as it is today, from the merged pull request check after the transition to the removal from the running set. Each `continue` of the run part becomes a return. The method returns what the loop needs to keep its behaviour (for example whether the normal end was reached, when the loop clears its two maps only there).
+2. processQueue calls the method at the place of the moved code. The scheduling part, the transition and the loop control do not move.
+3. No goroutine, no channel, no new lock, no config read.
+4. Tests: no existing test changes. Add in `internal/executor/dispatcher_test.go` one test TestProcessQueue_RunOneKeepsEventOrder: a worker with a fake backend runs two queued rows; the test records the store status of each row and the order of the calls of the backend; the order is row one to its end, then row two; each row ends completed; the running set is empty at the end.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestProcessQueue` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestDispatcher` passes; paste the output into the PR body.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A second run at the same time. The transition to running and an atomic claim of a row. The config value max_concurrent_runs. Stop, pause and drain. Each change of a log line or an event.
+
+---
+
+### LEG P7 — repo: qf-studio/pilot — title: fix(executor): a queued row is claimed with one conditional update — two takers of one row cannot both win
+
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]UpdateExecutionStatusIfNotTerminal\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]GetQueuedTasksForProject\(
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]ClaimQueuedExecutio[n]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 6). The queue function of ProjectWorker in `internal/executor/dispatcher.go` moves a picked row to running through the lifecycle transition, which ends in UpdateExecutionStatusIfNotTerminal in `internal/memory/store.go`. Its SQL condition is "the status is not a terminal one". A row that is already running also meets that condition. Today only the processing flag of the worker (one queue function at a time) keeps two takers away from one row. A later ticket lets a worker run two rows at the same time; then the move to running must itself decide who has the row.
+
+What must not happen: two callers both told that they claimed one row; a row that is not queued or pending moved to running by the claim; a changed behaviour of the worker of today (one taker always wins its row; a row that is gone or terminal goes the way of a failed transition today).
+
+## Scope
+
+1. `internal/memory/store.go`, beside UpdateExecutionStatusIfNotTerminal: a method ClaimQueuedExecution(id string) (bool, error): one UPDATE that sets the status running (and the same columns that the transition to running sets today: read the lifecycle code and name them in the PR body) WHERE the id matches AND the status is queued or pending; it returns true only when one row changed.
+2. `internal/executor/dispatcher.go`, the place in processQueue where the picked row moves to running: claim the row first. When the claim returns false with no error, treat the row as the code treats a failed transition today (the map of rows whose transition failed, then the next row). When the claim returns true, the rest of the transition to running runs as today (its events and its other writes); it must not fail because the row is already running by this claim. Keep the order of the events of a run.
+3. Tests:
+   - In the directory of `internal/memory/store.go`, in the form of the store tests there: TestClaimQueuedExecution_OnlyOneWinner (fifty goroutines claim one queued row; exactly one gets true; the row is running), TestClaimQueuedExecution_NotQueuedIsFalse (a running row, a completed row and an unknown id each give false and stay as they are), TestClaimQueuedExecution_PendingIsClaimed.
+   - In `internal/executor/dispatcher_test.go`: TestProcessQueue_ClaimLostRowIsSkipped (a row that another taker moved to running between the read of the queue and the claim is not run by this worker; the next queued row runs).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/memory/ -run TestClaimQueuedExecution` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestProcessQueue` passes; paste the output into the PR body.
+- [ ] Remove the status condition from the UPDATE of ClaimQueuedExecution -> TestClaimQueuedExecution_OnlyOneWinner fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A second run at the same time. The execution_claims table and the Begin seam. The recovery of stale running rows. The lifecycle package beyond what the claim needs.
+
+---
+
 ## Out of Scope
 
 - Lanes by complexity class and trust-tier auto-merge (roadmap milestones after this one).
@@ -310,8 +397,8 @@ go test -race -count=1 ./internal/executor/ -run 'TestRepoCreationLock|TestWorkt
 
 ## Done
 
-- [ ] Steps 1 to 9 are merged and released
-- [ ] The window of step 10 ran one week, and its numbers are in `.agent/system/throughput-roadmap.md`
+- [ ] Steps 1 to 10 are merged and released
+- [ ] The window of step 11 ran one week, and its numbers are in `.agent/system/throughput-roadmap.md`
 - [ ] The founder decision after the window is recorded (keep two, go back to one, or widen)
 
 ---
@@ -331,3 +418,5 @@ go test -race -count=1 ./internal/executor/ -run 'TestRepoCreationLock|TestWorkt
 - P1 → https://github.com/qf-studio/pilot/issues/6804
 - P4 → https://github.com/qf-studio/pilot/issues/6806
 - P5 → https://github.com/qf-studio/pilot/issues/6807
+- P2 → https://github.com/qf-studio/pilot/issues/6810
+- P3 → https://github.com/qf-studio/pilot/issues/6811
