@@ -199,6 +199,19 @@ type PlaneDoneNotifier interface {
 	NotifyMerged(ctx context.Context, projectID, workItemID, prURL string) error
 }
 
+// PlaneCloseNotifier fires the close-side leg for a Plane-originated task
+// (GH-6779): when its PR closes with no merge, the work item is opened for a
+// second run that a person starts. Implemented by cmd/pilot's
+// planeCloseNotifier and wired in via SetPlaneCloseNotifier; like
+// PlaneDoneNotifier, the narrow interface keeps studio-sdk out of
+// internal/autopilot's import graph.
+type PlaneCloseNotifier interface {
+	// NotifyClosedWithoutMerge opens the work item workItemID of the Plane
+	// project projectID (both from SetPlaneLink) for a second run and posts
+	// one comment with prURL.
+	NotifyClosedWithoutMerge(ctx context.Context, projectID, workItemID, prURL string) error
+}
+
 // TaskMonitor allows autopilot to update task display state.
 // GH-1336: Sync monitor state when autopilot merges PR so dashboard shows correct status.
 type TaskMonitor interface {
@@ -535,6 +548,7 @@ type Controller struct {
 	jiraDoneNotifier    JiraDoneNotifier   // GH-4987: merge-side done leg for JIRA-* tasks (optional, nil = no Jira notify)
 	linearDoneNotifier  LinearDoneNotifier // GH-5701: merge-side done leg for LIN-* tasks (optional, nil = no Linear notify)
 	planeDoneNotifier   PlaneDoneNotifier  // GH-6751: merge-side done leg for Plane work items (optional, nil = no Plane notify)
+	planeCloseNotifier  PlaneCloseNotifier // GH-6779: close-side leg for Plane work items (optional, nil = no Plane notify)
 	monitor             TaskMonitor        // GH-1336: sync dashboard state on merge
 	dispatcherLive      DispatcherLiveness // GH-4412: always-on live-worker signal (unlike monitor, dashboard-only)
 	laneQueueStatus     LaneQueueStatus    // GH-4454: project-scoped queued/running count for lane-starvation detection
@@ -1446,6 +1460,13 @@ func (c *Controller) SetLinearDoneNotifier(n LinearDoneNotifier) {
 // Plane state transition.
 func (c *Controller) SetPlaneDoneNotifier(n PlaneDoneNotifier) {
 	c.planeDoneNotifier = n
+}
+
+// SetPlaneCloseNotifier wires the close-side Plane leg (GH-6779).
+// This is optional; if not set, a PR with a Plane link that closes with no
+// merge leaves its work item as it is.
+func (c *Controller) SetPlaneCloseNotifier(n PlaneCloseNotifier) {
+	c.planeCloseNotifier = n
 }
 
 // SetMonitor sets the task monitor for dashboard state sync.
@@ -6269,6 +6290,35 @@ func (c *Controller) notifyPlaneDone(ctx context.Context, prState *PRState) {
 	}
 	prState.PlaneDoneNotified = true
 	c.persistPRState(prState)
+}
+
+// notifyPlaneClosed fires the Plane close-side leg (GH-6779): a PR with a
+// Plane link (SetPlaneLink, GH-6739) that closed with no merge opens its work
+// item for a second run. No-op when planeCloseNotifier isn't wired, the PR
+// has no Plane link, or the merge-side leg already ran for this PR
+// (PlaneDoneNotified) — a merged PR never reaches this leg. Failure is
+// WARN-only and never stops the close handling.
+//
+// Called only from notifyExternalClose, which runs once per close: the PR
+// leaves tracking before it is called.
+func (c *Controller) notifyPlaneClosed(ctx context.Context, prState *PRState) {
+	if c.planeCloseNotifier == nil {
+		return
+	}
+	if prState.PlaneProjectID == "" || prState.PlaneWorkItemID == "" {
+		return
+	}
+	if prState.PlaneDoneNotified {
+		return
+	}
+	if err := c.planeCloseNotifier.NotifyClosedWithoutMerge(ctx, prState.PlaneProjectID, prState.PlaneWorkItemID, prState.PRURL); err != nil {
+		c.log.Warn("failed to open Plane work item for a second run after PR close",
+			"plane_project_id", prState.PlaneProjectID,
+			"plane_work_item_id", prState.PlaneWorkItemID,
+			"pr", prState.PRNumber,
+			"error", err,
+		)
+	}
 }
 
 func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error {
@@ -11991,6 +12041,10 @@ func (c *Controller) notifyExternalClose(ctx context.Context, prState *PRState) 
 	if _, err := c.ghClient.AddPRComment(ctx, c.owner, c.repo, prState.PRNumber, prComment); err != nil {
 		c.log.Warn("failed to comment on closed PR", "pr", prState.PRNumber, "error", err)
 	}
+
+	// GH-6779: open the Plane work item of this PR for a second run. Before
+	// the GitHub issue block below, whose branches return early.
+	c.notifyPlaneClosed(ctx, prState)
 
 	// GH-1015: Add pilot-retry-ready label so the issue can be retried
 	// Remove pilot-in-progress to allow the poller to re-pick it

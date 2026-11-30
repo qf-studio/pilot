@@ -176,7 +176,20 @@ On the poll path, Pilot updates issue state groups as it works:
 
 A work item whose run opens a pull request stays in the `started` group until the pull request merges. At the merge, Pilot moves the work item to the first state of the `completed` group and posts one comment with the link of the pull request. This merge step is done by autopilot, for a merge by autopilot and for a merge by hand. Without autopilot nothing sees the merge, so Pilot moves the work item to the `completed` group at the end of the run, as for a run with no pull request. A work item whose pull request Pilot does not watch (for example a GitLab merge request) is completed when the pull request opens. When the project has no state of the `completed` group, the state does not change and Pilot logs a warning.
 
-A pull request that closes with no merge leaves the work item in the `started` group.
+### Pull Request Closed With No Merge
+
+A pull request that closes with no merge leaves the work item in the `started` group and opens it for a second run. Autopilot sees the close, for a close by autopilot and for a close by hand, and then:
+
+1. takes the `pilot-done` label off the work item,
+2. takes the `pilot_label` (default: `pilot`) off the work item,
+3. clears the mark of the work item in the processed store (see [Crash-Safe Deduplication](#crash-safe-deduplication)),
+4. posts one comment with the link of the pull request that says to add the `pilot_label` again.
+
+A label that the project or the work item does not have is skipped. When the `pilot_label` cannot be taken off, the mark stays and Pilot logs a warning: with the label still on and no mark, the poller would start the second run by itself.
+
+**To start the second run**, add the `pilot_label` to the work item again. The poller picks it up at the next poll. When autopilot has no state store there is no processed store: the poller keeps its marks in memory only, so the second run starts after the next restart of Pilot, and the comment says so.
+
+A later pull request of the same work item that also closes with no merge gets its own comment. A work item whose pull request Pilot does not watch gets none of these steps.
 
 ### Labels Applied
 
@@ -197,6 +210,7 @@ On the poll path, Pilot posts one comment on the work item for each event:
 | Task dispatched | `Pilot started working on this issue` |
 | Pull request opened | `PR created` with the number and the link (not posted again when a later run returns the same pull request) |
 | Pull request merged | `Pull request merged` with the link (posted once) |
+| Pull request closed with no merge | `Pull request closed with no merge` with the link and the label to add for a second run (posted once per pull request) |
 | Execution failed | `Pilot execution failed` with the error |
 | Execution succeeded with no change | `Pilot execution completed but no changes were made` with the branch and the duration |
 
