@@ -1,0 +1,143 @@
+# TASK-663: Roadmap refresh follow-ups of 11-30 — the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split
+
+**Status**: 🚀 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
+**Created**: 2026-11-30
+**Assignee**: Pilot (the ticket), the session (the reads)
+
+---
+
+## Context
+
+**Problem**:
+The roadmap refresh of 2026-11-30 (`.agent/system/jev-gates-roadmap.md`, `.agent/system/approval-architecture-roadmap.md`, `.agent/system/throughput-roadmap.md`) left three small follow-ups:
+
+1. The Jev acceptance classifier (gate 1) meets the bar for enforce mode: 94 of 95 shadow overrides are correct, 0 errors in 3486 items. One defect stands in front of the switch. When Jev upgrades a regex `other` item to `paste_output`, `applyKindOverride` in `internal/executor/acceptance_classifier_jev.go` takes every backticked span of the item as a command (`extractInlineCommands`). The regex path in `internal/executor/acceptance_evidence.go` prefers the allowlisted spans (`extractAllowlistedCommandSpans`). The evidence runner validates each command of an item before it runs one; a prose span (a flag, a function name) fails the allowlist check and the whole item goes to "Not verified", although its real command is allowed.
+2. The approval roadmap has one open code item: each approval handler writes the pending-approval row itself after the send (`internal/approval/slack.go`, `telegram.go`, `github.go`, `console.go`); the window between the send and the write is open.
+3. The throughput baseline has no split of "pickup → pull request" into agent time and gate time. The histograms `pilot_execution_duration_seconds` and `pilot_ci_wait_duration_seconds` are observed on the live path (`internal/executor/runner.go`, `internal/autopilot/controller.go`) but hold only the samples since the last process start; the other histograms are filled from the store at the start.
+
+**Goal**:
+The acceptance gate can be switched to enforce mode with no known defect. The approval item and the execution-time split each get a read, then a ticket or a recorded "no ticket".
+
+---
+
+## Known Pitfalls & Patterns
+
+- **PITFALL** (95%, box-logs-info-debug-lines-never-land): the box daemon logs at INFO; a line that matters for a flip decision must be INFO. Reflected: the ticket changes no log level, and the flip is judged from the INFO lines "Acceptance classification" that exist.
+- **PATTERN** (mem-352, mem-357): write a ticket against the production caller. Reflected: the ticket names `applyKindOverride`, the one place where a Jev verdict becomes an item.
+
+---
+
+## Acceptance Criteria
+
+- [ ] An item that Jev upgrades to `paste_output` and that holds an allowlisted command span and a prose span runs only the allowlisted command.
+- [ ] An item with no allowlisted span keeps the behaviour of today (every span, so that the runner reports the allowlist reason).
+- [ ] The approval item has a ticket or a recorded reason for none.
+- [ ] The throughput roadmap holds the agent-time and gate-time split, or the reason why the box cannot give it.
+
+---
+
+## Route
+
+### Phase 1: The acceptance gate before enforce mode
+- [ ] 1. The Jev path prefers the allowlisted command spans, as the regex path does (#6782)
+- [ ] 2. The founder decides the switch of the acceptance gate to enforce mode: a config change on the box with a restart (operator, needs 1)
+- [ ] 3. After the switch: read the first ten pull request bodies for wrong "Not verified" lines (needs 2)
+
+### Side tracks
+- [ ] Read how each approval handler writes the pending-approval row (which fields come from the sent message), then write the ticket for one write in `Manager` or record why not
+- [ ] Read the execution rows on the box for the agent-time and gate-time split and the retry share; write the numbers into the throughput roadmap
+
+### Waits for you
+- [ ] The switch of the acceptance gate to enforce mode, after step 1 is on the box
+
+---
+
+## Implementation
+
+### LEG J1 — repo: qf-studio/pilot — title: fix(executor): the Jev acceptance classifier takes the allowlisted command spans of an item — a prose span no longer sends the item to "Not verified"
+
+probe: present qf-studio/pilot func[[:space:]]applyKindOverride\(rx[[:space:]]AcceptanceItem
+probe: present qf-studio/pilot func[[:space:]]extractAllowlistedCommandSpans\(
+probe: present qf-studio/pilot func[[:space:]]extractInlineCommands\(
+probe: absent  qf-studio/pilot func[[:space:]]TestAcceptanceClassifier_JevPasteOutputPrefersAllowlistedSpan[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-663. The acceptance-evidence step gives each acceptance item of an issue a kind: paste_output, mutation or other. A regex decides (ParseAcceptanceItems in `internal/executor/acceptance_evidence.go`), and the Jev classifier in `internal/executor/acceptance_classifier_jev.go` can override the kind.
+
+When the regex finds a paste_output item, it takes the commands from extractAllowlistedCommandSpans: only the backticked spans whose first token is a default-allowlisted tool. It falls back to every span (extractInlineCommands) only when no span is allowlisted, so that the runner still reports the allowlist reason.
+
+When Jev upgrades a regex other item to paste_output, applyKindOverride takes rx.Commands, which is empty for an other item, and then extractInlineCommands: every backticked span. For an item such as "`go test ./internal/x/` shows the `--topo-order` flag in the output" the spans are a real command and a flag. The evidence runner validates each command of an item before it runs one; the flag is not on the allowlist, so the whole item goes to "Not verified" and the real command never runs.
+
+What a caller must not get: an item with at least one allowlisted span must never carry a span that is not allowlisted in its Commands.
+
+## Scope
+
+1. `internal/executor/acceptance_classifier_jev.go`, function applyKindOverride, the case for paste_output: when rx.Commands is empty, take extractAllowlistedCommandSpans of the item text first; only when that is empty take extractInlineCommands. The rest of the case stays: a regex mutation item is not overridden; an item with no span at all is not overridden.
+2. Tests in `internal/executor/acceptance_classifier_jev_test.go`, in the form of TestAcceptanceClassifier_JevMerge (a fake asker, not shadow): a new test TestAcceptanceClassifier_JevPasteOutputPrefersAllowlistedSpans with three cases:
+   - an item with one allowlisted span and one prose span: Commands holds only the allowlisted command;
+   - an item with two allowlisted spans and one prose span: Commands holds the two commands in the order of the text;
+   - an item with only spans that are not allowlisted: Commands holds every span (the behaviour of today).
+3. Change no log line and no other file on purpose.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'TestAcceptanceClassifier|TestClassifyAcceptanceItem|TestRunPasteOutputItem'` passes; paste the output into the PR body.
+- [ ] Take the commands from extractInlineCommands with no allowlisted step in applyKindOverride -> TestAcceptanceClassifier_JevPasteOutputPrefersAllowlistedSpans fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The regex path. The allowlist and its config key. The shadow switch and the box config. The base-presence classifier and the CI failure classifier. The "Not verified" text.
+
+---
+
+## Out of Scope
+
+- Gate 2 (base-presence) stays in shadow: its sample is 14 distinct cases.
+- The throughput program milestones (lanes, parallel runs, repo primer): they wait for the founder decision with the baseline table.
+
+---
+
+## Technical Decisions
+
+| Decision | Options Considered | Chosen | Reasoning |
+|----------|-------------------|--------|-----------|
+| Where to filter the spans | In the evidence runner; in `applyKindOverride` | `applyKindOverride` | The regex path filters at classification; one rule for both paths; the runner keeps its whole-item validation |
+| A ticket for the two short histograms | Fill them from the store at the start; read the execution rows once | Read once | The split is needed one time for a decision; a ticket follows only when the read shows a lasting need |
+
+---
+
+## Verify
+
+```bash
+go build ./...
+go test -race -count=1 ./internal/executor/ -run 'TestAcceptanceClassifier|TestClassifyAcceptanceItem|TestRunPasteOutputItem'
+```
+
+---
+
+## Done
+
+- [ ] The ticket of LEG J1 is merged and released, and the release is on the box
+- [ ] The founder decision on enforce mode is recorded in `.agent/system/jev-gates-roadmap.md`
+- [ ] The two side tracks each have a result in their roadmap
+
+---
+
+## Refs
+
+- `.agent/system/jev-gates-roadmap.md` (state 2026-11-30: the labelled overrides, the enforce-mode read)
+- `.agent/system/approval-architecture-roadmap.md` (state 2026-11-30)
+- `.agent/system/throughput-roadmap.md` (baseline of 2026-11-30)
+
+---
+
+**Last Updated**: 2026-11-30
+
+## Refs
+
+- J1 → https://github.com/qf-studio/pilot/issues/6782

@@ -3575,6 +3575,20 @@
           "api",
           "deployment"
         ]
+      },
+      "TASK-663": {
+        "path": ".agent/tasks/TASK-663-roadmap-refresh-follow-ups.md",
+        "title": "Roadmap refresh follow-ups of 11-30 \u2014 the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split",
+        "status": "dispatched",
+        "concepts": [
+          "api",
+          "context",
+          "testing",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6782"
+        ]
       }
     },
     "memories": {
@@ -14720,6 +14734,26 @@
       "from": "TASK-662",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-663",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -14919,7 +14953,8 @@
       "TASK-658",
       "TASK-659",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-663"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15362,7 +15397,8 @@
       "TASK-659",
       "TASK-660",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-663"
     ],
     "conversational-bot": [
       "mem-036",
@@ -15688,7 +15724,8 @@
       "TASK-659",
       "TASK-660",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-663"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16836,7 +16873,8 @@
       "TASK-661",
       "TASK-662",
       "mem-357",
-      "mem-358"
+      "mem-358",
+      "TASK-663"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17609,10 +17647,10 @@
       "mem-359"
     ]
   },
-  "last_updated": "2026-11-30T08:46:49.259380+00:00",
+  "last_updated": "2026-11-30T09:21:06.208744+00:00",
   "stats": {
-    "total_nodes": 864,
-    "total_edges": 924,
+    "total_nodes": 865,
+    "total_edges": 928,
     "memory_count": 485
   },
   "metadata": {

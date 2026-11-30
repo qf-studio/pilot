@@ -15,7 +15,7 @@
   | Pull request → merge | 9.2 min | 80 min | 110 min | 11 % over 60 min; 1.1 % over 24 h (the tail makes the mean) |
   | Approval wait (265 of them) | 28 min | — | 4.5 h | only pull requests that waited for a person |
 
-  Reading: the median ticket is labelled → merged in about 28 minutes, and the execution stage (pickup → pull request) is the largest part of it. The tails are in the queue (one ticket at a time for each project) and in pull request → merge (approval waits and failed CI). `pilot_execution_duration_seconds` and `pilot_ci_wait_duration_seconds` hold 2 and 1 samples: these two histograms are not fed on the live path, so the split of pickup → pull request into agent time and gate time is not measured.
+  Reading: the median ticket is labelled → merged in about 28 minutes, and the execution stage (pickup → pull request) is the largest part of it. The tails are in the queue (one ticket at a time for each project) and in pull request → merge (approval waits and failed CI). `pilot_execution_duration_seconds` and `pilot_ci_wait_duration_seconds` hold 2 and 1 samples: these two are observed on the live path but hold only the samples since the last process start (the other histograms are filled from the store at the start), so the split of pickup → pull request into agent time and gate time is not measured.
 - **Next step:** put D2 to the founder with this table. The numbers point at the execution stage and the queue tail, that is concurrency (M5) and the repo primer (M6) before lanes (M4). D1 (retry share) needs the execution rows; it is not read yet.
 
 _History: 2026-07-13 — M3 baseline window OPEN: 2026-07-13 09:38 UTC → ~2026-07-20 (daemon PID 11530 on `6e60eb4b`)._
