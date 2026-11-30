@@ -4285,216 +4285,9 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		// Emit progress callback for task started
 		w.runner.EmitProgress(exec.TaskID, "Running", 2, fmt.Sprintf("Worker started: %s", truncateForLog(exec.TaskTitle, 40)))
 
-		// GH-4141 Phase 3: pre-execute merged-PR short-circuit. A queued task
-		// whose branch already has a merged PR (e.g. a poller-retry duplicate of
-		// a sub-issue the epic already shipped) must not re-invoke the backend
-		// just to rediscover "no new commit" as a no_op — mark it completed with
-		// the existing PR URL and skip execution entirely.
-		if task.Branch != "" {
-			if mergedURL, mergedErr := mergedPRPreflightCheck(ctx, exec.ProjectPath, task.Branch); mergedErr == nil && mergedURL != "" {
-				w.log.Info("Queued task's branch already merged; skipping backend invocation",
-					slog.String("execution_id", exec.ID),
-					slog.String("task_id", exec.TaskID),
-					slog.String("pr_url", mergedURL),
-				)
-				// GH-5564: a fix task that BORROWED the branch of its origin PR
-				// (RecordBorrowedBranch) and finds that very PR already merged
-				// did no work and delivered nothing — the origin PR's merge is
-				// not this task's delivery. Supersede it (and close the issue)
-				// instead of completing it with the origin PR's URL, which
-				// bypassed the lifecycle and either left the issue polled
-				// forever or let checkExternalMergeOrClose close it as
-				// delivered. A DIFFERENT merged PR on the same branch (GH-5400)
-				// keeps today's completed path below.
-				//
-				// Known limit: BorrowedBranch is in-memory with a TTL, so after
-				// a daemon restart this guard is silent and the completed path
-				// runs. Acceptable: the emitter no longer writes branch: into
-				// post-merge footers, so the borrow is never recorded for them.
-				if _, fromPR, ok := w.runner.BorrowedBranch(exec.TaskID); ok && fromPR > 0 {
-					if mergedNum, numOK := extractPRNumberFromURL(mergedURL); numOK && mergedNum == fromPR {
-						w.supersedeMergedOriginBorrow(ctx, exec, task, fromPR, mergedURL)
-						w.dropBillingCredential(exec.ID)
-						w.running.remove(exec.TaskID)
-						continue
-					}
-				}
-				if err := w.store.MarkExecutionCompleted(exec.ID, mergedURL, "", 0); err != nil {
-					w.log.Error("Failed to mark pre-execute merged-PR short-circuit completed", slog.Any("error", err))
-				}
-				w.recordExecutionEvent(exec.ID, memory.StageCompleted, "pre-execute merged-PR short-circuit: "+mergedURL)
-				// GH-4390: confirmed GitHub merge that never passed through the
-				// controller's own handleMerging/scan — record it so
-				// pilot_prs_merged_total doesn't miss it.
-				w.runner.recordExternalMerge(exec.ProjectPath, mergedURL)
-				w.runner.EmitProgress(exec.TaskID, "Completed", 100, "work already merged: "+mergedURL)
-				w.dropBillingCredential(exec.ID)
-				w.running.remove(exec.TaskID)
-				continue
-			}
+		if !w.runOne(ctx, exec, task) {
+			continue
 		}
-
-		// GH-6016: the credential of this run, from admission or resolved now.
-		// A key that cannot be resolved fails the run closed, before any
-		// backend starts; it never falls back to the subscription.
-		execCtx := withProjectWorkerIdentity(ctx, w.projectPath)
-		var billingCred *BillingCredential
-		if w.billingCredentialFor != nil {
-			cred, credErr := w.billingCredentialFor(exec.ID, exec.TaskID, exec.ProjectPath)
-			if credErr != nil {
-				w.log.Warn("Billing key unavailable, failing execution without starting the backend",
-					slog.String("task_id", exec.TaskID),
-					slog.String("execution_id", exec.ID),
-					slog.Any("error", credErr))
-				w.recordExecutionEvent(exec.ID, memory.StageFailed, credErr.Error())
-				// GH-6021: infra-class, like the admission path — the task never
-				// ran, so the next pickup owes no repick backoff or failure streak.
-				if _, finErr := w.lifecycle.Finish(exec.ID, nil, credErr, 0, ExecStatusInfra); finErr != nil {
-					w.log.Error("Failed to persist billing-key failure", slog.Any("error", finErr))
-				}
-				// The card left Running on the progress event above; close it the
-				// way the normal failure branch does.
-				w.runner.EmitProgress(exec.TaskID, "Failed", 100, fmt.Sprintf("Execution error: %s", truncateForLog(credErr.Error(), 60)))
-				if w.runner.monitor != nil {
-					w.runner.monitor.Fail(exec.TaskID, credErr.Error())
-				}
-				w.running.remove(exec.TaskID)
-				continue
-			}
-			billingCred = cred
-			execCtx = WithBillingCredential(execCtx, cred)
-		}
-
-		// Execute (blocking)
-		start := time.Now()
-		// GH-4536 (TASK-419): mark ctx as executing on THIS project's
-		// ProjectWorker — the only place Runner.Execute is invoked
-		// synchronously by the dispatcher — so a queued epic sub-issue owned
-		// by this same project (reconcileChildOutcome, epic.go) can be
-		// recognized as self-owned rather than waited on forever.
-		result, execErr := w.runner.Execute(execCtx, task)
-		billingCred.Zero()
-		duration := time.Since(start)
-
-		// GH-4243: single chokepoint classifies the outcome (TerminalStatus).
-		// The branches below drive event-recording/progress side effects off
-		// the classification, then GH-4259 requires persisting the terminal
-		// status (below, after the switch) only once those events are
-		// written — otherwise a poller can observe the terminal status via
-		// GetExecution and read the execution_events ledger before the
-		// matching event row exists, intermittently losing the race (this is
-		// exactly what made the synthetic dispatch event-sequence tests flake
-		// once RecordExecutionEvent's GH-4244 validate-first GetExecution
-		// round trip made the event write slow enough to lose more often).
-		outcome := w.lifecycle.Classify(result, execErr)
-
-		switch {
-		case execErr != nil:
-			w.log.Error("Task execution failed",
-				slog.String("task_id", exec.TaskID),
-				slog.Any("error", execErr),
-				slog.Duration("duration", duration),
-			)
-			// GH-3846: record terminal-failure transition to the execution-events audit trail.
-			w.recordExecutionEvent(exec.ID, memory.StageFailed, truncateForLog(execErr.Error(), 200))
-			// Emit progress callback for task failed
-			w.runner.EmitProgress(exec.TaskID, "Failed", 100, fmt.Sprintf("Execution error: %s", truncateForLog(execErr.Error(), 60)))
-		case outcome.Status != ExecStatusCompleted:
-			// TASK-358: classify the terminal outcome instead of collapsing every
-			// non-success into "failed". declined / no-op / stalled get their own
-			// status so the dashboard's "failed" count reflects genuine failures.
-			w.log.Warn("Task ended without success",
-				slog.String("task_id", exec.TaskID),
-				slog.String("status", string(outcome.Status)),
-				slog.String("error", outcome.Error),
-				slog.Duration("duration", duration),
-			)
-			// GH-3846: record no_op/skipped transitions to the execution-events audit
-			// trail. Stalled is instrumented at its detection site in runner.go instead;
-			// declined/rate_limited/infra have no execution_events Stage equivalent yet.
-			if stage, ok := dispatchTerminalStage(string(outcome.Status)); ok {
-				w.recordExecutionEvent(exec.ID, stage, terminalOutcomeText(outcome, 200))
-			}
-			// Emit progress callback with a phase that matches the classified outcome.
-			w.runner.EmitProgress(exec.TaskID, terminalPhaseLabel(string(outcome.Status)), 100,
-				terminalOutcomeText(outcome, 60))
-			// GH-4490 subtask 2: EmitProgress alone only drives phase/progress —
-			// it never moves the in-memory card's Status off "running" (see
-			// Monitor.UpdateProgress), so a no-commit run (outcome.Status ==
-			// no_op) previously left the dashboard card stuck at running/100%
-			// until the periodic reconciler's next tick (subtask 1's backstop).
-			// Drive the terminal transition here instead, on the same
-			// event-driven path that already knows the classified outcome, so
-			// the card matches the executions-table status immediately: no_op
-			// is a non-failure terminal outcome and must not be reported as
-			// Failed. Other non-completed subtypes (stalled, rate_limited,
-			// infra, skipped, declined) are left to their own detection sites
-			// (e.g. runner.go's Stall) or the periodic reconciler.
-			if w.runner.monitor != nil {
-				switch outcome.Status {
-				case ExecStatusNoOp:
-					w.runner.monitor.NoOp(exec.TaskID, outcome.Error)
-				case ExecStatusFailed:
-					w.runner.monitor.Fail(exec.TaskID, outcome.Error)
-				}
-			}
-		default:
-			w.log.Info("Task completed successfully",
-				slog.String("task_id", exec.TaskID),
-				slog.Duration("duration", duration),
-				slog.String("pr_url", result.PRUrl),
-			)
-			// GH-3846: record terminal-success transition to the execution-events audit trail.
-			if stage, ok := dispatchSuccessStage(result.PRUrl); ok {
-				w.recordExecutionEvent(exec.ID, stage, fmt.Sprintf("completed with PR: %s", result.PRUrl))
-			}
-			// Emit progress callback for task completed
-			msg := fmt.Sprintf("Completed in %s", duration.Round(time.Second))
-			if result.PRUrl != "" {
-				msg = fmt.Sprintf("Completed with PR: %s", result.PRUrl)
-			}
-			w.runner.EmitProgress(exec.TaskID, "Completed", 100, msg)
-		}
-
-		// GH-5862: a usage-limit failure is a wall every queued task would hit
-		// too — hold admission before this loop picks up the next one.
-		if outcome.Status == ExecStatusRateLimited && w.onRateLimited != nil {
-			w.onRateLimited(exec.TaskID, exec.ProjectPath, outcome.Error)
-		}
-
-		// GH-4259: persist the terminal status/metrics after the events above
-		// are written, not before — see the Classify comment.
-		if finErr := w.lifecycle.Persist(exec.ID, outcome, result, duration); finErr != nil {
-			w.log.Error("Failed to persist execution outcome", slog.String("execution_id", exec.ID), slog.Any("error", finErr))
-		}
-
-		// Effort tier and usage-event telemetry stay dispatcher-owned: they're
-		// observability writes, not part of the row-lifecycle contract Finish
-		// covers (status + metrics). Needed for GetLifetimeTokens() (GH-533).
-		if result != nil {
-			// GH-2807: persist effort/complexity tier for cost-by-tier observability.
-			if result.EffortLevel != "" || result.ComplexityLevel != "" {
-				if err := w.store.UpdateExecutionEffort(exec.ID, result.EffortLevel, result.ComplexityLevel); err != nil {
-					w.log.Error("Failed to update execution effort", slog.Any("error", err))
-				}
-			}
-
-			// GH-2429: emit per-execution usage events (task + token + compute) so the
-			// `usage_events` table reflects real activity. UserID is single-tenant for
-			// now (empty); when multi-user lands, plumb the real ID through Execution.
-			if err := w.store.RecordTaskUsage(
-				exec.ID,
-				exec.UserID,
-				exec.ProjectPath,
-				duration.Milliseconds(),
-				result.TokensInput,
-				result.TokensOutput,
-			); err != nil {
-				w.log.Error("Failed to record usage event", slog.Any("error", err))
-			}
-		}
-
-		w.running.remove(exec.TaskID)
 
 		// GH-6326: a run has completed and its result is stored. Forget the
 		// held rows and failed transitions so the next pick checks them once
@@ -4503,6 +4296,226 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		clear(heldThisCycle)
 		clear(transitionFailed)
 	}
+}
+
+// runOne runs one queued row after its move to running (GH-6816): the
+// merged-PR short-circuit, the billing key, runner.Execute, the classification
+// of the result, its events and Persist, then the removal of the task from the
+// running set. Every path removes the task from the running set before it
+// returns. It returns true only at the normal end, after the result is
+// stored; processQueue then forgets its held rows and failed transitions.
+func (w *ProjectWorker) runOne(ctx context.Context, exec *memory.Execution, task *Task) bool {
+	// GH-4141 Phase 3: pre-execute merged-PR short-circuit. A queued task
+	// whose branch already has a merged PR (e.g. a poller-retry duplicate of
+	// a sub-issue the epic already shipped) must not re-invoke the backend
+	// just to rediscover "no new commit" as a no_op — mark it completed with
+	// the existing PR URL and skip execution entirely.
+	if task.Branch != "" {
+		if mergedURL, mergedErr := mergedPRPreflightCheck(ctx, exec.ProjectPath, task.Branch); mergedErr == nil && mergedURL != "" {
+			w.log.Info("Queued task's branch already merged; skipping backend invocation",
+				slog.String("execution_id", exec.ID),
+				slog.String("task_id", exec.TaskID),
+				slog.String("pr_url", mergedURL),
+			)
+			// GH-5564: a fix task that BORROWED the branch of its origin PR
+			// (RecordBorrowedBranch) and finds that very PR already merged
+			// did no work and delivered nothing — the origin PR's merge is
+			// not this task's delivery. Supersede it (and close the issue)
+			// instead of completing it with the origin PR's URL, which
+			// bypassed the lifecycle and either left the issue polled
+			// forever or let checkExternalMergeOrClose close it as
+			// delivered. A DIFFERENT merged PR on the same branch (GH-5400)
+			// keeps today's completed path below.
+			//
+			// Known limit: BorrowedBranch is in-memory with a TTL, so after
+			// a daemon restart this guard is silent and the completed path
+			// runs. Acceptable: the emitter no longer writes branch: into
+			// post-merge footers, so the borrow is never recorded for them.
+			if _, fromPR, ok := w.runner.BorrowedBranch(exec.TaskID); ok && fromPR > 0 {
+				if mergedNum, numOK := extractPRNumberFromURL(mergedURL); numOK && mergedNum == fromPR {
+					w.supersedeMergedOriginBorrow(ctx, exec, task, fromPR, mergedURL)
+					w.dropBillingCredential(exec.ID)
+					w.running.remove(exec.TaskID)
+					return false
+				}
+			}
+			if err := w.store.MarkExecutionCompleted(exec.ID, mergedURL, "", 0); err != nil {
+				w.log.Error("Failed to mark pre-execute merged-PR short-circuit completed", slog.Any("error", err))
+			}
+			w.recordExecutionEvent(exec.ID, memory.StageCompleted, "pre-execute merged-PR short-circuit: "+mergedURL)
+			// GH-4390: confirmed GitHub merge that never passed through the
+			// controller's own handleMerging/scan — record it so
+			// pilot_prs_merged_total doesn't miss it.
+			w.runner.recordExternalMerge(exec.ProjectPath, mergedURL)
+			w.runner.EmitProgress(exec.TaskID, "Completed", 100, "work already merged: "+mergedURL)
+			w.dropBillingCredential(exec.ID)
+			w.running.remove(exec.TaskID)
+			return false
+		}
+	}
+
+	// GH-6016: the credential of this run, from admission or resolved now.
+	// A key that cannot be resolved fails the run closed, before any
+	// backend starts; it never falls back to the subscription.
+	execCtx := withProjectWorkerIdentity(ctx, w.projectPath)
+	var billingCred *BillingCredential
+	if w.billingCredentialFor != nil {
+		cred, credErr := w.billingCredentialFor(exec.ID, exec.TaskID, exec.ProjectPath)
+		if credErr != nil {
+			w.log.Warn("Billing key unavailable, failing execution without starting the backend",
+				slog.String("task_id", exec.TaskID),
+				slog.String("execution_id", exec.ID),
+				slog.Any("error", credErr))
+			w.recordExecutionEvent(exec.ID, memory.StageFailed, credErr.Error())
+			// GH-6021: infra-class, like the admission path — the task never
+			// ran, so the next pickup owes no repick backoff or failure streak.
+			if _, finErr := w.lifecycle.Finish(exec.ID, nil, credErr, 0, ExecStatusInfra); finErr != nil {
+				w.log.Error("Failed to persist billing-key failure", slog.Any("error", finErr))
+			}
+			// The card left Running on the progress event above; close it the
+			// way the normal failure branch does.
+			w.runner.EmitProgress(exec.TaskID, "Failed", 100, fmt.Sprintf("Execution error: %s", truncateForLog(credErr.Error(), 60)))
+			if w.runner.monitor != nil {
+				w.runner.monitor.Fail(exec.TaskID, credErr.Error())
+			}
+			w.running.remove(exec.TaskID)
+			return false
+		}
+		billingCred = cred
+		execCtx = WithBillingCredential(execCtx, cred)
+	}
+
+	// Execute (blocking)
+	start := time.Now()
+	// GH-4536 (TASK-419): mark ctx as executing on THIS project's
+	// ProjectWorker — the only place Runner.Execute is invoked
+	// synchronously by the dispatcher — so a queued epic sub-issue owned
+	// by this same project (reconcileChildOutcome, epic.go) can be
+	// recognized as self-owned rather than waited on forever.
+	result, execErr := w.runner.Execute(execCtx, task)
+	billingCred.Zero()
+	duration := time.Since(start)
+
+	// GH-4243: single chokepoint classifies the outcome (TerminalStatus).
+	// The branches below drive event-recording/progress side effects off
+	// the classification, then GH-4259 requires persisting the terminal
+	// status (below, after the switch) only once those events are
+	// written — otherwise a poller can observe the terminal status via
+	// GetExecution and read the execution_events ledger before the
+	// matching event row exists, intermittently losing the race (this is
+	// exactly what made the synthetic dispatch event-sequence tests flake
+	// once RecordExecutionEvent's GH-4244 validate-first GetExecution
+	// round trip made the event write slow enough to lose more often).
+	outcome := w.lifecycle.Classify(result, execErr)
+
+	switch {
+	case execErr != nil:
+		w.log.Error("Task execution failed",
+			slog.String("task_id", exec.TaskID),
+			slog.Any("error", execErr),
+			slog.Duration("duration", duration),
+		)
+		// GH-3846: record terminal-failure transition to the execution-events audit trail.
+		w.recordExecutionEvent(exec.ID, memory.StageFailed, truncateForLog(execErr.Error(), 200))
+		// Emit progress callback for task failed
+		w.runner.EmitProgress(exec.TaskID, "Failed", 100, fmt.Sprintf("Execution error: %s", truncateForLog(execErr.Error(), 60)))
+	case outcome.Status != ExecStatusCompleted:
+		// TASK-358: classify the terminal outcome instead of collapsing every
+		// non-success into "failed". declined / no-op / stalled get their own
+		// status so the dashboard's "failed" count reflects genuine failures.
+		w.log.Warn("Task ended without success",
+			slog.String("task_id", exec.TaskID),
+			slog.String("status", string(outcome.Status)),
+			slog.String("error", outcome.Error),
+			slog.Duration("duration", duration),
+		)
+		// GH-3846: record no_op/skipped transitions to the execution-events audit
+		// trail. Stalled is instrumented at its detection site in runner.go instead;
+		// declined/rate_limited/infra have no execution_events Stage equivalent yet.
+		if stage, ok := dispatchTerminalStage(string(outcome.Status)); ok {
+			w.recordExecutionEvent(exec.ID, stage, terminalOutcomeText(outcome, 200))
+		}
+		// Emit progress callback with a phase that matches the classified outcome.
+		w.runner.EmitProgress(exec.TaskID, terminalPhaseLabel(string(outcome.Status)), 100,
+			terminalOutcomeText(outcome, 60))
+		// GH-4490 subtask 2: EmitProgress alone only drives phase/progress —
+		// it never moves the in-memory card's Status off "running" (see
+		// Monitor.UpdateProgress), so a no-commit run (outcome.Status ==
+		// no_op) previously left the dashboard card stuck at running/100%
+		// until the periodic reconciler's next tick (subtask 1's backstop).
+		// Drive the terminal transition here instead, on the same
+		// event-driven path that already knows the classified outcome, so
+		// the card matches the executions-table status immediately: no_op
+		// is a non-failure terminal outcome and must not be reported as
+		// Failed. Other non-completed subtypes (stalled, rate_limited,
+		// infra, skipped, declined) are left to their own detection sites
+		// (e.g. runner.go's Stall) or the periodic reconciler.
+		if w.runner.monitor != nil {
+			switch outcome.Status {
+			case ExecStatusNoOp:
+				w.runner.monitor.NoOp(exec.TaskID, outcome.Error)
+			case ExecStatusFailed:
+				w.runner.monitor.Fail(exec.TaskID, outcome.Error)
+			}
+		}
+	default:
+		w.log.Info("Task completed successfully",
+			slog.String("task_id", exec.TaskID),
+			slog.Duration("duration", duration),
+			slog.String("pr_url", result.PRUrl),
+		)
+		// GH-3846: record terminal-success transition to the execution-events audit trail.
+		if stage, ok := dispatchSuccessStage(result.PRUrl); ok {
+			w.recordExecutionEvent(exec.ID, stage, fmt.Sprintf("completed with PR: %s", result.PRUrl))
+		}
+		// Emit progress callback for task completed
+		msg := fmt.Sprintf("Completed in %s", duration.Round(time.Second))
+		if result.PRUrl != "" {
+			msg = fmt.Sprintf("Completed with PR: %s", result.PRUrl)
+		}
+		w.runner.EmitProgress(exec.TaskID, "Completed", 100, msg)
+	}
+
+	// GH-5862: a usage-limit failure is a wall every queued task would hit
+	// too — hold admission before this loop picks up the next one.
+	if outcome.Status == ExecStatusRateLimited && w.onRateLimited != nil {
+		w.onRateLimited(exec.TaskID, exec.ProjectPath, outcome.Error)
+	}
+
+	// GH-4259: persist the terminal status/metrics after the events above
+	// are written, not before — see the Classify comment.
+	if finErr := w.lifecycle.Persist(exec.ID, outcome, result, duration); finErr != nil {
+		w.log.Error("Failed to persist execution outcome", slog.String("execution_id", exec.ID), slog.Any("error", finErr))
+	}
+
+	// Effort tier and usage-event telemetry stay dispatcher-owned: they're
+	// observability writes, not part of the row-lifecycle contract Finish
+	// covers (status + metrics). Needed for GetLifetimeTokens() (GH-533).
+	if result != nil {
+		// GH-2807: persist effort/complexity tier for cost-by-tier observability.
+		if result.EffortLevel != "" || result.ComplexityLevel != "" {
+			if err := w.store.UpdateExecutionEffort(exec.ID, result.EffortLevel, result.ComplexityLevel); err != nil {
+				w.log.Error("Failed to update execution effort", slog.Any("error", err))
+			}
+		}
+
+		// GH-2429: emit per-execution usage events (task + token + compute) so the
+		// `usage_events` table reflects real activity. UserID is single-tenant for
+		// now (empty); when multi-user lands, plumb the real ID through Execution.
+		if err := w.store.RecordTaskUsage(
+			exec.ID,
+			exec.UserID,
+			exec.ProjectPath,
+			duration.Milliseconds(),
+			result.TokensInput,
+			result.TokensOutput,
+		); err != nil {
+			w.log.Error("Failed to record usage event", slog.Any("error", err))
+		}
+	}
+
+	w.running.remove(exec.TaskID)
+	return true
 }
 
 // recordExecutionEvent writes a best-effort stage-transition record to the
