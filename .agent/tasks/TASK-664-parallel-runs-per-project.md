@@ -58,21 +58,23 @@ One project can run two tickets at the same time when its config says so. The de
 - [x] 5. The readers of the dispatcher that assume one running ticket for each project work with a set of running tickets (#6807)
 - [x] 6. The run of one ticket moves out of the queue function into its own method, with no change of behaviour (#6816)
 - [ ] 7. A queued row is claimed with one conditional update, so two takers of one row cannot both win (#6823)
-- [ ] 8. The worker starts up to the configured number of runs; a second run takes only a ticket that cannot collide with the running one (ticket not written, needs 4, 6, 7)
-- [ ] 9. Stop, pause, the upgrade drain and the status count each run of a worker (ticket not written, needs 8)
+- [ ] 8. The dispatcher learns the run limit of each project from the config; the worker stores it and nothing reads it yet (ticket written, waits for 7: the same file)
+- [ ] 9. A function says whether a queued ticket can run beside the running tickets of its project; no caller yet (ticket written, waits for 8)
+- [ ] 10. The worker starts up to its limit of runs; a second run takes only a ticket that the function of step 9 allows (ticket not written, needs 7, 8, 9)
+- [ ] 11. Stop, pause, the upgrade drain and the status count each run of a worker (ticket not written, needs 10)
 
 ### Phase 3: Sight before the first window
-- [ ] 10. A metric for the runs in flight of each project; the accessor of the config value caps at two (ticket not written, needs 8)
+- [ ] 12. A metric for the runs in flight of each project (ticket not written, needs 10)
 
 ### Phase 4: The window on the box
-- [ ] 11. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 10)
+- [ ] 13. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 12)
 
 ### Side tracks
 - [ ] The repo primer (a shorter run): its own task document after phase 1
 - [x] Box read 11-30 15:40Z (60 days, read-only): the model process of a run peaks at 287 MB (median), 330 MB (p90), 431 MB (max) — the gate commands are not in that number; the host has 15.8 GB (12.6 GB available) and 4 CPUs; a run beside a run of a different project takes 18.8 min at the median against 17.0 min alone (326 against 378 runs), so the host carries two runs with about 11 % cost; no memory limit shows for two runs, step 8 stays as a safety step
 
 ### Waits for you
-- [ ] The word for the window on the box (step 11): a new kind of box change
+- [ ] The word for the window on the box (step 13): a new kind of box change
 
 ---
 
@@ -80,11 +82,11 @@ One project can run two tickets at the same time when its config says so. The de
 
 - **The scheduling part stays in one goroutine.** The checks that skip or hold a row and the two local maps of the loop are not safe for two goroutines. Only the run part (after the transition) runs beside a second one.
 - **The claim decides who has a row** (step 7). The transition of today does not: its condition also matches a running row.
-- **A second run takes only a ticket that cannot collide** (step 8). The guard refuses a row when: its task ID is already running; it or the running ticket has no `no-decompose` label (an epic runs its children inline, and the takeover of a self-owned child assumes one runner); it has a task branch, a continue-branch SHA or an inherited head (a fix or a continuation on a borrowed branch); its source is not GitHub (only the GitHub poller holds back tickets with the same directories); its text names no directory (the SDK poller never groups such a ticket, so two of them can touch the same files); its text names the running ticket as a dependency, or the reverse.
+- **A second run takes only a ticket that cannot collide** (steps 9 and 10). The guard refuses a row when: its task ID is already running; it or the running ticket has no `no-decompose` label (an epic runs its children inline, and the takeover of a self-owned child assumes one runner); it has a task branch, a continue-branch SHA or an inherited head (a fix or a continuation on a borrowed branch); its source is not GitHub (only the GitHub poller holds back tickets with the same directories); its text names no directory (the SDK poller never groups such a ticket, so two of them can touch the same files); its text names the running ticket as a dependency, or the reverse.
 - **Each run goroutine needs its own panic guard and its own removal from the running set**; today a panic unwinds through the one worker goroutine.
 - **The worker must listen while runs are in flight** (a new signal, stop, the context, a freed slot); today it is blocked inside the run.
-- **Stop cancels the one context of the worker and waits; the queue function must join its run goroutines before it returns** (step 9). The upgrade drain polls GetRunningTaskIDs, which must give each run. The admission pause is checked at the pick and must also stand before a second slot is filled.
-- **Not in the first cut: a memory guard.** The box numbers show no memory limit for two runs (see the side track), and no helper for the free memory of the host exists. The window of step 11 reads the memory each day; a guard is written only when the window shows a need.
+- **Stop cancels the one context of the worker and waits; the queue function must join its run goroutines before it returns** (step 11). The upgrade drain polls GetRunningTaskIDs, which must give each run. The admission pause is checked at the pick and must also stand before a second slot is filled.
+- **Not in the first cut: a memory guard.** The box numbers show no memory limit for two runs (see the side track), and no helper for the free memory of the host exists. The window of step 13 reads the memory each day; a guard is written only when the window shows a need.
 - **Not verified, to check in the tickets:** the ID form of decomposed subtasks; whether a prerequisite that runs with no pull request yet holds its dependant; two near arms of the usage-limit pause.
 
 ---
@@ -369,6 +371,89 @@ A second run at the same time. The execution_claims table and the Begin seam. Th
 
 ---
 
+### LEG P8 — repo: qf-studio/pilot — title: feat(executor): the dispatcher learns the run limit of each project from the config — the worker stores it, nothing reads it yet
+
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]EffectiveMaxConcurrentRuns\(projectPath
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]SetDecomposer\(
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]ensureWorker\(projectPath
+probe: absent  qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]SetMaxConcurrentRunsF[n]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 8). The config has the value max_concurrent_runs of a project and the accessor EffectiveMaxConcurrentRuns(projectPath) in `internal/config/config.go` (1 for unset, at most 2 by validation). The dispatcher in `internal/executor/dispatcher.go` holds no config: values reach it through setters (the model is SetDecomposer), and ensureWorker gives a new project worker its values. The dispatcher is built in `cmd/pilot/main.go` with executor.NewDispatcher at two places (the polling mode and the gateway mode).
+
+This ticket carries the value to the worker. The queue function does not read it yet, so the behaviour does not change.
+
+What must not happen: a worker limit below 1 or above 2, whatever the function returns; a nil function that panics; a production start path that builds a dispatcher and does not set the function.
+
+## Scope
+
+1. `internal/config/config.go`: EffectiveMaxConcurrentRuns never returns more than 2 (a value above 2 can exist in a config that was not validated). One test case for it beside its tests.
+2. `internal/executor/dispatcher.go`: a setter SetMaxConcurrentRunsFn(fn func(projectPath string) int) of Dispatcher in the form of SetDecomposer. ensureWorker asks the function for the path of the new worker and stores the result in a new field of ProjectWorker (name it maxRuns), clamped to 1 and 2; with no function the field is 1. A method of the worker that returns the field (name it runLimit). The worker status gets the field MaxRuns.
+3. `cmd/pilot/main.go`: at each place that calls executor.NewDispatcher, set the function to the EffectiveMaxConcurrentRuns of the loaded config. Name each place in the PR body.
+4. Tests in `internal/executor/dispatcher_test.go`: TestDispatcher_MaxRunsDefaultIsOne (no function), TestDispatcher_MaxRunsFromFn (the function gives 2 for one path and 1 for a second path; each worker has its value), TestDispatcher_MaxRunsIsClamped (the function gives 0, -3 and 7: the workers have 1, 1 and 2).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestDispatcher_MaxRuns` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/config/ -run TestEffectiveMaxConcurrentRuns` passes; paste the output into the PR body.
+- [ ] Store the result of the function in ensureWorker with no clamp -> TestDispatcher_MaxRunsIsClamped fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The queue function and a second run. A change of the limit of a worker that exists (a config reload). The dashboard.
+
+---
+
+### LEG P9 — repo: qf-studio/pilot — title: feat(executor): a function that says whether a queued ticket can run beside the running tickets of its project — no caller yet
+
+probe: present qf-studio/pilot func[[:space:]]ExtractDependencyRefs\(body
+probe: present qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]runOne\(ctx
+probe: absent  qf-studio/pilot func[[:space:]]conflictsWithRunnin[g]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 9). A later ticket lets a project worker run two tickets of one project at the same time. Not each pair is safe. This ticket adds only the function that decides, with its tests. Nothing calls it yet.
+
+Why a pair can be unsafe (each reason is a rule of the function):
+
+- The same task ID runs already (a retry of a ticket beside its own run).
+- A ticket with no no-decompose label can become an epic inside its run: it then runs its child tickets inline, and the code that takes over a self-owned queued child assumes one runner for the project. The constant NoDecomposeLabel is in `internal/executor/decompose.go`; the labels of a row are its field TaskLabels.
+- A row with a task branch, a continue-branch SHA or an inherited head (the fields TaskBranch, ContinueBranchSHA, InheritedHead of the execution row in `internal/memory/store.go`) continues older work on a branch that a different ticket can own.
+- Only the GitHub poller holds back tickets that name the same directories. A row whose field TaskSourceAdapter is not empty and not github has no such hold.
+- A ticket whose text names no file and no directory has an unknown scope. The patterns for paths in a ticket text are in `internal/executor/scope.go` (filePathPattern, dirOnlyPattern, rootConfigFilePattern, bareFilePattern, the pseudo directory RootScopeKey).
+- Two tickets that name a common directory (or both name a root config file) can change the same files.
+- A ticket that names the other one as a dependency must wait for it: ExtractDependencyRefs in `internal/executor/dependency_detector.go` gives the issue numbers that a text names; the issue number of a row is the number in its task ID of the form GH- plus digits.
+
+What must not happen: the function says "no conflict" when it cannot read a fact (an unknown ID form, an empty text): each doubt is a conflict.
+
+## Scope
+
+1. A new file in the directory of `internal/executor/scope.go` (name it run_conflict.go): func conflictsWithRunning(candidate *memory.Execution, running []*memory.Execution) (conflict bool, reason string). With no running row there is no conflict. For each running row the rules above apply to the candidate AND, where the rule is about one ticket alone (the label, the branch fields, the source, the unknown scope, the ID form), also to the running row. The reason is a short fixed text for each rule (constants), for a log line.
+2. A helper in the same file that gives the scope of a ticket text as a set of directories (the directory of each file path, each directory reference, RootScopeKey for a root config file or a bare top-level file), built on the patterns of `internal/executor/scope.go`; two scopes overlap when one directory is equal to or inside a directory of the other.
+3. Only a task ID of the form GH- plus digits can run beside a different ticket; each other form is a conflict.
+4. Table tests in a new file beside it (run_conflict_test.go): TestConflictsWithRunning with one case for each rule in both directions, a case with no running row, and a case of two tickets that can run together (both no-decompose, GitHub, no branch fields, the texts name different directories, no dependency); TestTicketScope (file paths, directory references, a root config file, a text with no path, a nested directory against its parent).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestConflictsWithRunning` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestTicketScope` passes; paste the output into the PR body.
+- [ ] Return no conflict for a candidate whose text names no path -> TestConflictsWithRunning fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Each caller of the function. The queue function. The SDK poller and its hold. A change of the patterns of `internal/executor/scope.go`.
+
+---
+
 ## Out of Scope
 
 - Lanes by complexity class and trust-tier auto-merge (roadmap milestones after this one).
@@ -399,8 +484,8 @@ go test -race -count=1 ./internal/executor/ -run 'TestRepoCreationLock|TestWorkt
 
 ## Done
 
-- [ ] Steps 1 to 10 are merged and released
-- [ ] The window of step 11 ran one week, and its numbers are in `.agent/system/throughput-roadmap.md`
+- [ ] Steps 1 to 12 are merged and released
+- [ ] The window of step 13 ran one week, and its numbers are in `.agent/system/throughput-roadmap.md`
 - [ ] The founder decision after the window is recorded (keep two, go back to one, or widen)
 
 ---
