@@ -258,7 +258,11 @@ type AdaptersConfig struct {
 // OrchestratorConfig holds settings for the task orchestrator including
 // the AI model to use, concurrency limits, and daily brief scheduling.
 type OrchestratorConfig struct {
-	Model         string            `yaml:"model"`
+	Model string `yaml:"model"`
+	// MaxConcurrent is the size of each poller's semaphore — how many poller
+	// goroutines may wait for a run at once, across all projects — and the
+	// worker count of the legacy orchestrator. It does not limit the runs of
+	// one project; that is projects[].max_concurrent_runs (GH-6806).
 	MaxConcurrent int               `yaml:"max_concurrent"`
 	DailyBrief    *DailyBriefConfig `yaml:"daily_brief"`
 	// ReceiptsDigest configures the end-of-day per-run cost receipts digest
@@ -377,6 +381,12 @@ type ProjectConfig struct {
 	Path          string `yaml:"path"`
 	Navigator     bool   `yaml:"navigator"`
 	DefaultBranch string `yaml:"default_branch"`
+	// MaxConcurrentRuns is the number of runs of this project at the same
+	// time (GH-6806). 0 means unset, which is 1; at most 2 — see
+	// EffectiveMaxConcurrentRuns. Not the same as orchestrator.max_concurrent:
+	// that sizes the poller semaphore across all projects, this limits the
+	// runs of one project.
+	MaxConcurrentRuns int `yaml:"max_concurrent_runs,omitempty"`
 	// Security holds the project's security settings, e.g.
 	// security.secret_gate.allow_paths (GH-6272).
 	Security *ProjectSecurityConfig `yaml:"security,omitempty"`
@@ -570,6 +580,29 @@ func (c *Config) validateProjectPlane() error {
 	return nil
 }
 
+// maxProjectConcurrentRuns is the upper bound of projects[].max_concurrent_runs
+// (GH-6806).
+const maxProjectConcurrentRuns = 2
+
+// validateProjectMaxConcurrentRuns checks every projects[].max_concurrent_runs
+// (GH-6806): 0 (unset), 1 and 2 pass; any other value is an error.
+func (c *Config) validateProjectMaxConcurrentRuns() error {
+	for i, p := range c.Projects {
+		if p == nil {
+			continue
+		}
+		if p.MaxConcurrentRuns >= 0 && p.MaxConcurrentRuns <= maxProjectConcurrentRuns {
+			continue
+		}
+		name := p.Name
+		if name == "" {
+			name = fmt.Sprintf("#%d", i)
+		}
+		return fmt.Errorf("projects[%d] (%s): max_concurrent_runs must be 0 (unset), 1 or 2, got %d", i, name, p.MaxConcurrentRuns)
+	}
+	return nil
+}
+
 // FindProjectByRepo returns the ProjectConfig whose GitHub owner/repo matches
 // the given "owner/repo" string, or nil if no match is found.
 func (c *Config) FindProjectByRepo(ownerRepo string) *ProjectConfig {
@@ -615,6 +648,20 @@ func (c *Config) FindProjectByPath(path string) *ProjectConfig {
 		}
 	}
 	return nil
+}
+
+// EffectiveMaxConcurrentRuns returns the number of runs at the same time of
+// the project at projectPath (GH-6806): its max_concurrent_runs, or 1 when the
+// value is unset, the path matches no project, or the config is nil.
+func (c *Config) EffectiveMaxConcurrentRuns(projectPath string) int {
+	if c == nil {
+		return 1
+	}
+	p := c.FindProjectByPath(projectPath)
+	if p == nil || p.MaxConcurrentRuns < 1 {
+		return 1
+	}
+	return p.MaxConcurrentRuns
 }
 
 // FindProjectByCanonicalPath returns the ProjectConfig whose Path, canonicalized
@@ -1714,6 +1761,11 @@ func (c *Config) Validate() error {
 
 	// GH-6707: Validate each project's plane block.
 	if err := c.validateProjectPlane(); err != nil {
+		return err
+	}
+
+	// GH-6806: Validate each project's max_concurrent_runs.
+	if err := c.validateProjectMaxConcurrentRuns(); err != nil {
 		return err
 	}
 
