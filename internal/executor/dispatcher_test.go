@@ -8233,3 +8233,71 @@ func TestProcessQueue_EarlyReturnOfRunOneKeepsHeldRows(t *testing.T) {
 		t.Errorf("running set = %v after processQueue, want empty", running)
 	}
 }
+
+// maxRunsOf creates the worker of each path through ensureWorker and returns
+// the run limit of each, read from the worker and from GetWorkerStatus
+// (GH-6824). The dispatcher is not started: ensureWorker alone builds the
+// worker.
+func maxRunsOf(t *testing.T, fn func(projectPath string) int, paths ...string) map[string]int {
+	t.Helper()
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	d := NewDispatcher(store, NewRunner(), nil)
+	defer d.Stop()
+	if fn != nil {
+		d.SetMaxConcurrentRunsFn(fn)
+	}
+
+	got := make(map[string]int, len(paths))
+	for _, p := range paths {
+		d.ensureWorker(p)
+		d.mu.RLock()
+		w := d.workers[p]
+		d.mu.RUnlock()
+		if w == nil {
+			t.Fatalf("no worker for %s after ensureWorker", p)
+		}
+		got[p] = w.runLimit()
+	}
+	for p, st := range d.GetWorkerStatus() {
+		if st.MaxRuns != got[p] {
+			t.Errorf("GetWorkerStatus()[%s].MaxRuns = %d, want %d (runLimit)", p, st.MaxRuns, got[p])
+		}
+	}
+	return got
+}
+
+func TestDispatcher_MaxRunsDefaultIsOne(t *testing.T) {
+	got := maxRunsOf(t, nil, "/tmp/gh6824-default")
+	if got["/tmp/gh6824-default"] != 1 {
+		t.Errorf("runLimit with no function = %d, want 1", got["/tmp/gh6824-default"])
+	}
+}
+
+func TestDispatcher_MaxRunsFromFn(t *testing.T) {
+	const two, one = "/tmp/gh6824-two", "/tmp/gh6824-one"
+	got := maxRunsOf(t, func(p string) int {
+		if p == two {
+			return 2
+		}
+		return 1
+	}, two, one)
+	if got[two] != 2 {
+		t.Errorf("runLimit(%s) = %d, want 2", two, got[two])
+	}
+	if got[one] != 1 {
+		t.Errorf("runLimit(%s) = %d, want 1", one, got[one])
+	}
+}
+
+func TestDispatcher_MaxRunsIsClamped(t *testing.T) {
+	values := map[string]int{"/tmp/gh6824-zero": 0, "/tmp/gh6824-neg": -3, "/tmp/gh6824-seven": 7}
+	want := map[string]int{"/tmp/gh6824-zero": 1, "/tmp/gh6824-neg": 1, "/tmp/gh6824-seven": 2}
+	got := maxRunsOf(t, func(p string) int { return values[p] }, "/tmp/gh6824-zero", "/tmp/gh6824-neg", "/tmp/gh6824-seven")
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("runLimit(%s) with fn = %d: got %d, want %d", p, values[p], got[p], w)
+		}
+	}
+}

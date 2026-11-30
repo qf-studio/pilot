@@ -80,6 +80,15 @@ func TestEffectiveMaxConcurrentRuns_Set(t *testing.T) {
 	}
 }
 
+// TestEffectiveMaxConcurrentRuns_AboveMax covers a config that was not
+// validated (GH-6824): a value above 2 gives 2.
+func TestEffectiveMaxConcurrentRuns_AboveMax(t *testing.T) {
+	cfg := planeProjectCfg(&ProjectConfig{Name: "api", Path: "/srv/api", MaxConcurrentRuns: 7})
+	if got := cfg.EffectiveMaxConcurrentRuns("/srv/api"); got != 2 {
+		t.Errorf("EffectiveMaxConcurrentRuns(7) = %d, want 2", got)
+	}
+}
+
 func TestEffectiveMaxConcurrentRuns_YAMLRoundTrip(t *testing.T) {
 	const doc = `
 projects:
