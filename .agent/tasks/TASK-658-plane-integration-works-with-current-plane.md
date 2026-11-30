@@ -78,7 +78,7 @@ A user with a current Plane server gets each ticket with the Pilot label picked 
 ### Phase 5: A pull request that closes with no merge (founder decision 11-30)
 - [x] 16. The SDK poller runs a work item again when the store no longer marks it as processed and it has no status label (M7, SDK repository) — studio-sdk#193, merged 11-30 08:48Z
 - [x] 17. An SDK release holds step 16 (SDK v0.39.6, cut by hand 11-30 08:50Z); the pin is part of step 18
-- [ ] 18. When the pull request closes with no merge, Pilot takes the done label and the trigger label off the work item, clears its processed mark in the store, and posts one comment; a person adds the trigger label again to start a second run (M8, needs 17)
+- [x] 18. When the pull request closes with no merge, Pilot takes the done label and the trigger label off the work item, clears its processed mark in the store, and posts one comment; a person adds the trigger label again to start a second run (M8, needs 17)
 - [x] 14. One comment for each event: a run with a pull request posts one pull request comment, not three (M4, needs 12) — pilot#6741, merged 11-27 18:18Z
 
 ### Side tracks
