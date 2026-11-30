@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qf-studio/pilot/internal/adapters/redact"
 	"github.com/qf-studio/pilot/internal/adapters/slack"
 	"github.com/qf-studio/pilot/internal/adapters/telegram"
 	"github.com/qf-studio/pilot/internal/config"
@@ -165,24 +166,31 @@ func onboardTelegramNotify(state *OnboardState) error {
 	return nil
 }
 
-// validateSlackConn validates a Slack bot token and returns the bot name.
+// newSlackOnboardClient builds the client validateSlackConn probes with.
+// Injectable so tests can point it at a test server.
+var newSlackOnboardClient = slack.NewClient
+
+// validateSlackConn validates a Slack bot token against auth.test and returns
+// the bot name.
 func validateSlackConn(token string) (string, error) {
 	// Basic format validation
 	if !strings.HasPrefix(token, "xoxb-") {
 		return "", fmt.Errorf("token should start with xoxb-")
 	}
 
-	// Create client and test auth
-	client := slack.NewClient(token)
+	client := newSlackOnboardClient(token)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// Test by posting a minimal request - auth.test equivalent
-	// For now, just validate format since we don't have auth.test
-	_ = client
-	_ = ctx
-
-	// Return placeholder - in production this would call auth.test
+	// Decision: call AuthTest, the auth.test call behind Client.Verify,
+	// because Verify drops the identity the wizard prints as the bot name.
+	me, err := client.AuthTest(ctx)
+	if err != nil {
+		return "", fmt.Errorf("token refused: %w", redact.Error(err, token))
+	}
+	if me != nil && me.User != "" {
+		return me.User, nil
+	}
 	return "pilot-bot", nil
 }
 
