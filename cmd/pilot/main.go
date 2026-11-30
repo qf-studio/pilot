@@ -1816,6 +1816,10 @@ Examples:
 					}
 					autopilot.StartWindowStatsRefresher(context.Background(), gwStore, gwAutopilotController.Metrics(), windowDays, 5*time.Minute)
 				}
+				// GH-6830: keep pilot_project_inflight_runs live (gateway mode).
+				if gwDispatcher != nil {
+					startInflightRunsRefresh(context.Background(), gwDispatcher.GetWorkerStatus, gwAutopilotController.Metrics(), queueDepthRefreshInterval)
+				}
 			}
 			// TASK-332: Wire alert metrics into the Prometheus exporter
 			if gwAlertsEngine != nil {
@@ -2465,6 +2469,42 @@ func startQueueDepthRefresh(ctx context.Context, store *memory.Store, metrics *a
 			}
 		}
 	})
+}
+
+// startInflightRunsRefresh launches a background loop that periodically
+// counts the RunningTaskIDs of every ProjectWorker (workerStatus is
+// Dispatcher.GetWorkerStatus) and writes them to pilot_project_inflight_runs
+// (GH-6830). Same shape as startQueueDepthRefresh: an initial synchronous
+// refresh, then a ticker that exits on ctx cancellation.
+func startInflightRunsRefresh(ctx context.Context, workerStatus func() map[string]executor.WorkerStatus, metrics *autopilot.Metrics, interval time.Duration) {
+	if workerStatus == nil || metrics == nil {
+		return
+	}
+	metrics.SetProjectInflightRuns(countInflightRuns(workerStatus()))
+	logging.SafeGo("inflight-runs-refresh", func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				metrics.SetProjectInflightRuns(countInflightRuns(workerStatus()))
+			}
+		}
+	})
+}
+
+// countInflightRuns maps each worker's project path to its last element and
+// counts its running tasks. Decision: the label is the last element, never
+// the full host path; two projects sharing a last element are summed. A
+// worker with no running task still gets a 0 entry.
+func countInflightRuns(statuses map[string]executor.WorkerStatus) map[string]int {
+	runs := make(map[string]int, len(statuses))
+	for path, st := range statuses {
+		runs[filepath.Base(path)] += len(st.RunningTaskIDs)
+	}
+	return runs
 }
 
 // daemonLockDir resolves the directory that holds the single-instance lock
@@ -3790,6 +3830,13 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	if gwServer != nil && dispatcher != nil {
 		gwServer.SetAdmissionStatusSource(dispatcher)
 		gwServer.SetBillingOverrideSource(dispatcher) // GH-6052
+	}
+
+	// GH-6830: keep pilot_project_inflight_runs live (polling mode). The
+	// default controller's Metrics is one source of autopilotMetricsAggregate,
+	// which /metrics serves.
+	if dispatcher != nil && autopilotController != nil {
+		startInflightRunsRefresh(ctx, dispatcher.GetWorkerStatus, autopilotController.Metrics(), queueDepthRefreshInterval)
 	}
 
 	if dispatcher != nil {

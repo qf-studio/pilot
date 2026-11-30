@@ -894,3 +894,28 @@ func TestPrometheus_PrePRHoldsCounter(t *testing.T) {
 		}
 	}
 }
+
+// TestPrometheus_ProjectInflightRuns verifies GH-6830: the runs in flight of
+// each project are exported as a gauge labeled by project, sorted by label,
+// through the same aggregate the daemon serves on /metrics.
+func TestPrometheus_ProjectInflightRuns(t *testing.T) {
+	m := autopilot.NewMetrics()
+	m.SetProjectInflightRuns(map[string]int{"zeta": 1, "alpha": 2})
+
+	exporter := NewPrometheusExporter(autopilot.NewAggregateMetrics(m, autopilot.NewMetrics()))
+	var buf bytes.Buffer
+	if err := exporter.WritePrometheus(&buf); err != nil {
+		t.Fatalf("WritePrometheus() error = %v", err)
+	}
+	output := buf.String()
+
+	want := "# TYPE pilot_project_inflight_runs gauge\n" +
+		"pilot_project_inflight_runs{project=\"alpha\"} 2\n" +
+		"pilot_project_inflight_runs{project=\"zeta\"} 1\n"
+	if !strings.Contains(output, want) {
+		t.Errorf("Output missing expected block:\n%s\nGot:\n%s", want, output)
+	}
+	if !strings.Contains(output, "# HELP pilot_project_inflight_runs ") {
+		t.Errorf("Output missing HELP line for pilot_project_inflight_runs\nGot:\n%s", output)
+	}
+}

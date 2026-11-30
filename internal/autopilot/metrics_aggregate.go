@@ -69,6 +69,7 @@ func (a *AggregateMetrics) Snapshot() MetricsSnapshot {
 		PollerDeferredScopeOverlap: make(map[string]int64),
 		OrphanPRsRegistered:        make(map[string]int64),
 		UnsourcedLabeledIssues:     make(map[string]int64),
+		ProjectInflightRuns:        make(map[string]int),
 		ActivePRsByStage:           make(map[PRStage]int),
 		IssuesShippedByModel:       make(map[string]int64),
 		IssuesAttemptedByModel:     make(map[string]int64),
@@ -189,6 +190,11 @@ func (a *AggregateMetrics) Snapshot() MetricsSnapshot {
 		}
 		agg.QueueDepth += s.QueueDepth
 		agg.FailedQueueDepth += s.FailedQueueDepth
+		// GH-6830: refreshed on one controller only (the default), so the
+		// per-project sum does not double-count.
+		for k, v := range s.ProjectInflightRuns {
+			agg.ProjectInflightRuns[k] += v
+		}
 		agg.IssuesShipped += s.IssuesShipped
 		agg.IssuesAttempted += s.IssuesAttempted
 		for k, v := range s.IssuesShippedByModel {

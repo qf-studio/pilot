@@ -171,6 +171,11 @@ type Metrics struct {
 	QueueDepth       int // issues with `pilot` label, no `pilot-in-progress`
 	FailedQueueDepth int // issues with `pilot-failed`
 
+	// ProjectInflightRuns is the runs in flight of each project, keyed by the
+	// last element of the project path (GH-6830). SetProjectInflightRuns
+	// replaces the whole map, so a project whose runs ended drops out.
+	ProjectInflightRuns map[string]int
+
 	// PlatformBreakerOpen reports whether the shared cross-PR
 	// platform-outage breaker was open as of the most recent Observe call
 	// this controller made (GH-4791). Process-wide state mirrored per
@@ -255,6 +260,7 @@ func NewMetrics() *Metrics {
 		IssuesShippedByModel:       make(map[string]int64),
 		IssuesAttemptedByModel:     make(map[string]int64),
 		UnsourcedLabeledIssues:     make(map[string]int64),
+		ProjectInflightRuns:        make(map[string]int),
 		ActivePRsByStage:           make(map[PRStage]int),
 		PRTimeToMerge:              make([]time.Duration, 0, 100),
 		CIWaitDurations:            make([]time.Duration, 0, 100),
@@ -644,6 +650,15 @@ func (m *Metrics) SetFailedQueueDepth(depth int) {
 	m.FailedQueueDepth = depth
 }
 
+// SetProjectInflightRuns replaces the runs-in-flight gauge of every project
+// with a copy of runs (GH-6830). It replaces rather than merges so a project
+// whose runs ended does not keep an old number.
+func (m *Metrics) SetProjectInflightRuns(runs map[string]int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ProjectInflightRuns = copyStringCountMap(runs)
+}
+
 // SetUnsourcedLabeledIssues updates the GH-4488 board-sourcing audit gauge
 // for a repo. Called once per poll cycle by reconcileUnsourcedBoardIssues;
 // a fresh call always overwrites the prior value (not additive), so the
@@ -778,6 +793,7 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 		StaleBranchesDeleted:          m.StaleBranchesDeleted,
 		LastEpicParentPassAt:          m.LastEpicParentPassAt,
 		ApprovalSubmitFailures:        m.ApprovalSubmitFailures,
+		ProjectInflightRuns:           copyStringCountMap(m.ProjectInflightRuns),
 		TokensConsumed:                copyTokenKeyMap(m.TokensConsumed),
 		ExecutionCostUSD:              copyStringFloatMap(m.ExecutionCostUSD),
 		ExecutionCostByKeySource:      copyCostKeyMap(m.ExecutionCostByKeySource),
@@ -899,6 +915,9 @@ type MetricsSnapshot struct {
 	QueueDepth       int
 	FailedQueueDepth int
 
+	// ProjectInflightRuns is the runs in flight by project label (GH-6830).
+	ProjectInflightRuns map[string]int
+
 	// PlatformBreakerOpen reports whether the shared cross-PR
 	// platform-outage breaker was open as of this controller's most recent
 	// observation — GH-4791.
@@ -984,6 +1003,14 @@ func copyDurations(src []time.Duration) []time.Duration {
 
 func copyStringIntMap(src map[string]int64) map[string]int64 {
 	dst := make(map[string]int64, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func copyStringCountMap(src map[string]int) map[string]int {
+	dst := make(map[string]int, len(src))
 	for k, v := range src {
 		dst[k] = v
 	}
