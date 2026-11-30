@@ -673,9 +673,29 @@ func waitAddrsFree(addrs []string, limit time.Duration) bool {
 }
 
 // rootPersistentPreRun runs before every subcommand that sets no
-// PersistentPreRun of its own.
+// PersistentPreRun of its own. It sets the read guard config for every
+// command; it runs the run_as_user preflight only for a command that can
+// start an agent (GH-6794).
 func rootPersistentPreRun(cmd *cobra.Command, args []string) {
-	applyReadGuardConfigFromFile(cfgFile)
+	preflight := setReadGuardConfigFromFile(cfgFile)
+	for c := cmd; c != nil && c.HasParent(); c = c.Parent() {
+		if startsNoAgent(c.Name()) {
+			return
+		}
+	}
+	preflight()
+}
+
+// startsNoAgent reports whether the command name is one of a command that
+// never starts an agent, so the root pre-run skips the run_as_user preflight
+// for it and for its subcommands. A new name goes in here only for a command
+// that never starts an agent: every other command keeps the preflight.
+func startsNoAgent(name string) bool {
+	switch name {
+	case "version", "help", "completion", "__complete", "__completeNoDesc":
+		return true
+	}
+	return false
 }
 
 // applyReadGuardConfigFromFile is applyReadGuardConfig for entrypoints that do
