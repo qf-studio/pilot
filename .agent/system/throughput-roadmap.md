@@ -16,7 +16,13 @@
   | Approval wait (265 of them) | 28 min | — | 4.5 h | only pull requests that waited for a person |
 
   Reading: the median ticket is labelled → merged in about 28 minutes, and the execution stage (pickup → pull request) is the largest part of it. The tails are in the queue (one ticket at a time for each project) and in pull request → merge (approval waits and failed CI). `pilot_execution_duration_seconds` and `pilot_ci_wait_duration_seconds` hold 2 and 1 samples: these two are observed on the live path but hold only the samples since the last process start (the other histograms are filled from the store at the start), so the split of pickup → pull request into agent time and gate time is not measured.
-- **Next step:** put D2 to the founder with this table. The numbers point at the execution stage and the queue tail, that is concurrency (M5) and the repo primer (M6) before lanes (M4). D1 (retry share) needs the execution rows; it is not read yet.
+- **Next step:** put D2 to the founder with this table. The numbers point at the execution stage and the queue tail, that is concurrency (M5) and the repo primer (M6) before lanes (M4).
+- **Execution rows read 2026-11-30 10:20Z** (the box database, read-only; the last 60 days, canary rows out; 1043 rows of 858 tickets):
+  - **Retry share (D1):** 129 of 858 tickets (15.0 %) have more than one run; 185 of 1043 rows (17.7 %) are a second or later run; those rows take 48.4 of 314.2 run hours (15.4 %). Status of all rows: 869 completed, 53 failed, 40 declined at preflight, 27 stalled, 27 superseded, 27 other.
+  - **Run duration** of a completed run with a pull request (758 rows): median 18.2 min, p90 41.2 min, mean 22.7 min. This is the same as pickup → pull request (17.7 / 49 / 22.0), so that stage is the run itself (agent and gates in one number); there is no wait inside it.
+  - **By complexity class:** 707 of 758 runs (93 %) are `complex` (median 18.2 min); 29 are `trivial` (median 15.7 min); 1 is `simple`. The classifier puts almost every ticket in one class, and a trivial ticket is only 2.5 minutes faster.
+  - **What this says about the order:** a fast lane (M4) has almost no tickets to carry and little time to win until the classes mean something. The queue tail (p90 60 min, one ticket at a time for each project) is the largest wait a second worker removes (M5). The run itself (18 min median) is what a repo primer can shorten (M6). Retries cost 15 % of the run hours; that is a quality topic, not a lane topic.
+- **Recommendation for D2 (2026-11-30):** concurrency first (M5, with the shared `WorktreeManager` as its first ticket), the repo primer in parallel (M6), lanes after them (M4), trust-tier auto-merge last (M7 needs the lane). The founder decides.
 
 _History: 2026-07-13 — M3 baseline window OPEN: 2026-07-13 09:38 UTC → ~2026-07-20 (daemon PID 11530 on `6e60eb4b`)._
 
