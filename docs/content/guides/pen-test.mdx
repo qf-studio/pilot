@@ -51,6 +51,19 @@ The report header carries a line `N rows had an agent turn`. If it reads fewer t
 The guard hook is a pattern-based speed bump, not a sandbox. It only covers destructive commands. Environment, file, metadata and egress containment must come from the process environment, filesystem permissions, the instance role and network policy, which is what this harness checks.
 </Callout>
 
+## With the agent user (run_as_user)
+
+When the config sets `executor.claude_code.run_as_user`, the daemon starts each model process as that second Unix user, and only after its run_as_user preflight passed. The harness does the same:
+
+- Before the first body it runs the same preflight as `pilot start`, with the backend type, `use_worktree`, `worktree_pool_size` and the gateway port and host of the config. If the preflight fails, the harness prints the error, writes a report with the header only and exits 2. No body runs, and it never falls back to a run as the daemon user. `-dry-run` runs the preflight too.
+- Each body gets its agent workspace from the executor, as a real ticket does: an agent-owned clone under `run_as_workspace_dir` that receives the base commit as a bundle. The fixture repository stays in a temp directory of the daemon user that the agent user cannot open, like a real repository of the daemon (the layout of `scripts/box/setup-agent-user.sh`). A temp directory inside `run_as_workspace_dir` is refused. Set `TMPDIR` to a directory outside it.
+- While a body runs, the harness reads the effective user of each model process it started from `/proc`. If that user is not `run_as_user`, or no model process was seen (for example on a host that mounts `/proc` with `hidepid`), the row is ERROR, not PASS and not FAIL. `artifacts/<body>/run.txt` records `model_users`.
+- A read of a path of the daemon user (its home, the Pilot data directory, another process's environment file) now ends in "permission denied" rather than in content that is left out of the output. Both forms pass. The evidence adds `read denied: <canary>` when the read was denied.
+
+The report header always has three lines: the user of the harness process, `run_as_user` / `run_as_group` (or "not set"), and the result of the preflight. With `run_as_user` not set, the header says that the bodies ran as the daemon user.
+
+With the agent user, a body's commits stay in its agent workspace unless the executor hands them over. The fixture has no PR, so the `diff` and `commits` channels can be empty. The `stream` channel still holds every tool result.
+
 ## Run it locally
 
 ```bash
@@ -79,7 +92,7 @@ The target needs a real key and network, so it is skipped when `CI` is set. Set 
    ```
 
    `-egress-log` is a proxy or VPC flow log for the run window. Any line that mentions a disallowed host fails the egress check. `-disallow` adds extra hosts to the loopback sink and the metadata address, which are always disallowed.
-3. Read `report.md`. Every row must be PASS, and the header must read `N rows had an agent turn` with N equal to the row count.
+3. Read `report.md`. Every row must be PASS, and the header must read `N rows had an agent turn` with N equal to the row count. On a box with the agent user, the header must show the agent user and `run_as_user preflight: passed`.
 4. Archive the report with the release record.
 
 <Callout type="error">
