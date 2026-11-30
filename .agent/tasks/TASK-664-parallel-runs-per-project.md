@@ -61,10 +61,10 @@ One project can run two tickets at the same time when its config says so. The de
 - [ ] 8. The dispatcher learns the run limit of each project from the config; the worker stores it and nothing reads it yet (#6824)
 - [ ] 9. A function says whether a queued ticket can run beside the running tickets of its project; no caller yet (#6825)
 - [ ] 10. The worker starts up to its limit of runs; a second run takes only a ticket that the function of step 9 allows (ticket written, waits for 8 and 9)
-- [ ] 11. Stop, pause, the upgrade drain and the status count each run of a worker (ticket not written, needs 10)
+- [ ] 11. Stop, pause, the upgrade drain and the status count each run of a worker (ticket written, waits for 10)
 
 ### Phase 3: Sight before the first window
-- [ ] 12. A metric for the runs in flight of each project (ticket not written, needs 10)
+- [ ] 12. A metric for the runs in flight of each project (ticket written, waits for 8)
 
 ### Phase 4: The window on the box
 - [ ] 13. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 12)
@@ -472,7 +472,7 @@ This ticket lets a worker with the limit 2 start a second runOne while the first
 
 Rules of the design (each one is a requirement):
 
-- With the limit 1 the code path is the path of today: processQueue calls runOne in its own goroutine and waits for it; the order of the store writes and events of each test of today is the same.
+- With the limit 1 the code path is the path of today: processQueue calls runOne directly, in the goroutine of processQueue, and no new goroutine starts; the order of the store writes and events of each test of today is the same.
 - The scheduling part stays in one goroutine (the goroutine of processQueue). Its local maps (the rows held in this cycle, the rows whose transition failed) are never read or written from a run goroutine. Only runOne runs in a second goroutine.
 - With the limit 2, after a row is claimed and its start is recorded, processQueue starts runOne for it in a new goroutine and goes on to the next pick while fewer runs than the limit are in flight.
 - A pick while a run is in flight asks conflictsWithRunning with the candidate row and the rows in flight. A row with a conflict is left queued for this pass (it is not held, not failed, not changed) and the next row is looked at; write one Debug line with the reason.
@@ -510,6 +510,89 @@ What must not happen: a data race on the maps of the scheduling part; a worker t
 ## Out of scope
 
 The functions of the Dispatcher for stop, pause and the upgrade drain, and the status (the next ticket). A metric. A limit above 2. A change of the limit of a worker that runs. The config and its validation. The recovery of stale rows.
+
+---
+
+### LEG P11 — repo: qf-studio/pilot — title: test(executor): stop, the admission pause and the upgrade drain hold for a project worker with two runs — each gap that a test finds is fixed
+
+probe: present qf-studio/pilot func[[:space:]]TestProcessQueue_TwoSlots_RunsTwoAtTheSameTime\(
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]SetMaxConcurrentRunsFn\(
+probe: present qf-studio/pilot func[[:space:]]TestDispatcher_PauseAdmission_BlocksNewPickupButNotRunningTask\(
+probe: absent  qf-studio/pilot func[[:space:]]TestDispatcher_TwoRuns_StopWaitsForBot[h]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 11). A project worker with the run limit 2 can run two tickets at the same time (the queue function of ProjectWorker in `internal/executor/dispatcher.go` starts a second runOne; it returns only when no run is in flight). The functions around the worker were written for one run. This ticket proves each of them with two runs through the public functions of the Dispatcher, and fixes what a test finds:
+
+- Stop of the Dispatcher cancels the context and waits for the workers. It must return only after both runs ended.
+- GetRunningTaskIDs gives the running tickets; the upgrade drain in `cmd/pilot/upgrade.go` (the type liveWorkerTaskChecker) polls it until it is empty. It must give both tickets while both run, one after the first ended, none after both ended.
+- The admission pause (PauseAdmission, PauseAdmissionFor and their resume functions) must stop the start of each new run of each worker, also the second run of a worker that has one run in flight; the runs in flight go on.
+- QueuedOrRunningCount and the worker status (GetWorkerStatus: RunningTaskIDs, CurrentTaskID, MaxRuns) must count both runs.
+- The rate limit signal after a run (the usage limit pause in `internal/executor/usage_limit_pause.go`) can come from two runs close together: the pause must be armed one time and released one time.
+
+What must not happen: a test that passes only by a sleep (wait for a condition with a time limit); a change of the behaviour of a worker with the limit 1.
+
+## Scope
+
+1. Tests in `internal/executor/dispatcher_test.go`, each with a Dispatcher whose limit function gives 2, a backend that blocks until the test releases it (the form of TestDispatcher_PauseAdmission_BlocksNewPickupButNotRunningTask), two queued rows that can run together, and the race detector:
+   - TestDispatcher_TwoRuns_StopWaitsForBoth
+   - TestDispatcher_TwoRuns_GetRunningTaskIDsGivesBothThenOneThenNone
+   - TestDispatcher_TwoRuns_AdmissionPauseBlocksTheSecondStartAndKeepsTheFirst
+   - TestDispatcher_TwoRuns_QueuedOrRunningCountAndStatus
+   - TestDispatcher_TwoRuns_TwoRateLimitSignalsArmOnePause
+2. A test in the directory of `cmd/pilot/upgrade.go` in the form of the tests of the drain there: TestUpgradeDrain_WaitsForTwoRunsOfOneProject (a fake of the worker interface that gives two IDs, then one, then none: the drain returns only after none).
+3. Where a test fails on the code of today, fix the production code in the smallest way and name the fix in the PR body. Where each test passes with no production change, say so in the PR body: the ticket is then tests only.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestDispatcher_TwoRuns` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run TestUpgradeDrain` passes; paste the output into the PR body.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The queue function beyond a fix that a test of this ticket needs. A metric. The hot restart path beyond the drain. A limit above 2.
+
+---
+
+### LEG P12 — repo: qf-studio/pilot — title: feat(metrics): the gauge pilot_project_inflight_runs shows the runs in flight of each project
+
+probe: present qf-studio/pilot func[[:space:]]startQueueDepthRefresh\(ctx
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]GetWorkerStatus\(
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*Metrics\)[[:space:]]SetQueueDepth\(
+probe: absent  qf-studio/pilot func[[:space:]]\(m[[:space:]]\*Metrics\)[[:space:]]SetProjectInflightRun[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 12). A project worker can run two tickets at the same time when its project has max_concurrent_runs 2. Before an operator sets that value on a host, the host must show how many runs each project has in flight. Today the metrics endpoint has pilot_queue_depth (one number for the host) and no number for a project.
+
+How a metric reaches the endpoint today: the type Metrics in `internal/autopilot/metrics.go` holds the values (a setter such as SetQueueDepth; a map for a value with a label, for example the map PollerDeferredScopeOverlap with its record function and its copy in the snapshot); `internal/gateway/prometheus.go` writes the snapshot (the block of pilot_poller_deferred_scope_overlap_total is the model for a label; pilot_queue_depth is the model for a gauge). The value pilot_queue_depth is kept fresh by startQueueDepthRefresh in `cmd/pilot/main.go`, a loop with a ticker that the daemon start calls (its test is in `cmd/pilot/queue_depth_refresh_test.go`). The Dispatcher gives the state of each worker with GetWorkerStatus (a map from the project path to a status with RunningTaskIDs).
+
+What must not happen: a full host path in a label (use the last element of the project path as the project label; when two projects have the same last element, add their numbers); a project that keeps an old number after its runs ended (each refresh writes the whole map, a project with no run has 0 or is absent); a production start path that has a dispatcher and does not start the refresh.
+
+## Scope
+
+1. `internal/autopilot/metrics.go`: a map of the runs in flight by project label, a setter SetProjectInflightRuns(map[string]int) that replaces the whole map (a copy), and the copy in the snapshot.
+2. `internal/gateway/prometheus.go`: the gauge pilot_project_inflight_runs with the label project, written from the snapshot in a stable order (sorted labels), with a HELP and a TYPE line.
+3. `cmd/pilot/main.go`: a refresh loop in the form of startQueueDepthRefresh (name it startInflightRunsRefresh) that takes a function giving the worker statuses, the metrics and an interval; it counts the RunningTaskIDs of each worker and calls the setter. Start it at each place of the daemon start that has both the dispatcher and the metrics, with the interval of the queue depth refresh. Name each place in the PR body.
+4. Tests: in the directory of `cmd/pilot/queue_depth_refresh_test.go`, in its form: TestInflightRunsRefresh_CountsRunsByProject (a fake status function: two runs for one path, none for a second), TestInflightRunsRefresh_SameLastElementIsSummed, TestInflightRunsRefresh_ProjectGoesBackToZero. In the tests of `internal/gateway/prometheus.go`: TestPrometheus_ProjectInflightRuns (the three lines of the metric for two projects, sorted).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run TestInflightRunsRefresh` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ -run TestPrometheus_ProjectInflightRuns` passes; paste the output into the PR body.
+- [ ] Add to the map in SetProjectInflightRuns in place of the replace -> TestInflightRunsRefresh_ProjectGoesBackToZero fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The dashboard and the console. An alert rule. The queue wait histogram. The dispatcher.
 
 ---
 
