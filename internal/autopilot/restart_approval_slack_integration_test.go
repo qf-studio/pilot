@@ -97,7 +97,7 @@ func TestRestartApprovalFlow_Slack_WritesExecutionDecisionAndResumesMerge(t *tes
 	ghClient := github.NewClient(testutil.FakeGitHubToken)
 
 	// --- Pre-restart process ---
-	mgr1 := approval.NewManager(approvalCfg)
+	mgr1 := approval.NewManager(approvalCfg).WithPendingStore(store)
 	sl1 := approval.NewSlackHandler(slackClient, "#approvals").WithStore(store)
 	sl1.WithDecisionRecorder(mgr1)
 	mgr1.RegisterHandler(sl1)
@@ -148,7 +148,7 @@ func TestRestartApprovalFlow_Slack_WritesExecutionDecisionAndResumesMerge(t *tes
 	// --- Simulated daemon restart: fresh Manager, SlackHandler and Controller,
 	// sharing only the on-disk store/state store. No goroutine or in-memory map
 	// from c1/mgr1/sl1 survives into this section. ---
-	mgr2 := approval.NewManager(approvalCfg)
+	mgr2 := approval.NewManager(approvalCfg).WithPendingStore(store)
 	sl2 := approval.NewSlackHandler(slackClient, "#approvals").WithStore(store)
 	sl2.WithDecisionRecorder(mgr2)
 	mgr2.RegisterHandler(sl2)
