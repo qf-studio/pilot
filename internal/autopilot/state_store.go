@@ -306,6 +306,20 @@ func (s *StateStore) migrate() error {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY (repo, fix_issue_number)
 		)`,
+		// GH-6791: the Plane link of the PR a fix issue replaces, keyed by
+		// fix issue number — the origin PR's autopilot_pr_state row is gone
+		// (removePRTracking) by the time the fix issue's PR registers, and
+		// that PR must carry the link so its merge completes the work item.
+		// Kept apart from autopilot_origin_scope: its INSERT OR REPLACE would
+		// drop the link, and the review path does not write it.
+		`CREATE TABLE IF NOT EXISTS autopilot_fix_issue_plane_link (
+			repo TEXT NOT NULL,
+			fix_issue_number INTEGER NOT NULL,
+			plane_project_id TEXT NOT NULL DEFAULT '',
+			plane_work_item_id TEXT NOT NULL DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (repo, fix_issue_number)
+		)`,
 	}
 
 	for _, m := range migrations {
@@ -1548,6 +1562,41 @@ func (s *StateStore) GetOriginScope(repo string, fixIssueNumber int) (originPRNu
 func (s *StateStore) DeleteOriginScope(repo string, fixIssueNumber int) error {
 	_, err := s.db.Exec(`DELETE FROM autopilot_origin_scope WHERE repo = ? AND fix_issue_number = ?`, repo, fixIssueNumber)
 	return err
+}
+
+// RecordFixIssuePlaneLink durably records the Plane link of the PR a fix
+// issue replaces (GH-6791), keyed by fix issue number, so registerPR can put
+// it on the fix issue's PR — also after a daemon restart. An upsert, so a
+// re-spawn overwrites. Writes nothing and returns nil when either ID is empty.
+func (s *StateStore) RecordFixIssuePlaneLink(repo string, fixIssueNumber int, projectID, workItemID string) error {
+	if projectID == "" || workItemID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO autopilot_fix_issue_plane_link (repo, fix_issue_number, plane_project_id, plane_work_item_id)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(repo, fix_issue_number) DO UPDATE SET
+			plane_project_id = excluded.plane_project_id,
+			plane_work_item_id = excluded.plane_work_item_id
+	`, repo, fixIssueNumber, projectID, workItemID)
+	return err
+}
+
+// GetFixIssuePlaneLink returns the Plane link recorded for fixIssueNumber by
+// RecordFixIssuePlaneLink. found=false means none was recorded (the replaced
+// PR had no Plane link, or the fix issue predates GH-6791).
+func (s *StateStore) GetFixIssuePlaneLink(repo string, fixIssueNumber int) (projectID, workItemID string, found bool, err error) {
+	err = s.db.QueryRow(`
+		SELECT plane_project_id, plane_work_item_id FROM autopilot_fix_issue_plane_link
+		WHERE repo = ? AND fix_issue_number = ?
+	`, repo, fixIssueNumber).Scan(&projectID, &workItemID)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return projectID, workItemID, true, nil
 }
 
 // GetScopeRelease returns one scope-release row by repo+scopeKey, or nil, nil
