@@ -53,6 +53,8 @@ The acceptance gate can be switched to enforce mode with no known defect. The ap
 - [ ] The wizard checks a GitHub token and a Slack token with a real API call (#6796)
 - [ ] The wizard checks for Linear, Jira, GitLab, Azure DevOps and Asana: each adapter needs a real check first; five tickets, not written
 
+- [ ] Seen on macOS only, not explained: in the subtest "good reads cost nothing" of TestMemoryGraphBudgetCountsOnlyFailedReads (20 parallel workers, 1000 reads through the mock sudo) one read of 1000 comes back as "file does not exist" in 4 of 12 runs (a Mac, commit b34fa6320, 11-30 12:35Z). readMemoryGraphFile gives that result for each failed read as the agent user (an error or the time limit) with a Warn line; the test captures the log, so the cause line was not read. CI on Linux is green and the box is Linux. Next: read the captured Warn line in one failing run; a ticket only if the cause can occur on Linux
+
 ### Waits for you
 - [ ] The switch of the acceptance gate to enforce mode, after step 1 is on the box
 
