@@ -481,25 +481,8 @@ func (h *TelegramHandler) SendApprovalRequest(ctx context.Context, req *Request)
 	}
 	h.mu.Unlock()
 
-	// Best-effort persistence so the request survives a restart.
-	if h.store != nil {
-		row := &memory.PendingApproval{
-			ID:               req.ID,
-			TaskID:           req.TaskID,
-			Stage:            string(req.Stage),
-			Title:            req.Title,
-			Description:      req.Description,
-			Metadata:         req.Metadata,
-			Approvers:        req.Approvers,
-			PreferredChannel: req.PreferredChannel,
-			Project:          req.Project,
-			CreatedAt:        req.CreatedAt,
-			ExpiresAt:        req.ExpiresAt,
-		}
-		if err := h.store.InsertPendingApproval(row); err != nil {
-			h.log.Warn("failed to persist pending approval", slog.String("request_id", req.ID), slog.Any("error", err))
-		}
-	}
+	// The pending-approval row is written by Manager.SubmitApprovalRequest
+	// before this send (GH-6788); h.store serves Rehydrate and the deletes.
 
 	h.log.Debug("Sent approval request",
 		slog.String("request_id", req.ID),

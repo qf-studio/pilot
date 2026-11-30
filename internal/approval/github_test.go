@@ -592,21 +592,37 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timeout waiting for %s", what)
 }
 
+// TestGitHubHandler_SendWritesNoRow: the Manager writes the pending-approval
+// row before the send (GH-6788); the handler writes none.
+func TestGitHubHandler_SendWritesNoRow(t *testing.T) {
+	store := newMockPendingStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := newStoreHandler(&mockGitHubReviewClient{}, store, nil)
+	if _, err := h.SendApprovalRequest(ctx, githubReviewRequest("no-row", "/work/repo-a", 5)); err != nil {
+		t.Fatalf("SendApprovalRequest: %v", err)
+	}
+	if store.len() != 0 {
+		t.Fatalf("expected no row written by the handler, got %d", store.len())
+	}
+}
+
 func TestGitHubHandler_RehydrateResumesPolling(t *testing.T) {
 	store := newMockPendingStore()
 
-	// Pre-restart handler: sends the request, which must persist a row. Its
-	// poll never sees an approval and is torn down to simulate the restart.
+	// Pre-restart handler: the row is written before the send, as the Manager
+	// does (GH-6788). Its poll never sees an approval and is torn down to
+	// simulate the restart.
 	oldCtx, killOld := context.WithCancel(context.Background())
 	oldHandler := newStoreHandler(&mockGitHubReviewClient{}, store, nil)
-	if _, err := oldHandler.SendApprovalRequest(oldCtx, githubReviewRequest("req-1", "/work/repo-b", 7)); err != nil {
+	if _, err := sendWithRow(oldCtx, store, oldHandler, githubReviewRequest("req-1", "/work/repo-b", 7)); err != nil {
 		t.Fatalf("SendApprovalRequest: %v", err)
 	}
 	killOld()
 
 	row := store.get("req-1")
 	if row == nil {
-		t.Fatal("send did not persist a pending approval row")
+		t.Fatal("no pending approval row after the send")
 	}
 	if row.Project != "/work/repo-b" || row.PreferredChannel != githubReviewAlias {
 		t.Errorf("persisted row project=%q channel=%q", row.Project, row.PreferredChannel)
@@ -754,7 +770,7 @@ func TestGitHubHandler_DeletesPersistedRowOnCancelWebhookAndExpiry(t *testing.T)
 	h := newStoreHandler(&mockGitHubReviewClient{}, store, &mockDecisionRecorder{})
 
 	for _, id := range []string{"cancel", "approve", "reject", "expire"} {
-		if _, err := h.SendApprovalRequest(ctx, githubReviewRequest(id, "/work/repo-a", map[string]int{"cancel": 1, "approve": 2, "reject": 3, "expire": 4}[id])); err != nil {
+		if _, err := sendWithRow(ctx, store, h, githubReviewRequest(id, "/work/repo-a", map[string]int{"cancel": 1, "approve": 2, "reject": 3, "expire": 4}[id])); err != nil {
 			t.Fatalf("send %s: %v", id, err)
 		}
 	}

@@ -95,7 +95,7 @@ func TestRestartApprovalFlow_WritesExecutionDecisionAndResumesMerge(t *testing.T
 	ghClient := github.NewClient(testutil.FakeGitHubToken)
 
 	// --- Pre-restart process ---
-	mgr1 := approval.NewManager(approvalCfg)
+	mgr1 := approval.NewManager(approvalCfg).WithPendingStore(store)
 	tg1 := approval.NewTelegramHandler(tgClient, "chat-1", 0).WithStore(store)
 	tg1.WithDecisionRecorder(mgr1)
 	mgr1.RegisterHandler(tg1)
@@ -143,7 +143,7 @@ func TestRestartApprovalFlow_WritesExecutionDecisionAndResumesMerge(t *testing.T
 	// --- Simulated daemon restart: fresh Manager, TelegramHandler and Controller,
 	// sharing only the on-disk store/state store. No goroutine or in-memory map
 	// from c1/mgr1/tg1 survives into this section. ---
-	mgr2 := approval.NewManager(approvalCfg)
+	mgr2 := approval.NewManager(approvalCfg).WithPendingStore(store)
 	tg2 := approval.NewTelegramHandler(tgClient, "chat-1", 0).WithStore(store)
 	tg2.WithDecisionRecorder(mgr2)
 	mgr2.RegisterHandler(tg2)

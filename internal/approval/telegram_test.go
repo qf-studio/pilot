@@ -1253,53 +1253,23 @@ func (s *mockPendingStore) len() int {
 	return len(s.rows)
 }
 
-func TestTelegramHandler_WithStore_PersistOnSend(t *testing.T) {
+// TestTelegramHandler_WithStore_SendWritesNoRow: the Manager writes the
+// pending-approval row before the send (GH-6788); the handler writes none.
+func TestTelegramHandler_WithStore_SendWritesNoRow(t *testing.T) {
 	client := &mockTelegramClient{}
 	store := newMockPendingStore()
 	handler := NewTelegramHandler(client, "chat123", 0).WithStore(store)
 
 	req := &Request{
 		ID: "persist-1", TaskID: "T-1", Stage: StagePreMerge,
-		Title: "Test", ExpiresAt: time.Now().Add(time.Hour),
-	}
-	if _, err := handler.SendApprovalRequest(context.Background(), req); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if store.len() != 1 {
-		t.Fatalf("expected 1 persisted row, got %d", store.len())
-	}
-	row := store.get("persist-1")
-	if row == nil {
-		t.Fatal("expected row to be stored")
-	}
-	if row.TaskID != "T-1" {
-		t.Errorf("expected TaskID T-1, got %s", row.TaskID)
-	}
-}
-
-// TestTelegramHandler_WithStore_PersistsProject is the GH-4773 round-trip
-// regression test: SendApprovalRequest must copy req.Project onto the
-// persisted memory.PendingApproval row.
-func TestTelegramHandler_WithStore_PersistsProject(t *testing.T) {
-	client := &mockTelegramClient{}
-	store := newMockPendingStore()
-	handler := NewTelegramHandler(client, "chat123", 0).WithStore(store)
-
-	req := &Request{
-		ID: "persist-project-1", TaskID: "T-1", Stage: StagePreMerge,
 		Title: "Test", Project: "/home/user/projects/pilot", ExpiresAt: time.Now().Add(time.Hour),
 	}
 	if _, err := handler.SendApprovalRequest(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	row := store.get("persist-project-1")
-	if row == nil {
-		t.Fatal("expected row to be stored")
-	}
-	if row.Project != "/home/user/projects/pilot" {
-		t.Errorf("row.Project = %q, want /home/user/projects/pilot", row.Project)
+	if store.len() != 0 {
+		t.Fatalf("expected no row written by the handler, got %d", store.len())
 	}
 }
 
@@ -1312,7 +1282,7 @@ func TestTelegramHandler_WithStore_DeleteOnCallback(t *testing.T) {
 		ID: "del-cb-1", TaskID: "T-2", Stage: StagePreMerge,
 		Title: "Test", ExpiresAt: time.Now().Add(time.Hour),
 	}
-	if _, err := handler.SendApprovalRequest(context.Background(), req); err != nil {
+	if _, err := sendWithRow(context.Background(), store, handler, req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if store.len() != 1 {
@@ -2387,10 +2357,10 @@ func TestTelegramHandler_PruneExpired_LeavesNonExpired(t *testing.T) {
 
 	expired := &Request{ID: "exp-2", TaskID: "T-2", Stage: StagePreMerge, Title: "Old", ExpiresAt: time.Now().Add(-time.Minute)}
 	live := &Request{ID: "live-2", TaskID: "T-3", Stage: StagePreMerge, Title: "Fresh", ExpiresAt: time.Now().Add(time.Hour)}
-	if _, err := handler.SendApprovalRequest(context.Background(), expired); err != nil {
+	if _, err := sendWithRow(context.Background(), store, handler, expired); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if _, err := handler.SendApprovalRequest(context.Background(), live); err != nil {
+	if _, err := sendWithRow(context.Background(), store, handler, live); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 

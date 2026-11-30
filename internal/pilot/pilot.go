@@ -380,6 +380,9 @@ func New(cfg *config.Config, opts ...Option) (*Pilot, error) {
 			// waiter goroutine survived the restart (mirrors GH-3825's Telegram fix).
 			p.slackApprovalHdlr.WithDecisionRecorder(p.approvalMgr)
 			if p.store != nil {
+				// GH-6788: the manager writes the pending-approval row before
+				// the send; the handler keeps the store for Rehydrate and deletes.
+				p.approvalMgr.WithPendingStore(p.store)
 				p.slackApprovalHdlr.WithStore(p.store)
 				if rErr := p.slackApprovalHdlr.Rehydrate(ctx); rErr != nil {
 					logging.WithComponent("pilot").Warn("slack approval rehydrate failed", slog.Any("error", rErr))
