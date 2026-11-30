@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/testutil"
 )
 
 // setupTestRepo creates a temporary git repository for testing worktrees.
@@ -1492,5 +1495,173 @@ func TestCreateWorktreeWithBranch_HardFetchFailureFailsClosed(t *testing.T) {
 		if strings.Contains(e.Name(), taskID) {
 			t.Errorf("worktree directory leaked despite fetch failure: %s", e.Name())
 		}
+	}
+}
+
+// setupIsolatedTestRepo creates a git repository with one commit on main in
+// t.TempDir. GIT_DIR and GIT_WORK_TREE of the caller are removed for the test
+// (the git commands of the manager inherit the process environment) and the
+// git commands of the setup run with a scrubbed environment.
+func setupIsolatedTestRepo(t *testing.T) string {
+	t.Helper()
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+	}
+
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = testutil.ScrubbedGitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Test\n"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	run("add", ".")
+	run("commit", "-m", "Initial commit")
+	return dir
+}
+
+func TestRepoCreationLock_SameRepoSameLock(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+
+	a := NewWorktreeManager(repo)
+	b := NewWorktreeManagerWithPool(repo, 2)
+	if a.createMu == nil || a.createMu != b.createMu {
+		t.Fatalf("two managers of one repository: createMu %p and %p, want one non-nil lock", a.createMu, b.createMu)
+	}
+
+	link := filepath.Join(t.TempDir(), "repo-link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	spellings := []string{
+		link,
+		repo + string(filepath.Separator),
+		filepath.Join(repo, "sub", ".."),
+	}
+	for _, p := range spellings {
+		if got := NewWorktreeManager(p).createMu; got != a.createMu {
+			t.Errorf("manager of %q: createMu %p, want %p (the lock of %q)", p, got, a.createMu, repo)
+		}
+		if got := repoCreationLock(p); got != a.createMu {
+			t.Errorf("repoCreationLock(%q) = %p, want %p", p, got, a.createMu)
+		}
+	}
+}
+
+func TestRepoCreationLock_DifferentReposDifferentLocks(t *testing.T) {
+	repoA := setupIsolatedTestRepo(t)
+	repoB := setupIsolatedTestRepo(t)
+
+	lockA := NewWorktreeManager(repoA).createMu
+	lockB := NewWorktreeManager(repoB).createMu
+	if lockA == nil || lockB == nil {
+		t.Fatalf("nil createMu: %p, %p", lockA, lockB)
+	}
+	if lockA == lockB {
+		t.Fatalf("repositories %q and %q share the creation lock %p", repoA, repoB, lockA)
+	}
+}
+
+// createWithOwnManagers runs CreateWorktreeWithBranch for n goroutines of one
+// repository, each with its own manager, and checks that each creation
+// succeeds and each cleanup removes its worktree.
+func createWithOwnManagers(t *testing.T, repo string, n int) {
+	t.Helper()
+	ctx := context.Background()
+	tag := fmt.Sprintf("%d", time.Now().UnixNano())
+
+	managers := make([]*WorktreeManager, n)
+	results := make([]*WorktreeResult, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		managers[i] = NewWorktreeManager(repo)
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			taskID := fmt.Sprintf("GH-6804-task-%s-%d", tag, idx)
+			branch := fmt.Sprintf("pilot/GH-6804-branch-%s-%d", tag, idx)
+			results[idx], errs[idx] = managers[idx].CreateWorktreeWithBranch(ctx, taskID, branch, "main")
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Errorf("manager %d: CreateWorktreeWithBranch: %v", i, errs[i])
+			continue
+		}
+		if _, err := os.Stat(results[i].Path); err != nil {
+			t.Errorf("manager %d: worktree %s: %v", i, results[i].Path, err)
+		}
+	}
+
+	for i := 0; i < n; i++ {
+		if results[i] == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx].Cleanup()
+		}(i)
+	}
+	wg.Wait()
+
+	for i := 0; i < n; i++ {
+		if results[i] == nil {
+			continue
+		}
+		if _, err := os.Stat(results[i].Path); !os.IsNotExist(err) {
+			t.Errorf("manager %d: worktree %s still exists after cleanup (stat err %v)", i, results[i].Path, err)
+		}
+		if count := managers[i].ActiveCount(); count != 0 {
+			t.Errorf("manager %d: %d active worktrees after cleanup, want 0", i, count)
+		}
+	}
+}
+
+func TestWorktreeManagers_ShareCreationLock(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	createWithOwnManagers(t, repo, 8)
+}
+
+func TestWorktreeManagers_CreationIsSerial(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+
+	var inside, maxInside atomic.Int32
+	worktreeCreationSectionHook = func() {
+		n := inside.Add(1)
+		for {
+			cur := maxInside.Load()
+			if n <= cur || maxInside.CompareAndSwap(cur, n) {
+				break
+			}
+		}
+		// Widen the window: without a shared lock the other managers enter now.
+		time.Sleep(20 * time.Millisecond)
+		inside.Add(-1)
+	}
+	t.Cleanup(func() { worktreeCreationSectionHook = nil })
+
+	createWithOwnManagers(t, repo, 8)
+
+	if got := maxInside.Load(); got != 1 {
+		t.Fatalf("max managers inside the creation section at one time = %d, want 1", got)
 	}
 }

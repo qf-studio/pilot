@@ -25,7 +25,7 @@ type WorktreeManager struct {
 	repoPath string
 	mu       sync.Mutex
 	active   map[string]string // taskID -> worktreePath
-	createMu sync.Mutex        // GH-1312: Serializes worktree creation to avoid git race conditions
+	createMu *sync.Mutex       // GH-1312: Serializes worktree creation to avoid git race conditions; GH-6804: shared by every manager of the repository (repoCreationLock)
 
 	// baseBranch is the configured branch new worktrees are based on (the
 	// project's default_branch / branch_from, as carried by Task.BaseBranch).
@@ -38,10 +38,48 @@ type WorktreeManager struct {
 	poolMu   sync.Mutex        // Protects pool operations
 }
 
+// repoCreationLocks holds the creation lock of each repository: the key is
+// the canonical repository path (canonicalRepoPath), the value a *sync.Mutex.
+var repoCreationLocks sync.Map
+
+// worktreeCreationSectionHook is a test seam: when non-nil it is called inside
+// the creation section (with the repository creation lock held). It is nil in
+// production.
+var worktreeCreationSectionHook func()
+
+// repoCreationLock returns the one creation lock of the repository at
+// repoPath. Every WorktreeManager of one repository shares it, so two runs of
+// one repository never run `git worktree add` at the same time (GH-1312), even
+// though each run builds its own manager.
+//
+// Decision: a lock per repository, not a manager per repository — a manager
+// holds the base branch of its task (SetBaseBranch), and two tasks of one
+// repository can have different base branches (GH-6804).
+func repoCreationLock(repoPath string) *sync.Mutex {
+	lock, _ := repoCreationLocks.LoadOrStore(canonicalRepoPath(repoPath), new(sync.Mutex))
+	return lock.(*sync.Mutex)
+}
+
+// canonicalRepoPath returns the absolute path of repoPath with symbolic links
+// resolved, so each spelling of one repository gives one key. When a step
+// fails it returns the cleaned path of the step before.
+func canonicalRepoPath(repoPath string) string {
+	abs, err := filepath.Abs(repoPath)
+	if err != nil {
+		return filepath.Clean(repoPath)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return abs
+	}
+	return resolved
+}
+
 // NewWorktreeManager creates a worktree manager for the given repository.
 func NewWorktreeManager(repoPath string) *WorktreeManager {
 	return &WorktreeManager{
 		repoPath: repoPath,
+		createMu: repoCreationLock(repoPath),
 		active:   make(map[string]string),
 		pool:     make([]*PooledWorktree, 0),
 		poolSize: 0,
@@ -54,6 +92,7 @@ func NewWorktreeManager(repoPath string) *WorktreeManager {
 func NewWorktreeManagerWithPool(repoPath string, poolSize int) *WorktreeManager {
 	return &WorktreeManager{
 		repoPath: repoPath,
+		createMu: repoCreationLock(repoPath),
 		active:   make(map[string]string),
 		pool:     make([]*PooledWorktree, 0, poolSize),
 		poolSize: poolSize,
@@ -149,6 +188,9 @@ func (m *WorktreeManager) CreateWorktree(ctx context.Context, taskID string) (*W
 	// in the worktrees themselves.
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
+	if worktreeCreationSectionHook != nil {
+		worktreeCreationSectionHook()
+	}
 
 	// Create worktree from HEAD (current commit of default branch)
 	// Retry with exponential backoff to handle git race conditions on concurrent worktree creation
@@ -714,6 +756,9 @@ func (m *WorktreeManager) CreateWorktreeWithBranch(ctx context.Context, taskID, 
 	// when multiple worktrees are created concurrently.
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
+	if worktreeCreationSectionHook != nil {
+		worktreeCreationSectionHook()
+	}
 
 	// GH-1211: Always fetch origin before creating worktree to prevent branching
 	// from stale local main. This avoids conflicts when local main diverges from origin.
