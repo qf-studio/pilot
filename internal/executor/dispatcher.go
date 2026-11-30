@@ -4267,14 +4267,29 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 			}
 		}
 
-		// Update status to running
-		if err := w.lifecycle.Transition(exec.ID, ExecStatusRunning); err != nil {
+		// Update status to running. GH-6823: the claim is the move to running,
+		// conditional on the row still being queued or pending, so of two
+		// takers of one row only one runs it.
+		claimed, err := w.lifecycle.Claim(exec.ID)
+		if err != nil {
 			w.log.Error("Failed to update status to running", slog.Any("error", err))
 			// GH-6026: the row stays queued, so the sweep would keep its key.
 			w.dropBillingCredential(exec.ID)
 			transitionFailed[exec.ID] = struct{}{}
 			// GH-6807: the old single value was overwritten by the next pick;
 			// a set must drop the ID or it stays listed as running.
+			w.running.remove(exec.TaskID)
+			continue
+		}
+		if !claimed {
+			w.log.Info("Queued row no longer claimable; skipping",
+				slog.String("execution_id", exec.ID),
+				slog.String("task_id", exec.TaskID))
+			// Decision: the key is kept. A row lost to another taker is
+			// running, and that taker takes the key in its runOne; dropping
+			// it here would fail that run closed. A row that went terminal or
+			// is gone is no longer live, so the billing sweep zeroes its key.
+			transitionFailed[exec.ID] = struct{}{}
 			w.running.remove(exec.TaskID)
 			continue
 		}

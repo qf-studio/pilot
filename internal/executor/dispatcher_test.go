@@ -8065,3 +8065,171 @@ func TestProcessQueue_RunOneFalseKeepsHeldRows(t *testing.T) {
 		t.Errorf("running set = %v after processQueue, want empty", running)
 	}
 }
+
+// TestProcessQueue_ClaimLostRowIsSkipped pins GH-6823: a row that another
+// taker moves to running between the read of the queue and the claim is not
+// run by this worker; the claim gives false, the row is skipped like a failed
+// transition, and the next queued row runs.
+func TestProcessQueue_ClaimLostRowIsSkipped(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	projectPath := t.TempDir()
+	const lostID, nextID = "GH-9691", "GH-9692"
+	const lostExec, nextExec = "exec-gh6823-" + lostID, "exec-gh6823-" + nextID
+	for i, spec := range []struct{ execID, taskID string }{{lostExec, lostID}, {nextExec, nextID}} {
+		exec := &memory.Execution{
+			ID:              spec.execID,
+			TaskID:          spec.taskID,
+			ProjectPath:     projectPath,
+			Status:          "queued",
+			TaskDescription: "No dependency markers here.",
+		}
+		if err := store.SaveExecution(exec); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", spec.taskID, err)
+		}
+		if i == 0 {
+			time.Sleep(1100 * time.Millisecond) // keep created_at ordering deterministic
+		}
+	}
+
+	// The pickup-time revalidation runs after the read of the queue and before
+	// the claim: another taker moves the first row to running there.
+	stubFetchIssueState(t, func(_ context.Context, _ *Runner, task *Task, _ string) (IssueState, error) {
+		if task.ID == lostID {
+			if err := store.UpdateExecutionStatus(lostExec, "running"); err != nil {
+				t.Errorf("UpdateExecutionStatus(%s): %v", lostExec, err)
+			}
+		}
+		return IssueState{Closed: false}, nil
+	})
+	origMergedPR := mergedPRPreflightCheck
+	mergedPRPreflightCheck = func(_ context.Context, _, _ string) (string, error) { return "", nil }
+	t.Cleanup(func() { mergedPRPreflightCheck = origMergedPR })
+
+	backend := &orderRecordingBackend{store: store, starts: make(map[string]map[string]string)}
+	runner := NewRunnerWithBackend(backend)
+	runner.skipPreflightChecks = true
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+	worker := NewProjectWorker(projectPath, store, runner, slog.Default())
+
+	worker.processQueue(context.Background())
+
+	backend.mu.Lock()
+	calls := append([]string(nil), backend.calls...)
+	backend.mu.Unlock()
+	wantCalls := []string{"start:" + nextID, "end:" + nextID}
+	if !reflect.DeepEqual(calls, wantCalls) {
+		t.Errorf("backend calls = %v, want %v (only the next row runs)", calls, wantCalls)
+	}
+	for id, want := range map[string]string{lostExec: "running", nextExec: "completed"} {
+		got, err := store.GetExecution(id)
+		if err != nil {
+			t.Fatalf("GetExecution(%s): %v", id, err)
+		}
+		if got.Status != want {
+			t.Errorf("%s status = %q, want %q (error: %s)", id, got.Status, want, got.Error)
+		}
+	}
+	if has, err := store.HasExecutionEventStage(lostExec, memory.StageRunning); err != nil {
+		t.Fatalf("HasExecutionEventStage(%s): %v", lostExec, err)
+	} else if has {
+		t.Error("lost row got a running event from this worker")
+	}
+	if running := worker.running.snapshot(); len(running) != 0 {
+		t.Errorf("running set = %v after processQueue, want empty", running)
+	}
+}
+
+// mutation pin: processQueue clears its held rows and failed transitions also when runOne returns false -> this test fails
+//
+// TestProcessQueue_EarlyReturnOfRunOneKeepsHeldRows pins the gap the review of
+// PR #6820 found (GH-6823): the loop forgets its held rows and failed
+// transitions only after runOne returns true. A is held at the head and B
+// ends early in runOne on its already merged PR, so A is checked exactly once
+// in this call of processQueue.
+func TestProcessQueue_EarlyReturnOfRunOneKeepsHeldRows(t *testing.T) {
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+
+	const projectPath = "/project-gh6823-early-return"
+	const heldID, mergedID = "GH-9693", "GH-9694"
+	const mergedBranch = "pilot/" + mergedID
+	const mergedURL = "https://github.com/example/repo/pull/9694"
+	for i, spec := range []struct{ id, desc, branch string }{
+		{heldID, "Depends on: #1", ""},
+		{mergedID, "No dependency markers here.", mergedBranch},
+	} {
+		exec := &memory.Execution{
+			ID:              "exec-gh6823-" + spec.id,
+			TaskID:          spec.id,
+			ProjectPath:     projectPath,
+			Status:          "queued",
+			TaskDescription: spec.desc,
+			TaskBranch:      spec.branch,
+		}
+		if err := store.SaveExecution(exec); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", spec.id, err)
+		}
+		if i == 0 {
+			time.Sleep(1100 * time.Millisecond) // keep created_at ordering deterministic
+		}
+	}
+
+	stubFetchIssueState(t, func(_ context.Context, _ *Runner, _ *Task, _ string) (IssueState, error) {
+		return IssueState{Closed: false}, nil
+	})
+	origMergedPR := mergedPRPreflightCheck
+	mergedPRPreflightCheck = func(_ context.Context, _, branch string) (string, error) {
+		if branch == mergedBranch {
+			return mergedURL, nil
+		}
+		return "", nil
+	}
+	t.Cleanup(func() { mergedPRPreflightCheck = origMergedPR })
+
+	var mu sync.Mutex
+	heldChecks := 0
+	stubCheckBasePresence(t, func(_ context.Context, _ *Runner, task *Task, _ string, _ []int, _ []string) (BasePresenceHold, error) {
+		if task.ID != heldID {
+			t.Errorf("checkBasePresence unexpectedly called for task %q", task.ID)
+			return BasePresenceHold{}, nil
+		}
+		mu.Lock()
+		heldChecks++
+		mu.Unlock()
+		return BasePresenceHold{Held: true, Reason: "referenced issue #1's attached PR is still open (not merged)"}, nil
+	})
+
+	backend := &mockFixedBackend{result: &BackendResult{Success: true, Output: "done"}}
+	runner := NewRunnerWithBackend(backend)
+	runner.skipPreflightChecks = true
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+	worker := NewProjectWorker(projectPath, store, runner, slog.Default())
+
+	worker.processQueue(context.Background())
+
+	mu.Lock()
+	if heldChecks != 1 {
+		t.Errorf("held task checked %d times, want 1 (runOne ended early, no completed run)", heldChecks)
+	}
+	mu.Unlock()
+	backend.mu.Lock()
+	execCount := backend.execCount
+	backend.mu.Unlock()
+	if execCount != 0 {
+		t.Errorf("backend invocations = %d, want 0 (the merged row ends before the backend)", execCount)
+	}
+	for id, want := range map[string]string{heldID: "queued", mergedID: "completed"} {
+		got, err := store.GetExecution("exec-gh6823-" + id)
+		if err != nil {
+			t.Fatalf("GetExecution(%s): %v", id, err)
+		}
+		if got.Status != want {
+			t.Errorf("%s status = %q, want %q", id, got.Status, want)
+		}
+	}
+	if running := worker.running.snapshot(); len(running) != 0 {
+		t.Errorf("running set = %v after processQueue, want empty", running)
+	}
+}
