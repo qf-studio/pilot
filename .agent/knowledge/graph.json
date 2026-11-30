@@ -3497,7 +3497,8 @@
           "https://github.com/qf-studio/pilot/issues/6761",
           "https://github.com/qf-studio/studio-sdk/issues/193",
           "https://github.com/qf-studio/pilot/issues/6779",
-          "https://github.com/qf-studio/pilot/pull/6780"
+          "https://github.com/qf-studio/pilot/pull/6780",
+          "https://github.com/qf-studio/pilot/issues/6783"
         ]
       },
       "TASK-659": {
@@ -3524,9 +3525,9 @@
         ]
       },
       "TASK-660": {
-        "path": ".agent/tasks/TASK-660-test-leftovers-in-temp-directory.md",
+        "path": ".agent/tasks/archive/TASK-660-test-leftovers-in-temp-directory.md",
         "title": "Test leftovers in the temporary directory \u2014 the Pilot tests remove what they create, and the box is cleaned one time",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "deployment",
@@ -3588,7 +3589,8 @@
           "deployment"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6782"
+          "https://github.com/qf-studio/pilot/issues/6782",
+          "https://github.com/qf-studio/pilot/pull/6784"
         ]
       }
     },

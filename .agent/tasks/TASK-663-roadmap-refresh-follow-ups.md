@@ -1,6 +1,6 @@
 # TASK-663: Roadmap refresh follow-ups of 11-30 — the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split
 
-**Status**: 🚀 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
+**Status**: 🚀 **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the ticket), the session (the reads)
 
@@ -39,7 +39,7 @@ The acceptance gate can be switched to enforce mode with no known defect. The ap
 ## Route
 
 ### Phase 1: The acceptance gate before enforce mode
-- [ ] 1. The Jev path prefers the allowlisted command spans, as the regex path does (#6782)
+- [x] 1. The Jev path prefers the allowlisted command spans, as the regex path does (#6782)
 - [ ] 2. The founder decides the switch of the acceptance gate to enforce mode: a config change on the box with a restart (operator, needs 1)
 - [ ] 3. After the switch: read the first ten pull request bodies for wrong "Not verified" lines (needs 2)
 
