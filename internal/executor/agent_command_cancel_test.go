@@ -341,6 +341,17 @@ func TestRunAsUserPreflightCacheKeysOnBackend(t *testing.T) {
 	}
 }
 
+func TestRunAsWorkspaceRoot(t *testing.T) {
+	setRunAsStateForTest(t, nil, "")
+	if got := RunAsWorkspaceRoot(); got != "" {
+		t.Errorf("option empty: RunAsWorkspaceRoot() = %q, want \"\"", got)
+	}
+	setRunAsStateForTest(t, &runAsSettings{user: "pilot-agent", workspaceRoot: "/srv/agent/ws"}, "")
+	if got := RunAsWorkspaceRoot(); got != "/srv/agent/ws" {
+		t.Errorf("RunAsWorkspaceRoot() = %q, want /srv/agent/ws", got)
+	}
+}
+
 func TestRunAsUserExecBashFailsClosed(t *testing.T) {
 	tests := []struct {
 		name   string

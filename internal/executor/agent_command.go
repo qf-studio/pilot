@@ -223,6 +223,17 @@ func runAsSpawnError() error {
 // its preflight passed.
 func RunAsUserPreflightError() error { return runAsSpawnError() }
 
+// RunAsWorkspaceRoot returns the workspace root the last PreflightRunAsUser
+// stored (run_as_workspace_dir, or its default), "" when the option is empty.
+// The pen test harness reads it to keep its fixture repositories outside the
+// root, as a repository of the daemon is.
+func RunAsWorkspaceRoot() string {
+	if s := runAsSettingsNow(); s != nil {
+		return s.workspaceRoot
+	}
+	return ""
+}
+
 // sudoArgs is the sudo prefix shared by the spawn, the probe and the kill.
 func (s *runAsSettings) sudoArgs() []string {
 	args := []string{"-n", "-u", s.user}
