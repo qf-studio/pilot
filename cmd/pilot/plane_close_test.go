@@ -58,10 +58,12 @@ func (f *fakePlaneCloseClient) AddCommentWithTracking(_ context.Context, _, proj
 type fakeUnmarkCall struct{ Source, Repo, IssueID string }
 
 // fakePlaneUnmarker is a test double for the processed store. steps, when
-// set, gets "unmark" so a test can check the order against the client.
+// set, gets "unmark" so a test can check the order against the client. err
+// fails every Unmark call.
 type fakePlaneUnmarker struct {
 	calls []fakeUnmarkCall
 	steps *[]string
+	err   error
 }
 
 func (f *fakePlaneUnmarker) Unmark(source, repo, issueID string) error {
@@ -69,7 +71,7 @@ func (f *fakePlaneUnmarker) Unmark(source, repo, issueID string) error {
 	if f.steps != nil {
 		*f.steps = append(*f.steps, "unmark")
 	}
-	return nil
+	return f.err
 }
 
 func planeCloseLabels() []planeSDK.Label {
@@ -151,6 +153,30 @@ func TestPlaneCloseNotifier_TriggerLabelErrorKeepsMark(t *testing.T) {
 	}
 	if len(store.calls) != 0 {
 		t.Errorf("Unmark calls = %+v, want none after the trigger label error", store.calls)
+	}
+}
+
+// TestPlaneCloseNotifier_UnmarkErrorPostsNoComment: when the mark cannot be
+// cleared, the poller skips the work item when the trigger label comes back,
+// so no comment says it runs again, and the error is returned.
+//
+// mutation pin: an Unmark error still posts the comment that says adding the trigger label again starts a second run -> this test fails
+func TestPlaneCloseNotifier_UnmarkErrorPostsNoComment(t *testing.T) {
+	boom := errors.New("boom")
+	client := &fakePlaneCloseClient{labels: planeCloseLabels()}
+	store := &fakePlaneUnmarker{steps: &client.steps, err: boom}
+	n := newPlaneCloseNotifier(client, planeCloseWorkspace, planeCloseTrigger, store)
+
+	err := n.NotifyClosedWithoutMerge(context.Background(), planeCloseProject, planeCloseWorkItem, planeClosePRURL)
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want it to wrap %v", err, boom)
+	}
+	wantSteps := []string{"remove:" + planeCloseDoneID, "remove:" + planeCloseTriggerID, "unmark"}
+	if strings.Join(client.steps, ",") != strings.Join(wantSteps, ",") {
+		t.Errorf("steps = %v, want %v", client.steps, wantSteps)
+	}
+	if len(client.comments) != 0 {
+		t.Errorf("comments = %+v, want none after the Unmark error", client.comments)
 	}
 }
 
