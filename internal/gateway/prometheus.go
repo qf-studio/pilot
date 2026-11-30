@@ -420,6 +420,20 @@ func (e *PrometheusExporter) WritePrometheus(w io.Writer) error {
 	writeType(w, "pilot_failed_queue_depth", "gauge")
 	writeGauge(w, "pilot_failed_queue_depth", float64(snap.FailedQueueDepth))
 
+	// pilot_project_inflight_runs (GH-6830): runs in flight of each project,
+	// labeled by the last element of the project path. Sorted for a stable
+	// exposition.
+	writeHelp(w, "pilot_project_inflight_runs", "Number of runs in flight, by project")
+	writeType(w, "pilot_project_inflight_runs", "gauge")
+	inflightProjects := make([]string, 0, len(snap.ProjectInflightRuns))
+	for project := range snap.ProjectInflightRuns {
+		inflightProjects = append(inflightProjects, project)
+	}
+	sort.Strings(inflightProjects)
+	for _, project := range inflightProjects {
+		writeGaugeLabeled(w, "pilot_project_inflight_runs", float64(snap.ProjectInflightRuns[project]), "project", project)
+	}
+
 	// pilot_daily_ticket_cap_dispatched_today (GH-5808): distinct tickets
 	// dispatched in the current org-local day (executor.daily_ticket_cap_timezone),
 	// the numerator of the daily ticket cap. Read from the executions table at
