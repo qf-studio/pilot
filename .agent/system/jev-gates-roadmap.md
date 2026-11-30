@@ -1,6 +1,22 @@
 # Jev gates roadmap — where a System One classifier belongs in Pilot, and where it does not
 
-**Owner**: founder · **Created**: 2026-09-30 · **Status**: gate 1 in flight (#5509 → #5518–#5521)
+**Owner**: founder · **Created**: 2026-09-30 · **Status (2026-11-30)**: the foundation and gates 1 to 3 are shipped (09-30 to 10-01); gates 1 and 2 still run in shadow on the box; the flip decision is open; gates 4 to 7 are not filed
+
+**State 2026-11-30** (code on `origin/main` `7ce79bcf1`; box log 10-01 → 11-30 09:11Z, box v2.329.0):
+- **Foundation** (#5509 → #5518–#5521): merged 09-30. TASK-505 archived.
+- **Gate 1, acceptance item kind**: in shadow (`shadow=true` on each of 751 runs). 3486 items: 3174 agreed, 95 would override the regex, 217 low confidence, 0 errors. Last 7 days: 234 items, 3 overrides. The volume bar of the rollout protocol (≥100 decisions or 7 days) is passed many times over. **The 95 overrides were labelled by hand on 11-30: 94 correct, 0 wrong, 1 not judged (the log line cuts the text). Gate 1 meets the flip bar (≥80 % correct, errors under 2 %).**
+  - 49 × `paste_output` → `other`: one sentence of the daemon's review-follow-up tickets ("Each defect above is fixed, or shown to be a false positive with evidence in the PR body"). The regex phrase `evidence in the pr body` matches it; no command output is asked. Jev is correct.
+  - 43 × `other` → `paste_output`: 12 items say "PR body pastes … output" (the regex has no pattern for that word order); 31 items name a runnable command with an outcome the regex does not know ("returns nothing", "reports 0 issues", "prints nothing") or a tool outside the allowlist. Correct under the rubric "names a runnable command that must pass"; 3 of them are borderline (a tool name with no command, confidence 0.80 to 0.82).
+  - 1 × `other` → `mutation` and 1 × `paste_output` → `other`: both correct.
+  - **Check before the flip:** in enforce mode 43 more items become `paste_output`. Several name commands the evidence step cannot run (a workflow run, a migration against a Docker database). Read what the evidence gate does with such an item before the switch, so that the flip does not add holds.
+- **Gate 2, base-presence path token** (#5543 → PR#5546): in shadow (`shadow=true` on each of 1053 runs). 5095 spans: 3611 agreed, 156 would skip, 1316 low confidence (26 %), 2 errors. The low-confidence share is the open question for this gate.
+  - The 156 override lines are only 14 distinct ticket-and-path pairs; a deferred ticket repeats its lines on each poll. Labelled on 11-30 by line count: 117 correct, 1 wrong, 38 not checked (5 pairs in other repositories).
+  - Correct: 66 × `not_a_repo_file` (a home-directory config path, a Go module with a version, a path with a placeholder) and 51 × `to_be_created` (two files that the ticket itself created, one example file name).
+  - Wrong: 1 × `to_be_created` for a file that is on `main` since February. The effect is harmless (a skipped check on a file that exists).
+  - **Not at the bar yet:** 117 of 118 checked lines are correct, but the lower bound with the unchecked lines is 75 %. The sample is 14 pairs; it is too small for a flip.
+- **Gate 3, CI failure class** (#5555 → PR#5561): shipped; 45 classification lines in the box log, the last of 11-21. The lines carry no `shadow` field; the mode on the box was not read.
+- **Gates 4 to 7**: not filed. Gate 4 still needs the typed author marker first (no `[single]` marker in `complexity.go`).
+- **Next step:** (1) read the evidence gate's behaviour for a `paste_output` item with a command it cannot run; (2) then the founder decides the gate 1 flip (`shadow: false`, a config change on the box with a restart). Gate 2 stays in shadow; count its overrides by distinct pair, not by line.
 **Foundation**: TASK-505 (`internal/typesafe` client, top-level `typesafe:` config, `Resolve` merge contract with six reasons, shadow mode)
 
 Jev is TypeSafe's System One model: one HTTP call, many typed questions (choice / yes-no / score), probabilities plus a server-computed confidence, ~150 ms. It answers bounded semantic questions. It does not replace code that already knows the answer.

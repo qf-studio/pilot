@@ -409,7 +409,7 @@ The removal of helper directories of earlier processes. The gh credentials. The 
 ## Refs
 
 - TASK-651 (`.agent/tasks/TASK-651-agent-uid-isolation.md`): operator steps O2, O3, O4; the box facts of 11-18; the answer of the infrastructure owner of 11-18.
-- TASK-461 (`.agent/tasks/TASK-461-app-cutover-sdk-token-wiring.md`): operator steps of the GitHub App cutover.
+- TASK-461 (`.agent/tasks/archive/TASK-461-app-cutover-sdk-token-wiring.md`): operator steps of the GitHub App cutover.
 - Design: `.agent/system/agent-isolation-design.md`.
 - Dispatch SOP: `.agent/sops/development/dispatch-task-legs-to-pilot.md`. Infra repository checkout for the dispatch script: a clone outside this repository (`--checkout qf-studio/aws-infrastructure-pilot=PATH`).
 - A1 → https://github.com/qf-studio/aws-infrastructure-pilot/issues/25

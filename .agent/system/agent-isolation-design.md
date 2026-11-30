@@ -115,6 +115,6 @@ Each step is useful alone. No step needs a later one.
 
 - `.agent/tasks/TASK-651-agent-uid-isolation.md` (plan, legs, operator steps)
 - `.agent/tasks/TASK-650-secret-exposure-hardening.md` (L1–L6, the held H1 notes)
-- `.agent/tasks/TASK-461-app-cutover-sdk-token-wiring.md` (GitHub App)
+- `.agent/tasks/archive/TASK-461-app-cutover-sdk-token-wiring.md` (GitHub App)
 - `.agent/sops/operations/secret-leak-response.md`
 - Memories mem-300, mem-303, mem-305
