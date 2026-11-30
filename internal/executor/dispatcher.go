@@ -196,6 +196,10 @@ type Dispatcher struct {
 	decomposer *TaskDecomposer           // Optional task decomposer
 	workers    map[string]*ProjectWorker // key: project path
 	mu         sync.RWMutex
+	// maxRunsFn returns the run limit of a project (GH-6824, TASK-664):
+	// config.EffectiveMaxConcurrentRuns in production. ensureWorker asks it
+	// once per new worker. Guarded by mu; nil gives every worker 1.
+	maxRunsFn func(projectPath string) int
 	// bootRequeued holds the project paths of claimed queued/pending rows
 	// reconcileOrphanedExecutions left in place at boot (GH-6177);
 	// signalBootRequeued wakes their workers once the workers exist.
@@ -333,6 +337,16 @@ func (d *Dispatcher) isExecutionLive(taskID string) bool {
 // into subtasks before queuing.
 func (d *Dispatcher) SetDecomposer(decomposer *TaskDecomposer) {
 	d.decomposer = decomposer
+}
+
+// SetMaxConcurrentRunsFn sets the function that gives the run limit of a
+// project (GH-6824). A worker created after the call asks it for its project
+// path; the result is clamped to 1..maxWorkerRuns. A nil fn gives every new
+// worker 1. A worker that exists keeps its limit.
+func (d *Dispatcher) SetMaxConcurrentRunsFn(fn func(projectPath string) int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.maxRunsFn = fn
 }
 
 // Start initializes the dispatcher, recovers stale tasks, and launches the
@@ -3292,6 +3306,9 @@ func (d *Dispatcher) ensureWorker(projectPath string) {
 	worker.billingCredentialFor = d.billingCredentialForRun
 	worker.discardBillingCredential = d.discardBillingCredential
 	worker.setBasePresenceHoldMaxCycles(d.config.BasePresenceHoldMaxCycles)
+	if d.maxRunsFn != nil {
+		worker.maxRuns = clampRunLimit(d.maxRunsFn(projectPath))
+	}
 	d.workers[projectPath] = worker
 
 	// Start worker in background
@@ -3625,6 +3642,18 @@ type WorkerStatus struct {
 	// RunningTaskIDs holds the tasks the worker runs now, oldest first.
 	RunningTaskIDs []string
 	QueuedCount    int
+	// MaxRuns is the run limit of the worker, 1 or 2 (GH-6824).
+	MaxRuns int
+}
+
+// maxWorkerRuns is the upper bound of the run limit of a ProjectWorker; it
+// matches the bound config validation puts on projects[].max_concurrent_runs
+// (GH-6806, GH-6824).
+const maxWorkerRuns = 2
+
+// clampRunLimit bounds n to 1..maxWorkerRuns, whatever the source returned.
+func clampRunLimit(n int) int {
+	return max(1, min(n, maxWorkerRuns))
 }
 
 // runningSet holds the task IDs a ProjectWorker runs now, in the order they
@@ -3728,6 +3757,12 @@ type ProjectWorker struct {
 	// to DefaultDispatcherConfig()'s value in that case rather than
 	// treating 0 as "escalate immediately."
 	basePresenceHoldMaxCycles int
+
+	// maxRuns is the number of runs of this project at the same time, 1 or 2
+	// (GH-6824, TASK-664). NewProjectWorker sets 1; ensureWorker sets the
+	// value of Dispatcher.maxRunsFn. Read through runLimit; processQueue
+	// does not read it yet.
+	maxRuns int
 }
 
 // NewProjectWorker creates a new project worker.
@@ -3754,6 +3789,7 @@ func NewProjectWorker(projectPath string, store *memory.Store, runner *Runner, l
 		log:         log.With(slog.String("project", projectPath)),
 		signal:      make(chan struct{}, 1), // Buffered to avoid blocking
 		stopCh:      make(chan struct{}),
+		maxRuns:     1,
 	}
 }
 
@@ -3825,6 +3861,12 @@ func (w *ProjectWorker) resolvedBasePresenceHoldMaxCycles() int {
 	return DefaultDispatcherConfig().BasePresenceHoldMaxCycles
 }
 
+// runLimit returns the number of runs of this project at the same time, 1 or
+// 2 (GH-6824).
+func (w *ProjectWorker) runLimit() int {
+	return w.maxRuns
+}
+
 // dropBillingCredential discards the stashed billing credential of an
 // execution this worker finished without running (GH-6021).
 func (w *ProjectWorker) dropBillingCredential(execID string) {
@@ -3853,6 +3895,7 @@ func (w *ProjectWorker) Status() WorkerStatus {
 		CurrentTaskID:  taskID,
 		RunningTaskIDs: running,
 		QueuedCount:    queuedCount,
+		MaxRuns:        w.runLimit(),
 	}
 }
 

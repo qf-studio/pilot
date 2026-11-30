@@ -1173,6 +1173,7 @@ Examples:
 				// Create dispatcher if store available
 				if gwStore != nil {
 					gwDispatcher = executor.NewDispatcher(gwStore, gwRunner, nil)
+					gwDispatcher.SetMaxConcurrentRunsFn(cfg.EffectiveMaxConcurrentRuns) // GH-6824
 					if dispErr := gwDispatcher.Start(context.Background()); dispErr != nil {
 						logging.WithComponent("start").Warn("Failed to start dispatcher for gateway polling", slog.Any("error", dispErr))
 						gwDispatcher = nil
@@ -3756,6 +3757,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	var dispatcher *executor.Dispatcher
 	if store != nil {
 		dispatcher = executor.NewDispatcher(store, runner, nil)
+		dispatcher.SetMaxConcurrentRunsFn(cfg.EffectiveMaxConcurrentRuns) // GH-6824
 		if err := dispatcher.Start(ctx); err != nil {
 			logging.WithComponent("start").Warn("Failed to start dispatcher", slog.Any("error", err))
 			dispatcher = nil

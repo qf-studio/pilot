@@ -652,7 +652,8 @@ func (c *Config) FindProjectByPath(path string) *ProjectConfig {
 
 // EffectiveMaxConcurrentRuns returns the number of runs at the same time of
 // the project at projectPath (GH-6806): its max_concurrent_runs, or 1 when the
-// value is unset, the path matches no project, or the config is nil.
+// value is unset, the path matches no project, or the config is nil. A value
+// above 2 (a config that was not validated) gives 2 (GH-6824).
 func (c *Config) EffectiveMaxConcurrentRuns(projectPath string) int {
 	if c == nil {
 		return 1
@@ -661,7 +662,7 @@ func (c *Config) EffectiveMaxConcurrentRuns(projectPath string) int {
 	if p == nil || p.MaxConcurrentRuns < 1 {
 		return 1
 	}
-	return p.MaxConcurrentRuns
+	return min(p.MaxConcurrentRuns, maxProjectConcurrentRuns)
 }
 
 // FindProjectByCanonicalPath returns the ProjectConfig whose Path, canonicalized
