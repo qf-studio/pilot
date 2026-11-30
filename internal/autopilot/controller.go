@@ -3130,6 +3130,24 @@ func (c *Controller) SetPlaneLink(prNumber int, projectID, workItemID string) bo
 // later persist failure knows whether to re-record the borrowed-branch
 // registry entry on eviction (see PRState.RegisteredViaFixIssue, GH-5430).
 func (c *Controller) registerPR(prNumber int, prURL string, issueNumber int, headSHA string, branchName string, issueNodeID string, viaFixIssue bool) {
+	// GH-6791: a fix issue's PR inherits the Plane link of the PR it
+	// replaces (recordFixIssuePlaneLink), so its merge completes the work
+	// item. Only a fix-issue registration reads the link — a plain PR never
+	// picks one up from this store. Read before c.mu (no DB read under the
+	// controller lock) and set on the state before it is published and
+	// first persisted.
+	var planeProjectID, planeWorkItemID string
+	if viaFixIssue && c.stateStore != nil {
+		projectID, workItemID, found, err := c.stateStore.GetFixIssuePlaneLink(c.repoKey(), issueNumber)
+		switch {
+		case err != nil:
+			c.log.Warn("failed to read Plane link for fix issue PR, registering without it",
+				"pr", prNumber, "fix_issue", issueNumber, "error", err)
+		case found:
+			planeProjectID, planeWorkItemID = projectID, workItemID
+		}
+	}
+
 	c.mu.Lock()
 	if existing, exists := c.activePRs[prNumber]; exists {
 		stage := existing.Stage
@@ -3154,6 +3172,8 @@ func (c *Controller) registerPR(prNumber int, prURL string, issueNumber int, hea
 		EnvironmentName:       c.config.EnvironmentName(),
 		IssueNodeID:           issueNodeID,
 		RegisteredViaFixIssue: viaFixIssue,
+		PlaneProjectID:        planeProjectID,
+		PlaneWorkItemID:       planeWorkItemID,
 	}
 	c.activePRs[prNumber] = prState
 	c.mu.Unlock()
@@ -3209,6 +3229,14 @@ func (c *Controller) registerPR(prNumber int, prURL string, issueNumber int, hea
 		"stage", StagePRCreated,
 		"env", c.config.EnvironmentName(),
 	)
+	if planeWorkItemID != "" {
+		c.log.Info("fix issue PR inherits Plane link of the PR it replaces",
+			"pr", prNumber,
+			"fix_issue", issueNumber,
+			"plane_project_id", planeProjectID,
+			"plane_work_item_id", planeWorkItemID,
+		)
+	}
 
 	// GH-3260: Sync board card to "In Review" column when PR is created (In Progress → Review).
 	// Board sync is a non-critical side-effect; failure is logged but does not block registration.
@@ -4501,6 +4529,9 @@ func ciFailedChecksSummary(failedChecks []string) string {
 // (RecordOriginScope) is what that gate compares against.
 func (c *Controller) spawnFailureIssue(ctx context.Context, prState *PRState, failureType FailureType, failedChecks []string, logs string, iteration int) (int, error) {
 	issueNum, err := c.feedbackLoop.CreateFailureIssue(ctx, prState, failureType, failedChecks, logs, iteration)
+	if err == nil && issueNum > 0 {
+		c.recordFixIssuePlaneLink(prState, issueNum)
+	}
 	if err == nil && issueNum > 0 && c.stateStore != nil {
 		// GH-5351: record the origin PR's changed-file set now, while it's
 		// still cheap to fetch — the origin PR is normally closed and
@@ -5252,7 +5283,33 @@ func (c *Controller) logCIFailureClassification(prState *PRState, checks []Faile
 // PR (closed, not deleted) stays fetchable via ListPullRequestFiles for as
 // long as verifyFixPRDeliversSourceScope needs it.
 func (c *Controller) spawnReviewIssue(ctx context.Context, prState *PRState, reviews []*github.PullRequestReview, comments []*github.PRReviewComment, iteration int) (int, error) {
-	return c.feedbackLoop.CreateReviewIssue(ctx, prState, reviews, comments, iteration)
+	issueNum, err := c.feedbackLoop.CreateReviewIssue(ctx, prState, reviews, comments, iteration)
+	if err == nil && issueNum > 0 {
+		c.recordFixIssuePlaneLink(prState, issueNum)
+	}
+	return issueNum, err
+}
+
+// recordFixIssuePlaneLink stores the Plane link of prState (GH-6791) under
+// the number of the fix issue just spawned to replace it, so the fix issue's
+// PR inherits the link in registerPR and its merge completes the work item.
+// No-op without a state store or without a Plane link on prState; a store
+// error is WARN-only and never blocks the fix-issue hand-off. A chain needs
+// nothing more: the fix PR carries the link, so its own fix issue records it
+// again here.
+func (c *Controller) recordFixIssuePlaneLink(prState *PRState, fixIssueNumber int) {
+	if c.stateStore == nil || prState.PlaneProjectID == "" || prState.PlaneWorkItemID == "" {
+		return
+	}
+	if err := c.stateStore.RecordFixIssuePlaneLink(c.repoKey(), fixIssueNumber, prState.PlaneProjectID, prState.PlaneWorkItemID); err != nil {
+		c.log.Warn("failed to record Plane link for fix issue, its PR will not complete the work item",
+			"pr", prState.PRNumber,
+			"fix_issue", fixIssueNumber,
+			"plane_project_id", prState.PlaneProjectID,
+			"plane_work_item_id", prState.PlaneWorkItemID,
+			"error", err,
+		)
+	}
 }
 
 // reviewFilterEmptyEscalateThreshold bounds how many consecutive
