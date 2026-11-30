@@ -1,6 +1,6 @@
 # TASK-664: Parallel runs — two tickets of one project run at the same time, behind a config value that defaults to one
 
-**Status**: 🚀 **2026-11-30 19:25Z — dispatched: the run limit reaches the worker ([#6824](https://github.com/qf-studio/pilot/issues/6824)); the function that says whether two tickets can run together ([#6825](https://github.com/qf-studio/pilot/issues/6825)).** Before: 2026-11-30 19:22Z — dispatched: the claim of a queued row ([#6823](https://github.com/qf-studio/pilot/issues/6823)).** Before: 2026-11-30 19:18Z — the run of one ticket in its own method (a pure move) merged ([#6816](https://github.com/qf-studio/pilot/issues/6816) → PR#6820) and is reviewed after the merge, no defect. ** Before: 2026-11-30 18:34Z — the cleanup of stale worktrees merged ([#6811](https://github.com/qf-studio/pilot/issues/6811) → PR#6819) and is reviewed after the merge, no defect. Phase 1 is complete.** Before: 2026-11-30 18:03Z — the agent workspace takes the creation lock merged ([#6810](https://github.com/qf-studio/pilot/issues/6810) → PR#6817) and is reviewed after the merge, no defect. ** Before: 2026-11-30 17:31Z — dispatched: the run of one ticket in its own method ([#6816](https://github.com/qf-studio/pilot/issues/6816)).** Before: 2026-11-30 17:27Z — the running set of the project worker merged ([#6807](https://github.com/qf-studio/pilot/issues/6807) → PR#6814) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:20Z — the config value max_concurrent_runs (no reader yet) merged ([#6806](https://github.com/qf-studio/pilot/issues/6806) → PR#6809) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
+**Status**: 🚀 **2026-11-30 21:03Z — dispatched: the in-flight metric ([#6830](https://github.com/qf-studio/pilot/issues/6830)).** Before: 2026-11-30 20:54Z — the claim of a queued row merged ([#6823](https://github.com/qf-studio/pilot/issues/6823) → PR#6827) and is reviewed after the merge, no defect. ** Before: 2026-11-30 19:25Z — dispatched: the run limit reaches the worker ([#6824](https://github.com/qf-studio/pilot/issues/6824)); the function that says whether two tickets can run together ([#6825](https://github.com/qf-studio/pilot/issues/6825)).** Before: 2026-11-30 19:22Z — dispatched: the claim of a queued row ([#6823](https://github.com/qf-studio/pilot/issues/6823)).** Before: 2026-11-30 19:18Z — the run of one ticket in its own method (a pure move) merged ([#6816](https://github.com/qf-studio/pilot/issues/6816) → PR#6820) and is reviewed after the merge, no defect. ** Before: 2026-11-30 18:34Z — the cleanup of stale worktrees merged ([#6811](https://github.com/qf-studio/pilot/issues/6811) → PR#6819) and is reviewed after the merge, no defect. Phase 1 is complete.** Before: 2026-11-30 18:03Z — the agent workspace takes the creation lock merged ([#6810](https://github.com/qf-studio/pilot/issues/6810) → PR#6817) and is reviewed after the merge, no defect. ** Before: 2026-11-30 17:31Z — dispatched: the run of one ticket in its own method ([#6816](https://github.com/qf-studio/pilot/issues/6816)).** Before: 2026-11-30 17:27Z — the running set of the project worker merged ([#6807](https://github.com/qf-studio/pilot/issues/6807) → PR#6814) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:20Z — the config value max_concurrent_runs (no reader yet) merged ([#6806](https://github.com/qf-studio/pilot/issues/6806) → PR#6809) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the tickets), the session (the reads, the box window)
 
@@ -57,14 +57,14 @@ One project can run two tickets at the same time when its config says so. The de
 - [x] 4. A config value for the number of runs of one project, default one, with no reader yet (#6806)
 - [x] 5. The readers of the dispatcher that assume one running ticket for each project work with a set of running tickets (#6807)
 - [x] 6. The run of one ticket moves out of the queue function into its own method, with no change of behaviour (#6816)
-- [ ] 7. A queued row is claimed with one conditional update, so two takers of one row cannot both win (#6823)
+- [x] 7. A queued row is claimed with one conditional update, so two takers of one row cannot both win (#6823)
 - [ ] 8. The dispatcher learns the run limit of each project from the config; the worker stores it and nothing reads it yet (#6824)
 - [ ] 9. A function says whether a queued ticket can run beside the running tickets of its project; no caller yet (#6825)
-- [ ] 10. The worker starts up to its limit of runs; a second run takes only a ticket that the function of step 9 allows (ticket not written, needs 7, 8, 9)
-- [ ] 11. Stop, pause, the upgrade drain and the status count each run of a worker (ticket not written, needs 10)
+- [ ] 10. The worker starts up to its limit of runs; a second run takes only a ticket that the function of step 9 allows (ticket written, waits for 8 and 9)
+- [ ] 11. Stop, pause, the upgrade drain and the status count each run of a worker (ticket written, waits for 10)
 
 ### Phase 3: Sight before the first window
-- [ ] 12. A metric for the runs in flight of each project (ticket not written, needs 10)
+- [ ] 12. A metric for the runs in flight of each project (#6830)
 
 ### Phase 4: The window on the box
 - [ ] 13. One project of the founder box runs with the value two for one week; the queue wait and the danger metrics are read each day (operator, needs 1 to 12)
@@ -454,6 +454,148 @@ Each caller of the function. The queue function. The SDK poller and its hold. A 
 
 ---
 
+### LEG P10 — repo: qf-studio/pilot — title: feat(executor): a project worker with the run limit two runs two tickets at the same time — with the limit one nothing changes
+
+probe: present qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]runOne\(ctx
+probe: present qf-studio/pilot func[[:space:]]\(l[[:space:]]\*ExecutionLifecycle\)[[:space:]]Claim\(execID
+probe: present qf-studio/pilot func[[:space:]]\(w[[:space:]]\*ProjectWorker\)[[:space:]]runLimit\(
+probe: present qf-studio/pilot func[[:space:]]conflictsWithRunning\(candidate
+probe: absent  qf-studio/pilot func[[:space:]]TestProcessQueue_TwoSlots_RunsTwoAtTheSameTim[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 10). The parts are in place: the queue function processQueue of ProjectWorker in `internal/executor/dispatcher.go` has a scheduling part (the checks that skip or hold a row, then the claim of the row with lifecycle.Claim) and calls the method runOne for the run of the claimed row; the worker knows its limit (runLimit: 1 or 2); the function conflictsWithRunning says whether a queued row can run beside the running rows; the worker keeps its running tickets in a set. Today processQueue calls runOne and waits for it, so one ticket runs at a time.
+
+This ticket lets a worker with the limit 2 start a second runOne while the first runs. No project has the limit 2 until an operator sets max_concurrent_runs, so production does not change with this ticket alone.
+
+Rules of the design (each one is a requirement):
+
+- With the limit 1 the code path is the path of today: processQueue calls runOne directly, in the goroutine of processQueue, and no new goroutine starts; the order of the store writes and events of each test of today is the same.
+- The scheduling part stays in one goroutine (the goroutine of processQueue). Its local maps (the rows held in this cycle, the rows whose transition failed) are never read or written from a run goroutine. Only runOne runs in a second goroutine.
+- With the limit 2, after a row is claimed and its start is recorded, processQueue starts runOne for it in a new goroutine and goes on to the next pick while fewer runs than the limit are in flight.
+- A pick while a run is in flight asks conflictsWithRunning with the candidate row and the rows in flight. A row with a conflict is left queued for this pass (it is not held, not failed, not changed) and the next row is looked at; write one Debug line with the reason.
+- When the limit is reached, or no queued row can start, and a run is in flight, processQueue waits for the first of: a run that ended, a new signal of the worker, the stop signal, the end of the context. After a run that ended or a new signal it looks at the queue again.
+- The result of runOne comes back to the scheduling goroutine over a channel. When it is true (the normal end), the scheduling goroutine clears its two maps, as the loop does today after runOne returns true.
+- processQueue returns only when no run is in flight. After the stop signal or the end of the context it starts no new run and waits for the runs in flight (their context is the context of the worker).
+- The admission pause is checked before each start of a run, also the second one. With the pause on and a run in flight, processQueue starts no new run and waits for the run in flight before it returns.
+- Each run goroutine recovers a panic of runOne: it logs it with the task ID, removes the ticket from the running set, and reports an end that is not normal to the scheduling goroutine. The slot is free again. (The row stays running and the recovery of stale rows handles it, as after a panic today.) The deferred cleanup of the worktree inside the run still runs during the panic.
+- No ticket runs two times: the claim decides; a row in flight is never picked again in the same pass.
+
+What must not happen: a data race on the maps of the scheduling part; a worker that returns from processQueue while a run is in flight; a second run that starts beside a row that conflictsWithRunning refuses; a changed behaviour of a worker with the limit 1.
+
+## Scope
+
+1. `internal/executor/dispatcher.go`: processQueue as the rules say. Keep the rows in flight in a local map of the scheduling goroutine (task ID to row), filled at the start of a run and emptied when its result arrives.
+2. Tests in `internal/executor/dispatcher_test.go`, with the fake backends of the dispatcher tests that block until the test releases them (the tests of the admission pause use one):
+   - TestProcessQueue_LimitOneStaysSerial (two queued rows, the limit 1: the second backend call starts only after the first ended).
+   - TestProcessQueue_TwoSlots_RunsTwoAtTheSameTime (the limit 2, two rows that can run together: both backend calls are in progress at the same time; both rows end completed; the running set is empty at the end).
+   - TestProcessQueue_TwoSlots_ConflictingRowWaits (the limit 2, the second row has a conflict: it starts only after the first ended, and it does run in the same call of processQueue).
+   - TestProcessQueue_TwoSlots_ThirdRowStartsWhenASlotIsFree (three rows that can run together: never more than two in progress; each one runs once).
+   - TestProcessQueue_TwoSlots_ReturnsOnlyWhenNoRunIsInFlight (the stop signal while two runs are in progress: processQueue returns after both ended).
+   - TestProcessQueue_TwoSlots_AdmissionPauseBlocksTheSecondStart.
+   - TestProcessQueue_TwoSlots_PanicFreesTheSlot (the first backend call panics: the process does not die, the ticket leaves the running set, the second row runs).
+   Each test runs with the race detector.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestProcessQueue` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestDispatcher` passes; paste the output into the PR body.
+- [ ] Start the second run with no call of conflictsWithRunning -> TestProcessQueue_TwoSlots_ConflictingRowWaits fails
+- [ ] Return from processQueue after the stop signal with no wait for the runs in flight -> TestProcessQueue_TwoSlots_ReturnsOnlyWhenNoRunIsInFlight fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The functions of the Dispatcher for stop, pause and the upgrade drain, and the status (the next ticket). A metric. A limit above 2. A change of the limit of a worker that runs. The config and its validation. The recovery of stale rows.
+
+---
+
+### LEG P11 — repo: qf-studio/pilot — title: test(executor): stop, the admission pause and the upgrade drain hold for a project worker with two runs — each gap that a test finds is fixed
+
+probe: present qf-studio/pilot func[[:space:]]TestProcessQueue_TwoSlots_RunsTwoAtTheSameTime\(
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]SetMaxConcurrentRunsFn\(
+probe: present qf-studio/pilot func[[:space:]]TestDispatcher_PauseAdmission_BlocksNewPickupButNotRunningTask\(
+probe: absent  qf-studio/pilot func[[:space:]]TestDispatcher_TwoRuns_StopWaitsForBot[h]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 11). A project worker with the run limit 2 can run two tickets at the same time (the queue function of ProjectWorker in `internal/executor/dispatcher.go` starts a second runOne; it returns only when no run is in flight). The functions around the worker were written for one run. This ticket proves each of them with two runs through the public functions of the Dispatcher, and fixes what a test finds:
+
+- Stop of the Dispatcher cancels the context and waits for the workers. It must return only after both runs ended.
+- GetRunningTaskIDs gives the running tickets; the upgrade drain in `cmd/pilot/upgrade.go` (the type liveWorkerTaskChecker) polls it until it is empty. It must give both tickets while both run, one after the first ended, none after both ended.
+- The admission pause (PauseAdmission, PauseAdmissionFor and their resume functions) must stop the start of each new run of each worker, also the second run of a worker that has one run in flight; the runs in flight go on.
+- QueuedOrRunningCount and the worker status (GetWorkerStatus: RunningTaskIDs, CurrentTaskID, MaxRuns) must count both runs.
+- The rate limit signal after a run (the usage limit pause in `internal/executor/usage_limit_pause.go`) can come from two runs close together: the pause must be armed one time and released one time.
+
+What must not happen: a test that passes only by a sleep (wait for a condition with a time limit); a change of the behaviour of a worker with the limit 1.
+
+## Scope
+
+1. Tests in `internal/executor/dispatcher_test.go`, each with a Dispatcher whose limit function gives 2, a backend that blocks until the test releases it (the form of TestDispatcher_PauseAdmission_BlocksNewPickupButNotRunningTask), two queued rows that can run together, and the race detector:
+   - TestDispatcher_TwoRuns_StopWaitsForBoth
+   - TestDispatcher_TwoRuns_GetRunningTaskIDsGivesBothThenOneThenNone
+   - TestDispatcher_TwoRuns_AdmissionPauseBlocksTheSecondStartAndKeepsTheFirst
+   - TestDispatcher_TwoRuns_QueuedOrRunningCountAndStatus
+   - TestDispatcher_TwoRuns_TwoRateLimitSignalsArmOnePause
+2. A test in the directory of `cmd/pilot/upgrade.go` in the form of the tests of the drain there: TestUpgradeDrain_WaitsForTwoRunsOfOneProject (a fake of the worker interface that gives two IDs, then one, then none: the drain returns only after none).
+3. Where a test fails on the code of today, fix the production code in the smallest way and name the fix in the PR body. Where each test passes with no production change, say so in the PR body: the ticket is then tests only.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestDispatcher_TwoRuns` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run TestUpgradeDrain` passes; paste the output into the PR body.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The queue function beyond a fix that a test of this ticket needs. A metric. The hot restart path beyond the drain. A limit above 2.
+
+---
+
+### LEG P12 — repo: qf-studio/pilot — title: feat(metrics): the gauge pilot_project_inflight_runs shows the runs in flight of each project
+
+probe: present qf-studio/pilot func[[:space:]]startQueueDepthRefresh\(ctx
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]GetWorkerStatus\(
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*Metrics\)[[:space:]]SetQueueDepth\(
+probe: absent  qf-studio/pilot func[[:space:]]\(m[[:space:]]\*Metrics\)[[:space:]]SetProjectInflightRun[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-664 (parallel runs, step 12). A project worker can run two tickets at the same time when its project has max_concurrent_runs 2. Before an operator sets that value on a host, the host must show how many runs each project has in flight. Today the metrics endpoint has pilot_queue_depth (one number for the host) and no number for a project.
+
+How a metric reaches the endpoint today: the type Metrics in `internal/autopilot/metrics.go` holds the values (a setter such as SetQueueDepth; a map for a value with a label, for example the map PollerDeferredScopeOverlap with its record function and its copy in the snapshot); `internal/gateway/prometheus.go` writes the snapshot (the block of pilot_poller_deferred_scope_overlap_total is the model for a label; pilot_queue_depth is the model for a gauge). The value pilot_queue_depth is kept fresh by startQueueDepthRefresh in `cmd/pilot/main.go`, a loop with a ticker that the daemon start calls (its test is in `cmd/pilot/queue_depth_refresh_test.go`). The Dispatcher gives the state of each worker with GetWorkerStatus (a map from the project path to a status with RunningTaskIDs).
+
+What must not happen: a full host path in a label (use the last element of the project path as the project label; when two projects have the same last element, add their numbers); a project that keeps an old number after its runs ended (each refresh writes the whole map, a project with no run has 0 or is absent); a production start path that has a dispatcher and does not start the refresh.
+
+## Scope
+
+1. `internal/autopilot/metrics.go`: a map of the runs in flight by project label, a setter SetProjectInflightRuns(map[string]int) that replaces the whole map (a copy), and the copy in the snapshot.
+2. `internal/gateway/prometheus.go`: the gauge pilot_project_inflight_runs with the label project, written from the snapshot in a stable order (sorted labels), with a HELP and a TYPE line.
+3. `cmd/pilot/main.go`: a refresh loop in the form of startQueueDepthRefresh (name it startInflightRunsRefresh) that takes a function giving the worker statuses, the metrics and an interval; it counts the RunningTaskIDs of each worker and calls the setter. Start it at each place of the daemon start that has both the dispatcher and the metrics, with the interval of the queue depth refresh. Name each place in the PR body.
+4. Tests: in the directory of `cmd/pilot/queue_depth_refresh_test.go`, in its form: TestInflightRunsRefresh_CountsRunsByProject (a fake status function: two runs for one path, none for a second), TestInflightRunsRefresh_SameLastElementIsSummed, TestInflightRunsRefresh_ProjectGoesBackToZero. In the tests of `internal/gateway/prometheus.go`: TestPrometheus_ProjectInflightRuns (the three lines of the metric for two projects, sorted).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run TestInflightRunsRefresh` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ -run TestPrometheus_ProjectInflightRuns` passes; paste the output into the PR body.
+- [ ] Add to the map in SetProjectInflightRuns in place of the replace -> TestInflightRunsRefresh_ProjectGoesBackToZero fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The dashboard and the console. An alert rule. The queue wait histogram. The dispatcher.
+
+---
+
 ## Out of Scope
 
 - Lanes by complexity class and trust-tier auto-merge (roadmap milestones after this one).
@@ -511,3 +653,4 @@ go test -race -count=1 ./internal/executor/ -run 'TestRepoCreationLock|TestWorkt
 - P7 → https://github.com/qf-studio/pilot/issues/6823
 - P8 → https://github.com/qf-studio/pilot/issues/6824
 - P9 → https://github.com/qf-studio/pilot/issues/6825
+- P12 → https://github.com/qf-studio/pilot/issues/6830
