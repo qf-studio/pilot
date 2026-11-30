@@ -1,6 +1,6 @@
 # TASK-664: Parallel runs — two tickets of one project run at the same time, behind a config value that defaults to one
 
-**Status**: 🚀 **2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
+**Status**: 🚀 **2026-11-30 16:20Z — the config value max_concurrent_runs (no reader yet) merged ([#6806](https://github.com/qf-studio/pilot/issues/6806) → PR#6809) and is reviewed after the merge, no defect. ** Before: 2026-11-30 16:16Z — dispatched: the agent workspace takes the creation lock ([#6810](https://github.com/qf-studio/pilot/issues/6810)); the cleanup of stale worktrees ([#6811](https://github.com/qf-studio/pilot/issues/6811)).** Before: 2026-11-30 16:13Z — one creation lock for each repository merged ([#6804](https://github.com/qf-studio/pilot/issues/6804) → PR#6808) and is reviewed after the merge, no defect. It was the first run with the Jev acceptance gate in enforce mode: 4 items, 4 agreed with the regex, no wrong line from the gate.** Before: 2026-11-30 15:42Z — dispatched: the config value max_concurrent_runs ([#6806](https://github.com/qf-studio/pilot/issues/6806)); the running set of the project worker ([#6807](https://github.com/qf-studio/pilot/issues/6807)).** Before: 2026-11-30 15:37Z — the first ticket is dispatched ([#6804](https://github.com/qf-studio/pilot/issues/6804)): each WorktreeManager of one repository shares one creation lock. The second ticket (the agent workspace takes the same lock) is specified and waits for the first.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the tickets), the session (the reads, the box window)
 
@@ -54,7 +54,7 @@ One project can run two tickets at the same time when its config says so. The de
 - [ ] 3. The cleanup of stale worktrees touches only the worktrees of its own ticket and uses the real base branch (#6811)
 
 ### Phase 2: The dispatcher can hold two runs
-- [ ] 4. A config value for the number of runs of one project, default one, with no reader yet (#6806)
+- [x] 4. A config value for the number of runs of one project, default one, with no reader yet (#6806)
 - [ ] 5. The readers of the dispatcher that assume one running ticket for each project work with a set of running tickets (#6807)
 - [ ] 6. The project worker runs up to the configured number of tickets; a row is claimed before its run starts; stop and pause wait for each run (ticket not written, needs 4, 5)
 
