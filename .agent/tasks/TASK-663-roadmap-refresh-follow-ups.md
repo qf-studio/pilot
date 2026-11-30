@@ -1,6 +1,6 @@
 # TASK-663: Roadmap refresh follow-ups of 11-30 — the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split
 
-**Status**: 🚀 **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
+**Status**: 🚀 **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the ticket), the session (the reads)
 
@@ -44,8 +44,9 @@ The acceptance gate can be switched to enforce mode with no known defect. The ap
 - [ ] 3. After the switch: read the first ten pull request bodies for wrong "Not verified" lines (needs 2)
 
 ### Side tracks
-- [ ] Read how each approval handler writes the pending-approval row (which fields come from the sent message), then write the ticket for one write in `Manager` or record why not
-- [ ] Read the execution rows on the box for the agent-time and gate-time split and the retry share; write the numbers into the throughput roadmap
+- [x] Read how each approval handler writes the pending-approval row: no field comes from the sent message, so the Manager can write the whole row before the send
+- [ ] The Manager writes the pending-approval row before the send (#6788)
+- [x] Read the execution rows on the box for the retry share and the run durations; the numbers are in the throughput roadmap (15 % of tickets have a second run; a run is 18 minutes at the median; 93 % of runs are one complexity class)
 
 ### Waits for you
 - [ ] The switch of the acceptance gate to enforce mode, after step 1 is on the box
@@ -92,6 +93,52 @@ What a caller must not get: an item with at least one allowlisted span must neve
 ## Out of scope
 
 The regex path. The allowlist and its config key. The shadow switch and the box config. The base-presence classifier and the CI failure classifier. The "Not verified" text.
+
+### LEG A1 — repo: qf-studio/pilot — title: fix(approval): the Manager writes the pending-approval row before the send — a crash between the send and the write no longer leaves a message with no row
+
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*Manager\)[[:space:]]SubmitApprovalRequest\(ctx
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]InsertPendingApproval\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]DeletePendingApproval\(
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*Manager\)[[:space:]]WithStateWriter\(
+probe: absent  qf-studio/pilot func[[:space:]]TestSubmitApprovalRequest_PersistsBeforeSen[d]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-663 (the open item of `.agent/system/approval-architecture-roadmap.md`). An approval request is sent by Manager.SubmitApprovalRequest in `internal/approval/manager.go`: it finds the handler of the channel and calls handler.SendApprovalRequest. The row of the table approval_pending (InsertPendingApproval in `internal/memory/approval_store.go`) lets a restarted daemon arm the request again (the Rehydrate functions of the handlers read it with LoadPendingApprovals).
+
+Today each handler writes that row itself. The Slack handler (`internal/approval/slack.go`), the Telegram handler (`internal/approval/telegram.go`) and the GitHub handler (`internal/approval/github.go`) write it AFTER the message is sent. A crash between the send and the write leaves a live message with no row; after the restart nobody listens for its answer. The console handler (`internal/approval/console.go`) writes the row before it returns and returns the error of the write; for the console the row is the request itself.
+
+The row holds only fields of the request (ID, TaskID, Stage, Title, Description, Metadata, Approvers, PreferredChannel, Project, CreatedAt, ExpiresAt). No field comes from the sent message. So the Manager can write the whole row before the send.
+
+What must not happen: a sent message with no row; two rows or a failed second insert for one request; a row that stays after a failed send.
+
+## Scope
+
+1. `internal/approval/manager.go`: an optional store on the Manager with a setter in the form of WithStateWriter (name it WithPendingStore; the type is the interface PendingApprovalStore that the handlers use). In SubmitApprovalRequest, after the handler is found (after the two fail-closed returns for a missing handler, which stay as they are) and before handler.SendApprovalRequest: when the store is set and the handler is not the console handler (its Name() is the console channel name), insert the row. An insert error is a Warn with the request ID and the send goes on (the behaviour of the three handlers today). When SendApprovalRequest returns an error, delete the row (a delete error is a Warn) before the error return.
+2. `internal/approval/slack.go`, `internal/approval/telegram.go`, `internal/approval/github.go`: remove the insert of the row from SendApprovalRequest. Each handler keeps its store for Rehydrate and for the deletes. A Rehydrate path must not write a second row.
+3. `internal/approval/console.go`: no change (it keeps its own insert and its error return).
+4. `cmd/pilot/main.go`: at each place that builds the approval Manager for production and gives a handler its store with WithStore, give the Manager the same store with WithPendingStore. Name each place in the PR body.
+5. Tests in the directory of `internal/approval/manager.go` (a fake store that records the order of calls, a fake handler):
+   - TestSubmitApprovalRequest_PersistsBeforeSend: the insert is recorded before the send, with the eleven request fields.
+   - TestSubmitApprovalRequest_SendFailureDeletesRow: the handler returns an error; the row is deleted; the error is returned.
+   - TestSubmitApprovalRequest_NoHandlerWritesNoRow: no handler for the stage; no insert.
+   - TestSubmitApprovalRequest_ConsoleHandlerNoManagerInsert: with the console handler the Manager makes no insert (the handler makes its one).
+   - TestSubmitApprovalRequest_InsertErrorStillSends: the insert fails; the send happens.
+   Change the handler tests that assert the insert in a handler so that they assert no insert there. The Rehydrate tests pass unchanged.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/approval/` passes; paste the output into the PR body.
+- [ ] Move the insert in SubmitApprovalRequest after the SendApprovalRequest call -> TestSubmitApprovalRequest_PersistsBeforeSend fails
+- [ ] Remove the delete after a failed send -> TestSubmitApprovalRequest_SendFailureDeletesRow fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The table and its columns. The decision path (RecordDecision, the state writer). The metric pilot_approval_persist_misses_total (it counts updates of the executions table). The expiry sweep. The console handler. New message fields in the row.
 
 ---
 
@@ -141,3 +188,4 @@ go test -race -count=1 ./internal/executor/ -run 'TestAcceptanceClassifier|TestC
 ## Refs
 
 - J1 → https://github.com/qf-studio/pilot/issues/6782
+- A1 → https://github.com/qf-studio/pilot/issues/6788
