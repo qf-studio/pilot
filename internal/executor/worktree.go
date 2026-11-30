@@ -75,6 +75,49 @@ func canonicalRepoPath(repoPath string) string {
 	return resolved
 }
 
+// liveWorktrees is the set of the worktree paths a run of this process uses:
+// each path a manager holds in its active map, in the cleaned form
+// (filepath.Clean). The cleanup of stale worktrees of one run reads it so it
+// never removes the worktree of a different run of the same repository: each
+// run builds its own manager, so no active map sees the others (GH-6811).
+var (
+	liveWorktreesMu sync.Mutex
+	liveWorktrees   = make(map[string]struct{})
+)
+
+// registerLiveWorktree records path as the worktree of a run in flight.
+func registerLiveWorktree(path string) {
+	liveWorktreesMu.Lock()
+	defer liveWorktreesMu.Unlock()
+	liveWorktrees[filepath.Clean(path)] = struct{}{}
+}
+
+// unregisterLiveWorktree removes path from the live worktrees.
+func unregisterLiveWorktree(path string) {
+	liveWorktreesMu.Lock()
+	defer liveWorktreesMu.Unlock()
+	delete(liveWorktrees, filepath.Clean(path))
+}
+
+// isLiveWorktree reports whether path is the worktree of a run in flight. A
+// path that git lists can be another spelling of the registered one (a
+// temporary directory behind a symbolic link), so when the cleaned path is not
+// in the set it compares the canonical paths (canonicalRepoPath).
+func isLiveWorktree(path string) bool {
+	liveWorktreesMu.Lock()
+	defer liveWorktreesMu.Unlock()
+	if _, ok := liveWorktrees[filepath.Clean(path)]; ok {
+		return true
+	}
+	canonical := canonicalRepoPath(path)
+	for live := range liveWorktrees {
+		if canonicalRepoPath(live) == canonical {
+			return true
+		}
+	}
+	return false
+}
+
 // NewWorktreeManager creates a worktree manager for the given repository.
 func NewWorktreeManager(repoPath string) *WorktreeManager {
 	return &WorktreeManager{
@@ -220,6 +263,7 @@ func (m *WorktreeManager) CreateWorktree(ctx context.Context, taskID string) (*W
 	m.mu.Lock()
 	m.active[taskID] = worktreePath
 	m.mu.Unlock()
+	registerLiveWorktree(worktreePath)
 
 	// Create cleanup function with panic-safe, idempotent behavior
 	var cleanupOnce sync.Once
@@ -242,6 +286,7 @@ func (m *WorktreeManager) cleanupWorktree(taskID, worktreePath string) {
 	m.mu.Lock()
 	delete(m.active, taskID)
 	m.mu.Unlock()
+	unregisterLiveWorktree(worktreePath)
 
 	// Remove the git worktree reference
 	// Use --force to handle any uncommitted changes in the worktree
@@ -411,6 +456,7 @@ func (m *WorktreeManager) Acquire(ctx context.Context, taskID, branchName, baseB
 	m.mu.Lock()
 	m.active[taskID] = acquired.Path
 	m.mu.Unlock()
+	registerLiveWorktree(acquired.Path)
 
 	// Create cleanup function that releases back to pool instead of destroying
 	var cleanupOnce sync.Once
@@ -474,6 +520,7 @@ func (m *WorktreeManager) Release(taskID string, wt *PooledWorktree) {
 	m.mu.Lock()
 	delete(m.active, taskID)
 	m.mu.Unlock()
+	unregisterLiveWorktree(wt.Path)
 
 	// Validate worktree is still usable
 	if !m.validatePooledWorktree(wt) {
@@ -560,6 +607,8 @@ func (m *WorktreeManager) Close() {
 	)
 
 	for _, wt := range m.pool {
+		unregisterLiveWorktree(wt.Path)
+
 		// Remove the git worktree reference
 		removeCmd := gitCommand(context.Background(), m.repoPath, "-C", m.repoPath, "worktree", "remove", "--force", wt.Path)
 		_ = removeCmd.Run()
@@ -780,7 +829,7 @@ func (m *WorktreeManager) CreateWorktreeWithBranch(ctx context.Context, taskID, 
 
 	// GH-963: Clean up any stale worktree for this branch before creating.
 	// This handles retries where previous cleanup failed to fully remove the worktree reference.
-	m.cleanupStaleWorktreeForBranch(ctx, branchName)
+	m.cleanupStaleWorktreeForBranch(ctx, taskID, branchName)
 
 	// Use -B to force create/reset the branch atomically
 	// git worktree add -B <branch> <path> <base>
@@ -800,6 +849,7 @@ func (m *WorktreeManager) CreateWorktreeWithBranch(ctx context.Context, taskID, 
 	m.mu.Lock()
 	m.active[taskID] = worktreePath
 	m.mu.Unlock()
+	registerLiveWorktree(worktreePath)
 
 	var cleanupOnce sync.Once
 	cleanup := func() {
@@ -834,11 +884,16 @@ func (m *WorktreeManager) cleanupWorktreeAndBranch(taskID, worktreePath, branchN
 // GH-1017: Enhanced cleanup with additional steps:
 // 1. Run git worktree prune -v first to clean up orphaned refs
 // 2. Scan /tmp/pilot-worktree-* for orphaned directories
-// 3. Delete stale branch refs only if no commits ahead of main
+// 3. Delete stale branch refs only if no commits ahead of the base branch
+//
+// GH-6811: two runs of one repository can be in flight at the same time, so
+// the cleanup never removes a worktree that a run uses (isLiveWorktree), and
+// the scan only matches a directory of this task (isStaleWorktreeDirOfTask),
+// not every name that contains the branch text.
 //
 // This function is best-effort: errors are ignored since we're just trying to clean up
 // stale state before creating a new worktree.
-func (m *WorktreeManager) cleanupStaleWorktreeForBranch(ctx context.Context, branchName string) {
+func (m *WorktreeManager) cleanupStaleWorktreeForBranch(ctx context.Context, taskID, branchName string) {
 	// GH-1017: Run prune first to clean up any orphaned worktree references
 	pruneCmd := gitCommandIn(ctx, m.repoPath, "worktree", "prune", "-v")
 	_ = pruneCmd.Run()
@@ -848,15 +903,17 @@ func (m *WorktreeManager) cleanupStaleWorktreeForBranch(ctx context.Context, bra
 	tmpDir := os.TempDir()
 	entries, err := os.ReadDir(tmpDir)
 	if err == nil {
-		branchSafe := sanitizeBranchName(branchName)
+		taskSafe := sanitizeBranchName(taskID)
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				continue
 			}
 			name := entry.Name()
-			// Match pilot-worktree-*-<branchSafe>-* pattern
-			if strings.HasPrefix(name, "pilot-worktree-") && strings.Contains(name, branchSafe) {
+			if isStaleWorktreeDirOfTask(name, taskSafe) {
 				orphanPath := filepath.Join(tmpDir, name)
+				if isLiveWorktree(orphanPath) {
+					continue
+				}
 				// Try to remove the worktree via git first
 				removeCmd := gitCommandIn(ctx, m.repoPath, "worktree", "remove", "--force", orphanPath)
 				_ = removeCmd.Run()
@@ -902,6 +959,10 @@ func (m *WorktreeManager) cleanupStaleWorktreeForBranch(ctx context.Context, bra
 		// No stale worktree found, or it's the main repo (don't remove that!)
 		return
 	}
+	if isLiveWorktree(staleWorktreePath) {
+		// A run in flight uses this worktree: it is not stale.
+		return
+	}
 
 	// Found a stale worktree - remove it
 	removeCmd := gitCommandIn(ctx, m.repoPath, "worktree", "remove", "--force", staleWorktreePath)
@@ -910,22 +971,45 @@ func (m *WorktreeManager) cleanupStaleWorktreeForBranch(ctx context.Context, bra
 	// Belt and suspenders: also remove the directory if it still exists
 	_ = os.RemoveAll(staleWorktreePath)
 
-	// GH-1017: Clean up stale branch ref if it has no commits ahead of main
-	// Check if branch has commits not in main
-	revListCmd := gitCommandIn(ctx, m.repoPath, "rev-list", "--count", "main.."+branchName)
-	countOutput, err := revListCmd.Output()
-	if err == nil {
-		count := strings.TrimSpace(string(countOutput))
-		if count == "0" {
-			// Branch has no unique commits - safe to delete
-			deleteCmd := gitCommandIn(ctx, m.repoPath, "branch", "-D", branchName)
-			_ = deleteCmd.Run()
+	// GH-1017: Clean up stale branch ref if it has no commits ahead of the base branch.
+	// GH-6811: compare with origin/<base branch>, not a fixed "main"; when that
+	// ref does not exist the branch is kept.
+	baseRef := "origin/" + m.resolveBaseBranch(ctx)
+	verifyCmd := gitCommandIn(ctx, m.repoPath, "rev-parse", "--verify", "--quiet", baseRef+"^{commit}")
+	if verifyCmd.Run() == nil {
+		revListCmd := gitCommandIn(ctx, m.repoPath, "rev-list", "--count", baseRef+".."+branchName)
+		countOutput, err := revListCmd.Output()
+		if err == nil {
+			count := strings.TrimSpace(string(countOutput))
+			if count == "0" {
+				// Branch has no unique commits - safe to delete
+				deleteCmd := gitCommandIn(ctx, m.repoPath, "branch", "-D", branchName)
+				_ = deleteCmd.Run()
+			}
 		}
 	}
 
 	// Final prune to clean up any remaining references
 	finalPruneCmd := gitCommandIn(ctx, m.repoPath, "worktree", "prune")
 	_ = finalPruneCmd.Run()
+}
+
+// isStaleWorktreeDirOfTask reports whether name is the name of a worktree
+// directory of the task whose sanitized ID is taskSafe: "pilot-worktree-",
+// then taskSafe, then a dash, then only digits (the nanosecond number of
+// CreateWorktree / CreateWorktreeWithBranch). The match is exact, so task
+// GH-1 never matches a directory of task GH-12 (GH-6811).
+func isStaleWorktreeDirOfTask(name, taskSafe string) bool {
+	rest, ok := strings.CutPrefix(name, "pilot-worktree-"+taskSafe+"-")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // VerifyRemoteAccess checks that the worktree can access the remote.
