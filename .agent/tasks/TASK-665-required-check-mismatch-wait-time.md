@@ -1,6 +1,6 @@
 # TASK-665: Autopilot required-check mismatch — a wait time before the verdict, so a late summary job does not fail a green pull request
 
-**Status**: ✅ **12-01 15:05Z: the fix merged (#6862 → PR#6865, 15:01Z, `7f43c39a7`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6865#issuecomment-7315296700): the tests pass, four mutations each fail the intended test, no defect in the production code.** One gap in the tests: no test covers a mismatch that goes away while the status is still pending (a re-run) and then comes back; the code is correct today. The daemon filed its own review ticket [#6868](https://github.com/qf-studio/pilot/issues/6868) for two minors (a `sha` field in the Warn line; the record of a SHA after the verdict). The test for the gap (step 2 of the route) waits for #6868, because both change the same files. Not in a release yet. Before: 🚀 **The fix ticket is DISPATCHED 2026-12-01 14:31Z → [pilot#6862](https://github.com/qf-studio/pilot/issues/6862) (`pilot` + `no-decompose`).** Nothing is held. Founder go: 12-01 ("Use nav research for the context lookup, then plan and dispatch").
+**Status**: 🚀 **12-01 15:49Z: the test for a re-run is DISPATCHED → [pilot#6872](https://github.com/qf-studio/pilot/issues/6872) (`pilot` + `no-decompose`).** The daemon's review fix merged before it (#6868 → PR#6871, 15:41Z) and is reviewed after the merge, no defect (https://github.com/qf-studio/pilot/pull/6871#issuecomment-7316555957): the Warn line has the `sha` field, and the verdict removes the record of the SHA. Not in a release yet. Before: ✅ **12-01 15:05Z: the fix merged (#6862 → PR#6865, 15:01Z, `7f43c39a7`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6865#issuecomment-7315296700): the tests pass, four mutations each fail the intended test, no defect in the production code.** One gap in the tests: no test covers a mismatch that goes away while the status is still pending (a re-run) and then comes back; the code is correct today. The daemon filed its own review ticket [#6868](https://github.com/qf-studio/pilot/issues/6868) for two minors (a `sha` field in the Warn line; the record of a SHA after the verdict). The test for the gap (step 2 of the route) waits for #6868, because both change the same files. Not in a release yet. Before: 🚀 **The fix ticket is DISPATCHED 2026-12-01 14:31Z → [pilot#6862](https://github.com/qf-studio/pilot/issues/6862) (`pilot` + `no-decompose`).** Nothing is held. Founder go: 12-01 ("Use nav research for the context lookup, then plan and dispatch").
 **Created**: 2026-12-01
 **Assignee**: Pilot
 
@@ -47,7 +47,7 @@
 
 ### Phase 1: The fix
 - [x] 1. The mismatch verdict waits for the discovery grace time before it fails a pull request (#6862)
-- [ ] 2. A test for a mismatch that goes away in a re-run and comes back (needs #6868)
+- [ ] 2. A test for a mismatch that goes away in a re-run and comes back (#6872)
 
 ### Phase 2: Close the user issue
 - [x] 3. Review the pull request after the merge and post the review comment (needs 1)
@@ -121,7 +121,7 @@ probe: absent  qf-studio/pilot func[[:space:]]TestCIMonitor_MismatchGrace_RerunS
 
 This issue is for this repository (qf-studio/pilot); the code is in the working tree.
 
-Navigator TASK-665, a follow-up of pull request 6865. The method checkRequiredChecks of CIMonitor in `internal/autopilot/ci_monitor.go` removes the mismatch record of a SHA at three places: at the return for a failed check outside the list, at the return for a status that is not pending, and in the branch for "no mismatch" while the status is pending. The tests in `internal/autopilot/ci_monitor_mismatch_grace_test.go` cover only the second place. The review after the merge removed the call in the "no mismatch" branch, and no test failed.
+Navigator TASK-665, a follow-up of pull request 6865. The method checkRequiredChecks of CIMonitor in `internal/autopilot/ci_monitor.go` removes the mismatch record of a SHA at four places: at the return for a failed check outside the list, at the return for a status that is not pending, in the branch for "no mismatch" while the status is pending, and at the verdict. The tests in `internal/autopilot/ci_monitor_mismatch_grace_test.go` cover the second and the fourth place only. The review after the merge removed the call in the "no mismatch" branch, and no test failed.
 
 Tests only. Do not change `internal/autopilot/ci_monitor.go`.
 
@@ -199,3 +199,4 @@ go test -count=1 ./internal/autopilot/
 ## Refs
 
 - M1 → https://github.com/qf-studio/pilot/issues/6862
+- M2 → https://github.com/qf-studio/pilot/issues/6872
