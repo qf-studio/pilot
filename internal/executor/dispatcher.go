@@ -917,7 +917,7 @@ func (d *Dispatcher) recoverStaleRunningTasks() int {
 			d.deleteOrphanRunningRow(exec)
 			continue
 		}
-		if d.hasLiveWorker(exec.ProjectPath) {
+		if d.liveWorkerMayOwnRow(exec.ProjectPath, exec.ID) {
 			d.log.Debug("Skipping stale running reap — live worker for project exists",
 				slog.String("execution_id", exec.ID),
 				slog.String("task_id", exec.TaskID),
@@ -1249,6 +1249,18 @@ func (d *Dispatcher) hasLiveWorker(projectPath string) bool {
 	defer d.mu.RUnlock()
 	_, ok := d.workers[projectPath]
 	return ok
+}
+
+// liveWorkerMayOwnRow reports whether a live worker of projectPath may still
+// write the running row execID, so the stale-running reap must leave it
+// alone. A run that panicked in its own goroutine (GH-6841) leaves its row
+// running while the worker lives on; nothing writes that row again, so the
+// reap handles it as it handles the row of a worker that died.
+func (d *Dispatcher) liveWorkerMayOwnRow(projectPath, execID string) bool {
+	d.mu.RLock()
+	w, ok := d.workers[projectPath]
+	d.mu.RUnlock()
+	return ok && !w.runPanicked(execID)
 }
 
 // projectWorkerIdentityKey is the context.Value key used to mark a context as
@@ -3773,6 +3785,13 @@ type ProjectWorker struct {
 	// value of Dispatcher.maxRunsFn. Read through runLimit; processQueue
 	// starts a second run beside the first only with 2 (GH-6835).
 	maxRuns int
+
+	// panickedRuns holds the execution IDs of runs startRun recovered from a
+	// panic (GH-6841). Their rows stay running with no writer while the
+	// worker lives on; liveWorkerMayOwnRow lets the stale-running reap take
+	// them. One entry per panic, never removed: a reaped row is no longer
+	// running, so its entry is not read again.
+	panickedRuns sync.Map
 }
 
 // NewProjectWorker creates a new project worker.
@@ -4695,7 +4714,8 @@ type runEnd struct {
 // must have room for every run in flight. A panic of runOne is logged with
 // the task ID and drops the task from the running set; the deferred cleanup
 // inside the run has run by then. The row stays running for the stale-row
-// recovery, as after a panic of the serial loop (GH-6835).
+// recovery, as after a panic of the serial loop (GH-6835); the run is marked
+// panicked so the reap does not skip the row for the live worker (GH-6841).
 func (w *ProjectWorker) startRun(ctx context.Context, exec *memory.Execution, task *Task, ends chan<- runEnd) {
 	go func() {
 		normal := false
@@ -4706,12 +4726,19 @@ func (w *ProjectWorker) startRun(ctx context.Context, exec *memory.Execution, ta
 					slog.String("task_id", exec.TaskID),
 					slog.Any("panic", r),
 					slog.String("stack", string(debug.Stack())))
+				w.panickedRuns.Store(exec.ID, struct{}{})
 				w.running.remove(exec.TaskID)
 			}
 			ends <- runEnd{execID: exec.ID, normal: normal}
 		}()
 		normal = w.runOne(ctx, exec, task)
 	}()
+}
+
+// runPanicked reports whether the run of execID panicked in startRun.
+func (w *ProjectWorker) runPanicked(execID string) bool {
+	_, ok := w.panickedRuns.Load(execID)
+	return ok
 }
 
 // inFlightRows returns the rows of inFlight, oldest first.
