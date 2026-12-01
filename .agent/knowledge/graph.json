@@ -3669,6 +3669,20 @@
           "https://github.com/qf-studio/pilot/issues/6852",
           " https://github.com/qf-studio/pilot/issues/6854 https://github.com/qf-studio/pilot/issues/6855"
         ]
+      },
+      "TASK-665": {
+        "path": ".agent/tasks/TASK-665-required-check-mismatch-wait-time.md",
+        "title": "Autopilot required-check mismatch \u2014 a wait time before the verdict, so a late summary job does not fail a green pull request",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "deployment",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6862",
+          "https://github.com/qf-studio/pilot/issues/6647"
+        ]
       }
     },
     "memories": {
@@ -14924,6 +14938,21 @@
       "from": "TASK-664",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-665",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-665",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-665",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15569,7 +15598,8 @@
       "TASK-661",
       "TASK-662",
       "TASK-663",
-      "TASK-664"
+      "TASK-664",
+      "TASK-665"
     ],
     "conversational-bot": [
       "mem-036",
@@ -15897,7 +15927,8 @@
       "TASK-661",
       "TASK-662",
       "TASK-663",
-      "TASK-664"
+      "TASK-664",
+      "TASK-665"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17055,7 +17086,8 @@
       "TASK-663",
       "TASK-664",
       "mem-362",
-      "mem-365"
+      "mem-365",
+      "TASK-665"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17847,10 +17879,10 @@
       "mem-364"
     ]
   },
-  "last_updated": "2026-12-01T12:09:35.900313+00:00",
+  "last_updated": "2026-12-01T14:32:08.269640+00:00",
   "stats": {
-    "total_nodes": 876,
-    "total_edges": 933,
+    "total_nodes": 877,
+    "total_edges": 936,
     "memory_count": 490
   },
   "metadata": {
