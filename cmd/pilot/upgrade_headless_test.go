@@ -88,3 +88,40 @@ func TestUpgradeNotify_NilProgramLogsOnly(t *testing.T) {
 		}
 	}
 }
+
+// scriptedLiveWorkers gives the next entry of polls on each GetRunningTaskIDs
+// call, then the last entry again, and counts the calls.
+type scriptedLiveWorkers struct {
+	mu    sync.Mutex
+	polls [][]string
+	calls int
+}
+
+func (f *scriptedLiveWorkers) GetRunningTaskIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := min(f.calls, len(f.polls)-1)
+	f.calls++
+	return append([]string(nil), f.polls[i]...)
+}
+
+func (f *scriptedLiveWorkers) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// TestUpgradeDrain_WaitsForTwoRunsOfOneProject pins GH-6843: a worker with the
+// run limit 2 gives two running IDs, then one, then none; the drain returns
+// only after the poll that gives none.
+func TestUpgradeDrain_WaitsForTwoRunsOfOneProject(t *testing.T) {
+	workers := &scriptedLiveWorkers{polls: [][]string{{"GH-1", "GH-2"}, {"GH-2"}, nil}}
+	c := &liveWorkerTaskChecker{workers: workers}
+
+	if err := c.WaitForTasks(context.Background(), time.Minute); err != nil {
+		t.Fatalf("WaitForTasks() = %v, want nil once no run is in flight", err)
+	}
+	if got := workers.callCount(); got != 3 {
+		t.Errorf("GetRunningTaskIDs calls = %d, want 3: two IDs, one ID, none", got)
+	}
+}
