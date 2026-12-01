@@ -1,6 +1,6 @@
 # TASK-665: Autopilot required-check mismatch — a wait time before the verdict, so a late summary job does not fail a green pull request
 
-**Status**: 🚀 **The fix ticket is DISPATCHED 2026-12-01 14:31Z → [pilot#6862](https://github.com/qf-studio/pilot/issues/6862) (`pilot` + `no-decompose`).** Nothing is held. Founder go: 12-01 ("Use nav research for the context lookup, then plan and dispatch").
+**Status**: ✅ **12-01 15:05Z: the fix merged (#6862 → PR#6865, 15:01Z, `7f43c39a7`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6865#issuecomment-7315296700): the tests pass, four mutations each fail the intended test, no defect in the production code.** One gap in the tests: no test covers a mismatch that goes away while the status is still pending (a re-run) and then comes back; the code is correct today. The daemon filed its own review ticket [#6868](https://github.com/qf-studio/pilot/issues/6868) for two minors (a `sha` field in the Warn line; the record of a SHA after the verdict). The test for the gap (step 2 of the route) waits for #6868, because both change the same files. Not in a release yet. Before: 🚀 **The fix ticket is DISPATCHED 2026-12-01 14:31Z → [pilot#6862](https://github.com/qf-studio/pilot/issues/6862) (`pilot` + `no-decompose`).** Nothing is held. Founder go: 12-01 ("Use nav research for the context lookup, then plan and dispatch").
 **Created**: 2026-12-01
 **Assignee**: Pilot
 
@@ -46,11 +46,12 @@
 ## Route
 
 ### Phase 1: The fix
-- [ ] 1. The mismatch verdict waits for the discovery grace time before it fails a pull request (#6862)
+- [x] 1. The mismatch verdict waits for the discovery grace time before it fails a pull request (#6862)
+- [ ] 2. A test for a mismatch that goes away in a re-run and comes back (needs #6868)
 
 ### Phase 2: Close the user issue
-- [ ] 2. Review the pull request after the merge and post the review comment (needs 1)
-- [ ] 3. Answer the reporter on issue 6647 with the release that holds the fix (needs 1)
+- [x] 3. Review the pull request after the merge and post the review comment (needs 1)
+- [ ] 4. Answer the reporter on issue 6647 with the release that holds the fix (needs 1)
 
 ### Waits for you
 - [ ] Nothing.
@@ -110,6 +111,45 @@ A new config key. The field CompletedAt of a check-run. A change of the controll
 
 ---
 
+### LEG M2 — repo: qf-studio/pilot — title: test(autopilot): the required-check mismatch wait — a mismatch that goes away in a re-run and comes back gets a new wait
+
+probe: present qf-studio/pilot CIMonitor\)[[:space:]]clearMismatch\(
+probe: present qf-studio/pilot func[[:space:]]TestCIMonitor_MismatchGrace_LateSummaryPassesAndDropsRecord\(
+probe: absent  qf-studio/pilot func[[:space:]]TestCIMonitor_MismatchGrace_RerunStartsNewWait\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-665, a follow-up of pull request 6865. The method checkRequiredChecks of CIMonitor in `internal/autopilot/ci_monitor.go` removes the mismatch record of a SHA at three places: at the return for a failed check outside the list, at the return for a status that is not pending, and in the branch for "no mismatch" while the status is pending. The tests in `internal/autopilot/ci_monitor_mismatch_grace_test.go` cover only the second place. The review after the merge removed the call in the "no mismatch" branch, and no test failed.
+
+Tests only. Do not change `internal/autopilot/ci_monitor.go`.
+
+## Scope
+
+1. A test TestCIMonitor_MismatchGrace_RerunStartsNewWait in `internal/autopilot/ci_monitor_mismatch_grace_test.go`, with the fixture of that file: each job is complete and the required check is absent (the call returns CIPending); the clock moves by a part of the wait time; one job is in progress again (the call returns CIPending and the record of the SHA is gone); each job is complete again and the required check is absent; the clock moves so that the time since the FIRST mismatch is more than the wait time and the time since the second mismatch is less; the call returns CIPending.
+2. A test TestCIMonitor_MismatchGrace_UnlistedFailureDropsRecord in the same file: a mismatch starts the wait; then a check outside the required list is failed and complete (the call returns CIFailure, and the record of the SHA is gone).
+3. Add to the fixture only the helpers that these two tests need.
+
+When a test fails for a reason that this change cannot cause, do not change that test and do not change code outside the scope. Name the test and its output in the PR body.
+
+## Acceptance
+
+- [ ] `go test -race -count=1 ./internal/autopilot/ -run MismatchGrace` passes; paste the output into the PR body.
+- [ ] Remove the clearMismatch call in the branch for "no mismatch" -> TestCIMonitor_MismatchGrace_RerunStartsNewWait fails.
+- [ ] Remove the clearMismatch call at the return for a failed check outside the list -> TestCIMonitor_MismatchGrace_UnlistedFailureDropsRecord fails.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Any change of production code. Any file other than the test file named above.
+
+## Refs
+
+- Navigator TASK-665 in this repo · pull request 6865 · issue 6862
+
+---
+
 ## Out of Scope
 
 - A revival of a pull request that autopilot already marked as failed for this cause. A general revival is a different task.
@@ -141,7 +181,7 @@ go test -count=1 ./internal/autopilot/
 
 ## Done
 
-- [ ] The ticket is merged and reviewed after the merge.
+- [x] The ticket is merged and reviewed after the merge.
 - [ ] A release holds the fix and runs on the box.
 - [ ] The reporter has an answer on issue 6647 with the release number.
 
