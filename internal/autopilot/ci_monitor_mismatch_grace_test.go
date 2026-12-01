@@ -97,6 +97,28 @@ func (f *mismatchGraceFixture) summaryPassed(sha string) {
 	}
 }
 
+// jobRerunning: a re-run put one job back in progress, the summary
+// check-run still not created.
+func (f *mismatchGraceFixture) jobRerunning(sha string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[sha] = []github.CheckRun{
+		{Name: "build", Status: github.CheckRunCompleted, Conclusion: github.ConclusionSuccess},
+		{Name: "test", Status: github.CheckRunInProgress},
+	}
+}
+
+// unlistedFailed: a job outside the required list completed red, the
+// summary check-run not yet created.
+func (f *mismatchGraceFixture) unlistedFailed(sha string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[sha] = []github.CheckRun{
+		{Name: "build", Status: github.CheckRunCompleted, Conclusion: github.ConclusionSuccess},
+		{Name: "test", Status: github.CheckRunCompleted, Conclusion: github.ConclusionFailure},
+	}
+}
+
 func (f *mismatchGraceFixture) advance(d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -241,5 +263,46 @@ func TestCIMonitor_MismatchGrace_VerdictDropsRecord(t *testing.T) {
 	f.check("sha1", CIConfigMismatch)
 	if f.hasRecord("sha1") {
 		t.Error("the verdict must drop the mismatch record of the SHA; a failed head that never reaches ClearDiscovery would leak it")
+	}
+}
+
+// mutation pin: the "no mismatch" branch keeps the mismatchFirstSeen entry -> this test fails
+func TestCIMonitor_MismatchGrace_RerunStartsNewWait(t *testing.T) {
+	f := newMismatchGraceFixture(t)
+	f.jobsDone("sha1")
+
+	f.check("sha1", CIPending)
+	f.advance(mismatchGraceTestWait / 3)
+
+	// A re-run puts a job back in progress: no mismatch on this poll.
+	f.jobRerunning("sha1")
+	f.check("sha1", CIPending)
+	if f.hasRecord("sha1") {
+		t.Fatal("a poll without a mismatch must drop the mismatch record of the SHA")
+	}
+
+	// The mismatch comes back: the wait starts again from here.
+	f.jobsDone("sha1")
+	f.check("sha1", CIPending)
+	f.advance(mismatchGraceTestWait - time.Second)
+	// More than the wait since the first mismatch, less since the second.
+	f.check("sha1", CIPending)
+}
+
+// mutation pin: the unlisted-failure return keeps the mismatchFirstSeen entry -> this test fails
+func TestCIMonitor_MismatchGrace_UnlistedFailureDropsRecord(t *testing.T) {
+	f := newMismatchGraceFixture(t)
+	f.jobsDone("sha1")
+
+	f.check("sha1", CIPending)
+	if !f.hasRecord("sha1") {
+		t.Fatal("the first mismatch must record its time for the SHA")
+	}
+
+	f.advance(5 * time.Second)
+	f.unlistedFailed("sha1")
+	f.check("sha1", CIFailure)
+	if f.hasRecord("sha1") {
+		t.Error("a failed check outside the required list must drop the mismatch record of the SHA")
 	}
 }
