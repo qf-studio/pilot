@@ -8746,11 +8746,11 @@ func TestProcessQueue_TwoSlots_FreeRowBehindAConflictStarts(t *testing.T) {
 			initMainBranchRepo(t, worker.projectPath)
 
 			done := startProcessQueue(worker)
-			if got := backend.waitStart(t); got != a {
-				t.Fatalf("first call = %s, want %s", got, a)
-			}
-			if got := backend.waitStart(t); got != c {
-				t.Fatalf("second call = %s, want %s: it can run beside %s", got, c, a)
+			// Each run has its own goroutine, so the two calls reach the
+			// backend in either order (GH-6854).
+			first, second := backend.waitStart(t), backend.waitStart(t)
+			if got := []string{first, second}; !slices.Contains(got, a) || !slices.Contains(got, c) {
+				t.Fatalf("first two calls = %v, want %s and %s: %s can run beside %s", got, a, c, c, a)
 			}
 			backend.noStart(t, "the rows left conflict with the run in flight")
 			for _, id := range tt.conflicts {
