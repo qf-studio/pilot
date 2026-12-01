@@ -1,8 +1,10 @@
 package autopilot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,4 +199,47 @@ func TestCIMonitor_MismatchGrace_ZeroWaitFailsAtOnce(t *testing.T) {
 	f.jobsDone("sha1")
 
 	f.check("sha1", CIConfigMismatch)
+}
+
+// mutation pin: the mismatch verdict Warn line carries no sha field -> this test fails
+func TestCIMonitor_MismatchGrace_VerdictWarnCarriesSHA(t *testing.T) {
+	f := newMismatchGraceFixture(t)
+	var buf bytes.Buffer
+	f.monitor.log = slog.New(slog.NewTextHandler(&buf, nil))
+	const sha = "abcdef0123456789"
+	f.jobsDone(sha)
+
+	f.check(sha, CIPending)
+	f.advance(mismatchGraceTestWait)
+	f.check(sha, CIConfigMismatch)
+
+	var waitLine, verdictLine string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		switch {
+		case strings.Contains(line, "waiting before the config mismatch verdict"):
+			waitLine = line
+		case strings.Contains(line, "required-checks config mismatch"):
+			verdictLine = line
+		}
+	}
+	want := "sha=" + ShortSHA(sha)
+	if !strings.Contains(waitLine, want) {
+		t.Fatalf("wait Info line = %q, want it to contain %q", waitLine, want)
+	}
+	if !strings.Contains(verdictLine, want) {
+		t.Errorf("verdict Warn line = %q, want it to contain %q so it joins the wait line", verdictLine, want)
+	}
+}
+
+// mutation pin: a SHA that reached CIConfigMismatch keeps its mismatchFirstSeen entry -> this test fails
+func TestCIMonitor_MismatchGrace_VerdictDropsRecord(t *testing.T) {
+	f := newMismatchGraceFixture(t)
+	f.jobsDone("sha1")
+
+	f.check("sha1", CIPending)
+	f.advance(mismatchGraceTestWait)
+	f.check("sha1", CIConfigMismatch)
+	if f.hasRecord("sha1") {
+		t.Error("the verdict must drop the mismatch record of the SHA; a failed head that never reaches ClearDiscovery would leak it")
+	}
 }
