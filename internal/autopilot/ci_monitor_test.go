@@ -818,6 +818,7 @@ func TestCIMonitor_WaitForCI_RequiredCheckNotFound(t *testing.T) {
 	}
 
 	monitor := NewCIMonitor(ghClient, "owner", "repo", cfg)
+	monitor.mismatchGrace = 0 // GH-6862: the verdict at the first call
 
 	// GH-4646: 'test' never appears and 'build' (the only check-run on this
 	// SHA) has already completed — a config mismatch, not a transient
