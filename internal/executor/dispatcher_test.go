@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -8714,4 +8715,465 @@ func TestProcessQueue_TwoSlots_PanicFreesTheSlot(t *testing.T) {
 	}
 	assertExecStatus(t, store, "exec-"+a, "stalled")
 	assertExecStatus(t, store, "exec-"+other, "running")
+}
+
+// TestProcessQueue_TwoSlots_FreeRowBehindAConflictStarts pins GH-6843: a row
+// that can run beside the run in flight starts even when rows that conflict
+// with that run sit before it in the queue; the conflicting rows wait and
+// run after the first ended, and each row runs once. With one conflicting
+// row the rows in flight in the row limit already reach the free row (a row
+// in flight is no longer queued); the case with two needs the rows left for
+// a conflict in the limit.
+func TestProcessQueue_TwoSlots_FreeRowBehindAConflictStarts(t *testing.T) {
+	tests := []struct {
+		name      string
+		conflicts []string // task IDs whose text names internal/alpha, as A
+	}{
+		{name: "one conflicting row", conflicts: []string{"GH-9771"}},
+		{name: "two conflicting rows", conflicts: []string{"GH-9781", "GH-9782"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const a, c = "GH-9770", "GH-9779"
+			ids := append(append([]string{a}, tt.conflicts...), c)
+			backend := newGatedBackend(ids...)
+			rows := []*memory.Execution{branchedRunRow(a, "internal/alpha")}
+			for _, id := range tt.conflicts {
+				rows = append(rows, branchedRunRow(id, "internal/alpha"))
+			}
+			rows = append(rows, branchedRunRow(c, "internal/beta"))
+			worker, store := parallelQueue(t, 2, backend, rows...)
+			initMainBranchRepo(t, worker.projectPath)
+
+			done := startProcessQueue(worker)
+			if got := backend.waitStart(t); got != a {
+				t.Fatalf("first call = %s, want %s", got, a)
+			}
+			if got := backend.waitStart(t); got != c {
+				t.Fatalf("second call = %s, want %s: it can run beside %s", got, c, a)
+			}
+			backend.noStart(t, "the rows left conflict with the run in flight")
+			for _, id := range tt.conflicts {
+				assertExecStatus(t, store, "exec-"+id, "queued")
+			}
+
+			backend.open(a)
+			for range tt.conflicts {
+				got := backend.waitStart(t)
+				if !slices.Contains(tt.conflicts, got) {
+					t.Fatalf("call after %s ended = %s, want one of %v", a, got, tt.conflicts)
+				}
+				backend.open(got)
+			}
+			backend.open(c)
+			waitReturn(t, done)
+
+			starts, _, maxInFlight := backend.snapshot()
+			if maxInFlight != 2 {
+				t.Errorf("max calls in progress = %d, want 2", maxInFlight)
+			}
+			slices.Sort(starts)
+			want := slices.Clone(ids)
+			slices.Sort(want)
+			if !reflect.DeepEqual(starts, want) {
+				t.Errorf("starts = %v, want each of %v once", starts, want)
+			}
+			for _, id := range ids {
+				assertExecStatus(t, store, "exec-"+id, "completed")
+			}
+		})
+	}
+}
+
+// twoRunBackend holds each call until the test sends the result text of its
+// task ID (GH-6843): "" ends the call with success, any other text with a
+// failure of that text. It does not watch ctx, so a call ends only when the
+// test releases it, also after a cancel.
+type twoRunBackend struct {
+	mu      sync.Mutex
+	gate    map[string]chan string
+	ends    []string
+	started chan string
+}
+
+func newTwoRunBackend(taskIDs ...string) *twoRunBackend {
+	b := &twoRunBackend{
+		gate:    make(map[string]chan string, len(taskIDs)),
+		started: make(chan string, len(taskIDs)+1),
+	}
+	for _, id := range taskIDs {
+		b.gate[id] = make(chan string, 1)
+	}
+	return b
+}
+
+func (b *twoRunBackend) Name() string      { return "two-run" }
+func (b *twoRunBackend) IsAvailable() bool { return true }
+func (b *twoRunBackend) Execute(_ context.Context, opts ExecuteOptions) (*BackendResult, error) {
+	b.mu.Lock()
+	gate := b.gate[opts.TaskID]
+	b.mu.Unlock()
+	b.started <- opts.TaskID
+
+	msg := <-gate
+	b.mu.Lock()
+	b.ends = append(b.ends, opts.TaskID)
+	b.mu.Unlock()
+	if msg == "" {
+		return &BackendResult{Success: true, Output: "two-run success"}, nil
+	}
+	return &BackendResult{Success: false, Error: msg}, nil
+}
+
+// finish ends the call of taskID with msg.
+func (b *twoRunBackend) finish(taskID, msg string) { b.gate[taskID] <- msg }
+
+// endsSnapshot returns a copy of the task IDs whose calls ended.
+func (b *twoRunBackend) endsSnapshot() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.ends)
+}
+
+func (b *twoRunBackend) waitStart(t *testing.T) string {
+	t.Helper()
+	select {
+	case id := <-b.started:
+		return id
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for a backend call to start")
+		return ""
+	}
+}
+
+// noStart fails the test when a backend call starts within a short window.
+func (b *twoRunBackend) noStart(t *testing.T, why string) {
+	t.Helper()
+	select {
+	case id := <-b.started:
+		t.Fatalf("backend call for %s started; %s", id, why)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// startTwoRunDispatcher starts a Dispatcher whose limit function gives 2 for
+// every project and returns it with a project path (GH-6843). The issue
+// state and merged-PR probes are stubbed off. The dispatcher stops at the
+// end of the test; Stop may run before that too.
+func startTwoRunDispatcher(t *testing.T, backend Backend, clock pauseClock) (*Dispatcher, string) {
+	t.Helper()
+	store, cleanup := setupTestStore(t)
+	t.Cleanup(cleanup)
+
+	stubFetchIssueState(t, func(_ context.Context, _ *Runner, _ *Task, _ string) (IssueState, error) {
+		return IssueState{Closed: false}, nil
+	})
+	origMergedPR := mergedPRPreflightCheck
+	mergedPRPreflightCheck = func(_ context.Context, _, _ string) (string, error) { return "", nil }
+	t.Cleanup(func() { mergedPRPreflightCheck = origMergedPR })
+
+	runner := NewRunnerWithBackend(backend)
+	runner.skipPreflightChecks = true
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+
+	d := NewDispatcher(store, runner, nil)
+	d.SetMaxConcurrentRunsFn(func(string) int { return 2 })
+	if clock != nil {
+		d.clock = clock
+	}
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatalf("failed to start dispatcher: %v", err)
+	}
+	// Registered after the store cleanup, so it runs before it.
+	t.Cleanup(d.Stop)
+
+	projectPath := t.TempDir()
+	initMainBranchRepo(t, projectPath)
+	return d, projectPath
+}
+
+// initMainBranchRepo makes dir a git repository with one commit on main: the
+// runner creates the branch pilot/<task ID> of a row from it (GH-6843).
+func initMainBranchRepo(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "initial"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+// queueTwoRunTask queues taskID through QueueTask as production makes the
+// row: its default branch pilot/<task ID>, the no-decompose label, the source
+// github, and a text that names dir. It returns the execution ID.
+func queueTwoRunTask(t *testing.T, d *Dispatcher, projectPath, taskID, dir string) string {
+	t.Helper()
+	execID, err := d.QueueTask(context.Background(), &Task{
+		ID:            taskID,
+		Title:         "feat: change " + dir,
+		Description:   "Edit " + dir + "/file.go only.",
+		ProjectPath:   projectPath,
+		Branch:        "pilot/" + taskID,
+		SourceAdapter: "github",
+		Labels:        []string{"pilot", NoDecomposeLabel},
+	})
+	if err != nil {
+		t.Fatalf("QueueTask(%s): %v", taskID, err)
+	}
+	if execID == "" {
+		t.Fatalf("QueueTask(%s) returned no execution ID", taskID)
+	}
+	return execID
+}
+
+// startTwoRuns queues a and b with texts that name different directories and
+// waits until both backend calls are in progress. It returns their
+// execution IDs.
+func startTwoRuns(t *testing.T, d *Dispatcher, backend *twoRunBackend, projectPath, a, b string) (string, string) {
+	t.Helper()
+	execA := queueTwoRunTask(t, d, projectPath, a, "internal/alpha")
+	if got := backend.waitStart(t); got != a {
+		t.Fatalf("first call = %s, want %s", got, a)
+	}
+	execB := queueTwoRunTask(t, d, projectPath, b, "internal/beta")
+	if got := backend.waitStart(t); got != b {
+		t.Fatalf("second call = %s, want %s", got, b)
+	}
+	return execA, execB
+}
+
+func sortedRunningTaskIDs(d *Dispatcher) []string {
+	ids := d.GetRunningTaskIDs()
+	slices.Sort(ids)
+	return ids
+}
+
+// TestDispatcher_TwoRuns_StopWaitsForBoth pins GH-6843: Stop returns only
+// after both runs of a worker with the limit 2 ended.
+func TestDispatcher_TwoRuns_StopWaitsForBoth(t *testing.T) {
+	const a, b = "GH-9801", "GH-9802"
+	backend := newTwoRunBackend(a, b)
+	d, projectPath := startTwoRunDispatcher(t, backend, nil)
+	execA, execB := startTwoRuns(t, d, backend, projectPath, a, b)
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		d.Stop()
+	}()
+	assertNotStopped := func(why string) {
+		t.Helper()
+		select {
+		case <-stopped:
+			t.Fatalf("Stop returned; %s", why)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+
+	assertNotStopped("two runs are in flight")
+	backend.finish(a, "")
+	assertNotStopped("a run is in flight")
+	backend.finish(b, "")
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop did not return after both runs ended")
+	}
+
+	ends := backend.endsSnapshot()
+	slices.Sort(ends)
+	if want := []string{a, b}; !reflect.DeepEqual(ends, want) {
+		t.Errorf("ended calls when Stop returned = %v, want %v", ends, want)
+	}
+	for _, id := range []string{execA, execB} {
+		if exec, err := d.store.GetExecution(id); err != nil {
+			t.Fatalf("GetExecution(%s): %v", id, err)
+		} else if !isTerminalExecutionStatus(exec.Status) {
+			t.Errorf("%s status = %q when Stop returned, want a terminal status", id, exec.Status)
+		}
+	}
+	if ids := d.GetRunningTaskIDs(); len(ids) != 0 {
+		t.Errorf("GetRunningTaskIDs() = %v after Stop, want none", ids)
+	}
+}
+
+// TestDispatcher_TwoRuns_GetRunningTaskIDsGivesBothThenOneThenNone pins
+// GH-6843: the signal the upgrade drain polls gives both tickets while both
+// run, the second after the first ended, and none after both ended.
+func TestDispatcher_TwoRuns_GetRunningTaskIDsGivesBothThenOneThenNone(t *testing.T) {
+	const a, b = "GH-9811", "GH-9812"
+	backend := newTwoRunBackend(a, b)
+	d, projectPath := startTwoRunDispatcher(t, backend, nil)
+	execA, execB := startTwoRuns(t, d, backend, projectPath, a, b)
+
+	if got, want := sortedRunningTaskIDs(d), []string{a, b}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetRunningTaskIDs() while both run = %v, want %v", got, want)
+	}
+
+	backend.finish(a, "")
+	waitForExecStatus(t, d.store, execA, "completed", 5*time.Second)
+	pollUntil(t, 5*time.Second, "GetRunningTaskIDs to give only "+b, func() bool {
+		return reflect.DeepEqual(d.GetRunningTaskIDs(), []string{b})
+	})
+
+	backend.finish(b, "")
+	waitForExecStatus(t, d.store, execB, "completed", 5*time.Second)
+	pollUntil(t, 5*time.Second, "GetRunningTaskIDs to give none", func() bool {
+		return len(d.GetRunningTaskIDs()) == 0
+	})
+}
+
+// TestDispatcher_TwoRuns_AdmissionPauseBlocksTheSecondStartAndKeepsTheFirst
+// pins GH-6843: with one run in flight the admission pause (each pause and
+// resume function) holds the start of a second run that could run beside it;
+// the run in flight goes on and ends; the second starts on the last resume.
+func TestDispatcher_TwoRuns_AdmissionPauseBlocksTheSecondStartAndKeepsTheFirst(t *testing.T) {
+	const a, b = "GH-9821", "GH-9822"
+	const owner = "self-upgrade"
+	backend := newTwoRunBackend(a, b)
+	d, projectPath := startTwoRunDispatcher(t, backend, nil)
+
+	execA := queueTwoRunTask(t, d, projectPath, a, "internal/alpha")
+	if got := backend.waitStart(t); got != a {
+		t.Fatalf("first call = %s, want %s", got, a)
+	}
+
+	d.PauseAdmission()
+	d.PauseAdmissionFor(owner)
+	execB := queueTwoRunTask(t, d, projectPath, b, "internal/beta")
+	backend.noStart(t, "admission is paused")
+	assertExecStatus(t, d.store, execB, "queued")
+	assertExecStatus(t, d.store, execA, "running")
+	if got := d.GetRunningTaskIDs(); !reflect.DeepEqual(got, []string{a}) {
+		t.Errorf("GetRunningTaskIDs() = %v, want [%s]: the run in flight goes on", got, a)
+	}
+
+	// One owner resumes; the other still holds the pause.
+	d.ResumeAdmissionFor(owner)
+	backend.noStart(t, "admission is still paused by the default owner")
+
+	backend.finish(a, "")
+	waitForExecStatus(t, d.store, execA, "completed", 5*time.Second)
+	backend.noStart(t, "admission is paused after the run in flight ended")
+	assertExecStatus(t, d.store, execB, "queued")
+
+	d.ResumeAdmission()
+	if got := backend.waitStart(t); got != b {
+		t.Fatalf("call after the resume = %s, want %s", got, b)
+	}
+	backend.finish(b, "")
+	waitForExecStatus(t, d.store, execB, "completed", 5*time.Second)
+}
+
+// TestDispatcher_TwoRuns_QueuedOrRunningCountAndStatus pins GH-6843:
+// QueuedOrRunningCount and GetWorkerStatus count both runs of a worker with
+// the limit 2 and the row that waits for a slot.
+func TestDispatcher_TwoRuns_QueuedOrRunningCountAndStatus(t *testing.T) {
+	const a, b, c = "GH-9831", "GH-9832", "GH-9833"
+	backend := newTwoRunBackend(a, b, c)
+	d, projectPath := startTwoRunDispatcher(t, backend, nil)
+	startTwoRuns(t, d, backend, projectPath, a, b)
+	execC := queueTwoRunTask(t, d, projectPath, c, "internal/gamma")
+	backend.noStart(t, "both slots are taken")
+
+	if got := d.QueuedOrRunningCount(projectPath); got != 3 {
+		t.Errorf("QueuedOrRunningCount = %d, want 3 (two running, one queued)", got)
+	}
+	st, ok := d.GetWorkerStatus()[projectPath]
+	if !ok {
+		t.Fatalf("GetWorkerStatus has no worker for %s", projectPath)
+	}
+	if !st.IsProcessing || st.CurrentTaskID != a || !reflect.DeepEqual(st.RunningTaskIDs, []string{a, b}) ||
+		st.QueuedCount != 1 || st.MaxRuns != 2 {
+		t.Errorf("status = %+v, want processing, current %s, running [%s %s], queued 1, max runs 2", st, a, a, b)
+	}
+
+	backend.finish(a, "")
+	if got := backend.waitStart(t); got != c {
+		t.Fatalf("call after %s ended = %s, want %s", a, got, c)
+	}
+	pollUntil(t, 5*time.Second, "the status to give the runs of "+b+" and "+c, func() bool {
+		st := d.GetWorkerStatus()[projectPath]
+		return st.CurrentTaskID == b && reflect.DeepEqual(st.RunningTaskIDs, []string{b, c}) && st.QueuedCount == 0
+	})
+	if got := d.QueuedOrRunningCount(projectPath); got != 2 {
+		t.Errorf("QueuedOrRunningCount = %d, want 2 (two running)", got)
+	}
+
+	backend.finish(b, "")
+	backend.finish(c, "")
+	waitForExecStatus(t, d.store, execC, "completed", 5*time.Second)
+	pollUntil(t, 5*time.Second, "QueuedOrRunningCount to reach 0", func() bool {
+		return d.QueuedOrRunningCount(projectPath) == 0
+	})
+}
+
+// TestDispatcher_TwoRuns_TwoRateLimitSignalsArmOnePause pins GH-6843: two
+// runs of one worker that end rate_limited close together arm the usage-limit
+// pause once (one timer, one alert) and release it once; the row waiting for
+// a slot starts only after the release.
+func TestDispatcher_TwoRuns_TwoRateLimitSignalsArmOnePause(t *testing.T) {
+	const a, b, c = "GH-9841", "GH-9842", "GH-9843"
+	const limitText = "You've hit your limit · resets 2pm (UTC)"
+	backend := newTwoRunBackend(a, b, c)
+	clock := newFakePauseClock(usageLimitTestNow)
+	d, projectPath := startTwoRunDispatcher(t, backend, clock)
+	alertSink := &usageLimitAlerts{}
+	d.runner.SetAlertProcessor(alertSink)
+
+	execA, execB := startTwoRuns(t, d, backend, projectPath, a, b)
+	execC := queueTwoRunTask(t, d, projectPath, c, "internal/gamma")
+	backend.noStart(t, "both slots are taken")
+
+	backend.finish(a, limitText)
+	backend.finish(b, limitText)
+	waitForExecStatus(t, d.store, execA, "rate_limited", 5*time.Second)
+	waitForExecStatus(t, d.store, execB, "rate_limited", 5*time.Second)
+
+	st := d.AdmissionStatus()
+	wantResume := time.Date(2026, 10, 26, 14, 5, 0, 0, time.UTC) // reset + RetryBuffer
+	if !st.Paused || !reflect.DeepEqual(st.Owners, []string{AdmissionPauseOwnerUsageLimit}) || !st.UsageLimitResumesAt.Equal(wantResume) {
+		t.Fatalf("status = %+v, want paused by [%s] until %v", st, AdmissionPauseOwnerUsageLimit, wantResume)
+	}
+	if got := alertSink.pauseEvents(); len(got) != 1 {
+		t.Errorf("usage_limit_pause alerts = %d, want 1", len(got))
+	}
+	clock.mu.Lock()
+	timers := len(clock.timers)
+	clock.mu.Unlock()
+	if timers != 1 {
+		t.Errorf("resume timers armed = %d, want 1", timers)
+	}
+	backend.noStart(t, "admission is paused by the usage limit")
+	assertExecStatus(t, d.store, execC, "queued")
+
+	clock.Advance(4*time.Hour + 5*time.Minute)
+	if d.IsAdmissionPaused() {
+		t.Fatal("admission still paused at reset + RetryBuffer")
+	}
+	clock.mu.Lock()
+	fired := 0
+	for _, tm := range clock.timers {
+		if tm.fired {
+			fired++
+		}
+	}
+	clock.mu.Unlock()
+	if fired != 1 {
+		t.Errorf("resume timers fired = %d, want 1", fired)
+	}
+
+	if got := backend.waitStart(t); got != c {
+		t.Fatalf("call after the release = %s, want %s", got, c)
+	}
+	backend.finish(c, "")
+	waitForExecStatus(t, d.store, execC, "completed", 5*time.Second)
+	if st := d.AdmissionStatus(); st.Paused || !st.UsageLimitResumesAt.IsZero() {
+		t.Errorf("status after the release = %+v, want cleared", st)
+	}
 }
