@@ -1395,6 +1395,16 @@
         "name": "Sudo",
         "aliases": [],
         "domain": "general"
+      },
+      "ticket-authoring": {
+        "name": "Ticket-Authoring",
+        "aliases": [],
+        "domain": "general"
+      },
+      "parallel-runs": {
+        "name": "Parallel-Runs",
+        "aliases": [],
+        "domain": "general"
       }
     },
     "tasks": {
@@ -3638,7 +3648,9 @@
           "https://github.com/qf-studio/pilot/pull/6840",
           "https://github.com/qf-studio/pilot/issues/6843",
           "https://github.com/qf-studio/pilot/pull/6844",
-          "https://github.com/qf-studio/pilot/issues/6841"
+          "https://github.com/qf-studio/pilot/issues/6841",
+          "https://github.com/qf-studio/pilot/pull/6846",
+          "https://github.com/qf-studio/pilot/pull/6848"
         ]
       }
     },
@@ -10162,6 +10174,32 @@
         ],
         "created": "2026-11-30",
         "last_validated": "2026-11-30"
+      },
+      "mem-361": {
+        "type": "pitfall",
+        "summary": "A ticket text that states what existing code does, with no read of that code path, makes the agent build on the statement (TASK-664, 2026-11-30): (1) the text of the collision function said a row with a task branch continues older work, but the lifecycle writes the branch of each ticket into that field (902 of 902 production rows), so the merged function refused each pair; (2) the text of the worker pool said the recovery of stale rows handles the row of a run that panicked, but that recovery skips each project with a live worker, and the new code keeps the worker alive. Before a ticket says 'X does Y' or 'the field F means M', open the writer of F and the guard of X, and for a field check its real values on a production database.",
+        "path": "memories/pitfalls/mem-361.md",
+        "confidence": 0.9,
+        "concepts": [
+          "dispatch",
+          "review",
+          "ticket-authoring"
+        ],
+        "created": "2026-12-01",
+        "last_validated": "2026-12-01"
+      },
+      "mem-362": {
+        "type": "learning",
+        "summary": "Test rows that are not shaped like production rows hide a rule that refuses each production row (TASK-664, 2026-11-30): the table test of the collision function built rows with an empty task branch and passed, while each production row carries its default branch. A read-only estimate over 60 days of production rows (a copy of the rules run against the box database, counts only) found 0 allowed pairs of 294 before any code used the function. For a function that classifies rows: build the test rows as the production writer builds them, and run the rule once over production data before the first caller ships.",
+        "path": "memories/learnings/mem-362.md",
+        "confidence": 0.9,
+        "concepts": [
+          "testing",
+          "dispatcher",
+          "parallel-runs"
+        ],
+        "created": "2026-12-01",
+        "last_validated": "2026-12-01"
       }
     }
   },
@@ -15844,7 +15882,8 @@
       "mem-330",
       "mem-331",
       "mem-336",
-      "mem-340"
+      "mem-340",
+      "mem-361"
     ],
     "dispatcher": [
       "alert-engine-counts-operator-cancels",
@@ -15873,7 +15912,8 @@
       "reconcile-timeout-counts-queue-wait",
       "stall-status-reused-as-hold-marker",
       "mem-270",
-      "get-latest-execution-by-task-id-is-a-like-lookup-without-project-scope"
+      "get-latest-execution-by-task-id-is-a-like-lookup-without-project-scope",
+      "mem-362"
     ],
     "docs-site-infra": [
       "mem-067"
@@ -16955,7 +16995,8 @@
       "mem-357",
       "mem-358",
       "TASK-663",
-      "TASK-664"
+      "TASK-664",
+      "mem-362"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17294,7 +17335,8 @@
       "mem-329",
       "mem-331",
       "mem-333",
-      "mem-352"
+      "mem-352",
+      "mem-361"
     ],
     "operations": [
       "ebs-volume-swap-runbook-xfs-nouuid-and-fstab-by-uuid",
@@ -17726,13 +17768,19 @@
     ],
     "sudo": [
       "mem-359"
+    ],
+    "ticket-authoring": [
+      "mem-361"
+    ],
+    "parallel-runs": [
+      "mem-362"
     ]
   },
-  "last_updated": "2026-11-30T15:37:16.676632+00:00",
+  "last_updated": "2026-12-01T02:06:24.489458+00:00",
   "stats": {
-    "total_nodes": 866,
+    "total_nodes": 870,
     "total_edges": 933,
-    "memory_count": 485
+    "memory_count": 487
   },
   "metadata": {
     "last_updated": null
