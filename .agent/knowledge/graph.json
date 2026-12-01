@@ -1405,6 +1405,21 @@
         "name": "Parallel-Runs",
         "aliases": [],
         "domain": "general"
+      },
+      "docs-sync": {
+        "name": "Docs-Sync",
+        "aliases": [],
+        "domain": "general"
+      },
+      "roadmap": {
+        "name": "Roadmap",
+        "aliases": [],
+        "domain": "general"
+      },
+      "route-report": {
+        "name": "Route-Report",
+        "aliases": [],
+        "domain": "general"
       }
     },
     "tasks": {
@@ -10202,6 +10217,45 @@
         ],
         "created": "2026-12-01",
         "last_validated": "2026-12-01"
+      },
+      "mem-363": {
+        "type": "pitfall",
+        "summary": "A ticket for a script change was held before a pull request (GH-6852, 2026-12-01) for two faults of its text: (1) its run met a test failure that its change could not cause, repaired that test, and the review before the pull request blocked the whole run because the ticket put tests out of scope; no time was left for a fix round. (2) Three acceptance lines used bash -n and grep -c; the evidence allowlist takes go build and go test only, so they landed in Not verified. For each ticket: say what the agent does when a test fails for a reason outside its change (name the test and its output in the PR body, do not change it, finish the change), and write a check that is not a go command as a plain statement about the diff (the diff has exactly these files).",
+        "path": "memories/pitfalls/mem-363.md",
+        "confidence": 0.9,
+        "concepts": [
+          "ticket-authoring",
+          "dispatch",
+          "review"
+        ],
+        "created": "2026-12-01",
+        "last_validated": "2026-12-01"
+      },
+      "mem-364": {
+        "type": "learning",
+        "summary": "After each state change of a task, update EACH document that shows that state: the task document, the README row, the README version line AND the roadmap of the program in .agent/system/ (for TASK-664 the throughput roadmap: its As of line and its milestone row). On 2026-12-01 the session wrote the window start into the task document and the README and left the throughput roadmap on 'needs the founder's word'; the founder read the roadmap and saw an item that waited for him. Before a report says 'nothing waits for you', grep .agent/system/*roadmap*.md for the task ID and for the words wait and founder.",
+        "path": "memories/learnings/mem-364.md",
+        "confidence": 0.9,
+        "concepts": [
+          "docs-sync",
+          "roadmap",
+          "route-report"
+        ],
+        "created": "2026-12-01",
+        "last_validated": "2026-12-01"
+      },
+      "mem-365": {
+        "type": "pitfall",
+        "summary": "A test of the two-run project worker that wants a fixed order of two starts is wrong when the two rows can run side by side (GH-6854, 2026-12-01): processQueue hands each run to startRun, which is its own goroutine, so the two backend calls arrive in each order; on a loaded host the second row came first. Read two side-by-side starts as a set. A fixed order is right only when the second start needs an event of the first run (a shared directory, a freed slot, a later queue call).",
+        "path": "memories/pitfalls/mem-365.md",
+        "confidence": 0.9,
+        "concepts": [
+          "testing",
+          "dispatcher",
+          "parallel-runs"
+        ],
+        "created": "2026-12-01",
+        "last_validated": "2026-12-01"
       }
     }
   },
@@ -15885,7 +15939,8 @@
       "mem-331",
       "mem-336",
       "mem-340",
-      "mem-361"
+      "mem-361",
+      "mem-363"
     ],
     "dispatcher": [
       "alert-engine-counts-operator-cancels",
@@ -15915,7 +15970,8 @@
       "stall-status-reused-as-hold-marker",
       "mem-270",
       "get-latest-execution-by-task-id-is-a-like-lookup-without-project-scope",
-      "mem-362"
+      "mem-362",
+      "mem-365"
     ],
     "docs-site-infra": [
       "mem-067"
@@ -16998,7 +17054,8 @@
       "mem-358",
       "TASK-663",
       "TASK-664",
-      "mem-362"
+      "mem-362",
+      "mem-365"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17338,7 +17395,8 @@
       "mem-331",
       "mem-333",
       "mem-352",
-      "mem-361"
+      "mem-361",
+      "mem-363"
     ],
     "operations": [
       "ebs-volume-swap-runbook-xfs-nouuid-and-fstab-by-uuid",
@@ -17772,17 +17830,28 @@
       "mem-359"
     ],
     "ticket-authoring": [
-      "mem-361"
+      "mem-361",
+      "mem-363"
     ],
     "parallel-runs": [
-      "mem-362"
+      "mem-362",
+      "mem-365"
+    ],
+    "docs-sync": [
+      "mem-364"
+    ],
+    "roadmap": [
+      "mem-364"
+    ],
+    "route-report": [
+      "mem-364"
     ]
   },
-  "last_updated": "2026-12-01T02:06:24.489458+00:00",
+  "last_updated": "2026-12-01T12:09:35.900313+00:00",
   "stats": {
-    "total_nodes": 870,
+    "total_nodes": 876,
     "total_edges": 933,
-    "memory_count": 487
+    "memory_count": 490
   },
   "metadata": {
     "last_updated": null
