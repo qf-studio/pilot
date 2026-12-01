@@ -563,7 +563,9 @@ func (b *AnthropicBackend) Execute(ctx context.Context, opts ExecuteOptions) (*B
 
 	model := opts.Model
 	if model == "" {
-		model = b.config.ResolveModel("claude-opus-4-6")
+		// GH-5505: fall back to the same Sonnet default the runner routes to;
+		// the retired "claude-opus-4-6" literal used to be sent to the API.
+		model = b.config.ResolveModel(DefaultSonnetModel)
 	}
 
 	cwd := opts.ProjectPath

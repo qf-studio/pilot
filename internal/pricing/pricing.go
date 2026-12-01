@@ -78,12 +78,12 @@ var table = []entry{
 	{contains: []string{"sonnet-5"}, rates: rates{input: 2.00, output: 10.00, cacheRead: 0.20}},
 	// Legacy Opus 4.1/4.0.
 	{contains: []string{"opus-4-1", "opus-4-0"}, exact: []string{"claude-opus-4"}, rates: rates{input: 15.00, output: 75.00}},
-	// Opus 4.6/4.5.
+	// Opus tier: the remaining legacy Opus 4.x ids and any other opus.
 	{contains: []string{"opus"}, rates: rates{input: 5.00, output: 25.00}},
 	// Claude Haiku 5.5, prompts up to 100K tokens; the $0.50/$2.50 tier
 	// beyond is not modelled. Before the generic haiku row.
 	{contains: []string{"haiku-5-5"}, rates: rates{input: 0.10, output: 0.50}},
-	// Haiku 4.5.
+	// Haiku tier: legacy Haiku ids and any other haiku.
 	{contains: []string{"haiku"}, rates: rates{input: 1.00, output: 5.00}},
 	// Qwen3-Coder-Plus (International, 0-32K).
 	{contains: []string{"480b", "plus"}, also: "qwen", rates: rates{input: 1.00, output: 5.00}},

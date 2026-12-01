@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -275,5 +276,70 @@ func TestAnthropicBackend_NoAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key") {
 		t.Errorf("error = %q, want API key mention", err.Error())
+	}
+}
+
+// --- Default model (GH-5505) ---
+
+// TestAnthropicBackend_EmptyModelResolvesToSonnetDefault pins that Execute with
+// no model in its options sends DefaultSonnetModel, not the retired
+// claude-opus-4-6 literal, and that BackendConfig.DefaultModel still wins.
+func TestAnthropicBackend_EmptyModelResolvesToSonnetDefault(t *testing.T) {
+	tests := []struct {
+		name         string
+		defaultModel string
+		want         string
+	}{
+		{name: "no config default", defaultModel: "", want: DefaultSonnetModel},
+		{name: "config default overrides", defaultModel: "custom-model", want: "custom-model"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotModels []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Model string `json:"model"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				gotModels = append(gotModels, body.Model)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, anthropicSSEStop())
+			}))
+			defer srv.Close()
+
+			b := newTestAnthropicBackend(t, srv.URL)
+			b.config.DefaultModel = tt.defaultModel
+
+			var initModel string
+			result, err := b.Execute(context.Background(), ExecuteOptions{
+				Prompt:      "test",
+				ProjectPath: t.TempDir(),
+				EventHandler: func(ev BackendEvent) {
+					if ev.Type == EventTypeInit {
+						initModel = ev.Model
+					}
+				},
+			})
+			if err != nil {
+				t.Fatalf("Execute error: %v", err)
+			}
+			if result.Model != tt.want {
+				t.Errorf("result.Model = %q, want %q", result.Model, tt.want)
+			}
+			if initModel != tt.want {
+				t.Errorf("init event model = %q, want %q", initModel, tt.want)
+			}
+			if len(gotModels) == 0 {
+				t.Fatal("no API request received")
+			}
+			for i, m := range gotModels {
+				if m != tt.want {
+					t.Errorf("request %d model = %q, want %q", i, m, tt.want)
+				}
+			}
+		})
 	}
 }
