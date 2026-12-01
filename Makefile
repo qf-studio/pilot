@@ -177,7 +177,7 @@ check-graph:
 
 # Run short tests (for pre-push gate)
 test-short:
-	go test -short -race ./...
+	go test -short -race -timeout 25m ./...
 
 # Changed-package test gate (GH-5926). The quality gate runner exports
 # PILOT_CHANGED_PACKAGES (space-separated import paths), PILOT_CHANGED_FULL (0|1)

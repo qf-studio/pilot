@@ -2,8 +2,10 @@
 # Pre-push validation gate for Pilot
 # Runs all checks before allowing a push: build, lint, test, secrets, integration
 #
-# Full gate: 224-287s measured (dominated by `go test -short -race ./...`;
-# see GH-4771 issue body for the per-step breakdown). Pushes whose diff
+# Full gate: about 15-20 minutes on a laptop (1148s measured 2026-12-01;
+# dominated by `go test -short -race -timeout 25m ./...`, which gives each
+# test package a limit of 25 minutes; GH-4771 has an older per-step
+# breakdown). Pushes whose diff
 # touches no *.go/go.mod/go.sum path (docs-only) take a fast path instead —
 # only check-secrets + check-graph run, target <10s. The pre-push
 # git hook (installed via install-hooks.sh) decides this using
@@ -203,7 +205,10 @@ echo ""
 
 # 3. TEST (short mode for speed)
 echo -e "${BLUE}[3/8] Test (short)${NC}"
-if ! run_check "go test -short" "go test -short -race ./..."; then
+# GH-6855: -timeout 25m per package. The executor package under the race
+# detector needs about 18 minutes on a loaded laptop, so the default 10m
+# failed a tag push with no assertion failure (test step measured 1094s).
+if ! run_check "go test -short" "go test -short -race -timeout 25m ./..."; then
     FAILURES=$((FAILURES + 1))
 fi
 echo ""
