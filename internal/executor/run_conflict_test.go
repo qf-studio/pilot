@@ -8,17 +8,23 @@ import (
 )
 
 // safeRunRow returns a row that can run beside a different ticket: GitHub,
-// no-decompose, its default branch pilot/<task ID> in TaskBranch as production
-// rows carry it, no other branch field, and a text that names one directory.
+// no-decompose, no branch fields, and a text that names one directory.
 func safeRunRow(taskID, dir string) *memory.Execution {
 	return &memory.Execution{
 		TaskID:            taskID,
-		TaskBranch:        "pilot/" + taskID,
 		TaskTitle:         "feat: change " + dir,
 		TaskDescription:   "Edit " + dir + "/file.go only.",
 		TaskSourceAdapter: "github",
 		TaskLabels:        []string{"pilot", NoDecomposeLabel},
 	}
+}
+
+// branchedRunRow returns safeRunRow with its default branch pilot/<task ID>
+// in TaskBranch, as each production row carries it (GH-6839).
+func branchedRunRow(taskID, dir string) *memory.Execution {
+	e := safeRunRow(taskID, dir)
+	e.TaskBranch = "pilot/" + taskID
+	return e
 }
 
 func TestConflictsWithRunning(t *testing.T) {
@@ -36,148 +42,148 @@ func TestConflictsWithRunning(t *testing.T) {
 	}{
 		{
 			name:      "no running row",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
 			running:   nil,
 			want:      false,
 		},
 		{
 			name:      "two tickets that can run together",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      false,
 		},
 		{
 			name:      "empty source counts as no other adapter",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskSourceAdapter = "" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskSourceAdapter = "" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      false,
 		},
 		{
 			name:      "missing candidate",
 			candidate: nil,
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictMissingRow,
 		},
 		{
 			name:      "missing running row",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
 			running:   []*memory.Execution{nil},
 			want:      true,
 			reason:    runConflictMissingRow,
 		},
 		{
 			name:      "same task ID runs already",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{safeRunRow("GH-1", "internal/beta")},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{branchedRunRow("GH-1", "internal/beta")},
 			want:      true,
 			reason:    runConflictSameTask,
 		},
 		{
 			name:      "candidate task ID is not GH-<number>",
-			candidate: safeRunRow("LIN-1", "internal/alpha"),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: branchedRunRow("LIN-1", "internal/alpha"),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictTaskIDForm,
 		},
 		{
 			name:      "running task ID is not GH-<number>",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{safeRunRow("GH-2-retry", "internal/beta")},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{branchedRunRow("GH-2-retry", "internal/beta")},
 			want:      true,
 			reason:    runConflictTaskIDForm,
 		},
 		{
 			name:      "candidate has no no-decompose label",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskLabels = []string{"pilot"} }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskLabels = []string{"pilot"} }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictMayDecompose,
 		},
 		{
 			name:      "running row has no no-decompose label",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskLabels = nil })},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskLabels = nil })},
 			want:      true,
 			reason:    runConflictMayDecompose,
 		},
 		{
 			name:      "candidate has the branch of a different ticket",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-9" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-9" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
 			name:      "running row has the branch of a different ticket",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-9" })},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskBranch = "pilot/GH-9" })},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
 			name:      "candidate has a continue-branch SHA",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.ContinueBranchSHA = "abc123" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.ContinueBranchSHA = "abc123" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
 			name:      "running row has a continue-branch SHA",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.ContinueBranchSHA = "abc123" })},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.ContinueBranchSHA = "abc123" })},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
 			name:      "candidate has an inherited head",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.InheritedHead = "def456" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.InheritedHead = "def456" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
 			name:      "running row has an inherited head",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.InheritedHead = "def456" })},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.InheritedHead = "def456" })},
 			want:      true,
 			reason:    runConflictContinuesBranch,
 		},
 		{
 			name:      "candidate source is not github",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskSourceAdapter = "linear" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskSourceAdapter = "linear" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictNonGitHubSource,
 		},
 		{
 			name:      "running source is not github",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskSourceAdapter = "gitlab" })},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskSourceAdapter = "gitlab" })},
 			want:      true,
 			reason:    runConflictNonGitHubSource,
 		},
 		{
 			name: "candidate text names no path",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) {
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) {
 				e.TaskTitle = "feat: make it faster"
 				e.TaskDescription = "Improve the speed of the worker."
 			}),
-			running: []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			running: []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:    true,
 			reason:  runConflictUnknownScope,
 		},
 		{
 			name:      "candidate text is empty",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskTitle, e.TaskDescription = "", "" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskTitle, e.TaskDescription = "", "" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictUnknownScope,
 		},
 		{
 			name:      "running text names no path",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running: []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) {
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running: []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) {
 				e.TaskTitle = "fix: flaky retry"
 				e.TaskDescription = "The retry is flaky."
 			})},
@@ -186,15 +192,15 @@ func TestConflictsWithRunning(t *testing.T) {
 		},
 		{
 			name:      "tickets name a common directory",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/alpha")},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/alpha")},
 			want:      true,
 			reason:    runConflictScopeOverlap,
 		},
 		{
 			name:      "candidate names a directory inside the running one",
-			candidate: safeRunRow("GH-1", "internal/alpha/sub"),
-			running: []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) {
+			candidate: branchedRunRow("GH-1", "internal/alpha/sub"),
+			running: []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) {
 				e.TaskDescription = "Rework internal/alpha/ as a whole."
 			})},
 			want:   true,
@@ -202,31 +208,31 @@ func TestConflictsWithRunning(t *testing.T) {
 		},
 		{
 			name: "running row names a directory inside the candidate one",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) {
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) {
 				e.TaskDescription = "Rework internal/alpha/ as a whole."
 			}),
-			running: []*memory.Execution{safeRunRow("GH-2", "internal/alpha/sub")},
+			running: []*memory.Execution{branchedRunRow("GH-2", "internal/alpha/sub")},
 			want:    true,
 			reason:  runConflictScopeOverlap,
 		},
 		{
 			name:      "both name a root config file",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskDescription += " Bump go.mod." }),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskDescription += " Tidy go.sum." })},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskDescription += " Bump go.mod." }),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskDescription += " Tidy go.sum." })},
 			want:      true,
 			reason:    runConflictScopeOverlap,
 		},
 		{
 			name:      "candidate depends on the running ticket",
-			candidate: with(safeRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskDescription += "\nDepends on: #2" }),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta")},
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskDescription += "\nDepends on: #2" }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
 			want:      true,
 			reason:    runConflictDependency,
 		},
 		{
 			name:      "running ticket depends on the candidate",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{with(safeRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskDescription += "\nBlocked by: #1" })},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskDescription += "\nBlocked by: #1" })},
 			want:      true,
 			reason:    runConflictDependency,
 		},
@@ -234,15 +240,15 @@ func TestConflictsWithRunning(t *testing.T) {
 			// GH-6835: the gap the review of PR 6833 found — only the running
 			// text names the dependency, and the scopes are apart.
 			name:      "running ticket names the candidate as a dependency, different directories",
-			candidate: safeRunRow("GH-10", "cmd/pilot"),
-			running:   []*memory.Execution{with(safeRunRow("GH-20", "internal/gateway"), func(e *memory.Execution) { e.TaskDescription += "\nDepends on: #10" })},
+			candidate: branchedRunRow("GH-10", "cmd/pilot"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-20", "internal/gateway"), func(e *memory.Execution) { e.TaskDescription += "\nDepends on: #10" })},
 			want:      true,
 			reason:    runConflictDependency,
 		},
 		{
 			name:      "second running row conflicts",
-			candidate: safeRunRow("GH-1", "internal/alpha"),
-			running:   []*memory.Execution{safeRunRow("GH-2", "internal/beta"), safeRunRow("GH-3", "internal/alpha")},
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta"), branchedRunRow("GH-3", "internal/alpha")},
 			want:      true,
 			reason:    runConflictScopeOverlap,
 		},
@@ -261,8 +267,8 @@ func TestConflictsWithRunning(t *testing.T) {
 // GH-6839: every production row records its branch, so the default branch
 // pilot/<task ID> of the row itself must not count as a continued branch.
 func TestConflictsWithRunning_DefaultBranchIsNoConflict(t *testing.T) {
-	candidate := safeRunRow("GH-1", "internal/alpha")
-	running := safeRunRow("GH-2", "internal/beta")
+	candidate := branchedRunRow("GH-1", "internal/alpha")
+	running := branchedRunRow("GH-2", "internal/beta")
 	if candidate.TaskBranch != "pilot/GH-1" || running.TaskBranch != "pilot/GH-2" {
 		t.Fatalf("rows lack their default branch: %q, %q", candidate.TaskBranch, running.TaskBranch)
 	}
@@ -271,13 +277,13 @@ func TestConflictsWithRunning_DefaultBranchIsNoConflict(t *testing.T) {
 	}
 
 	// A child of a decomposed ticket works on the branch of its parent.
-	borrowed := safeRunRow("GH-1", "internal/alpha")
+	borrowed := branchedRunRow("GH-1", "internal/alpha")
 	borrowed.TaskBranch = "pilot/GH-100"
 	if got, reason := conflictsWithRunning(borrowed, []*memory.Execution{running}); !got || reason != runConflictContinuesBranch {
 		t.Errorf("candidate on a different ticket's branch: conflictsWithRunning() = (%v, %q), want (true, %q)", got, reason, runConflictContinuesBranch)
 	}
 
-	borrowedRunning := safeRunRow("GH-2", "internal/beta")
+	borrowedRunning := branchedRunRow("GH-2", "internal/beta")
 	borrowedRunning.TaskBranch = "pilot/GH-100"
 	if got, reason := conflictsWithRunning(candidate, []*memory.Execution{borrowedRunning}); !got || reason != runConflictContinuesBranch {
 		t.Errorf("running row on a different ticket's branch: conflictsWithRunning() = (%v, %q), want (true, %q)", got, reason, runConflictContinuesBranch)
