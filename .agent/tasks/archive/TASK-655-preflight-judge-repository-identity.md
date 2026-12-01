@@ -1,6 +1,6 @@
 # TASK-655: Pre-flight judge — the judge knows the repository it works for, and a link to that repository is never "external"
 
-**Status**: ✅ **J1 MERGED 2026-11-18 04:44Z (PR#6483); no run-it review yet.** Dispatched 2026-11-17 ~20:20Z → [pilot#6456](https://github.com/qf-studio/pilot/issues/6456) (`pilot` + `no-decompose`)
+**Status**: ✅ **DONE 2026-12-01 13:45Z — archived.** The review after the merge of PR#6483 is posted (12-01, https://github.com/qf-studio/pilot/pull/6483#issuecomment-7312866160): the package tests pass, two mutations each fail the intended test, no defect. Box log, read 12-01 13:40Z: no out-of-scope verdict from 11-18 05:00Z (before: 11-03, 11-16, 11-17); the override line has a count of 0, so the repository context in the prompt was sufficient. One note, no ticket: the override reads `github.com` links only. Before: ✅ **J1 MERGED 2026-11-18 04:44Z (PR#6483); no run-it review yet.** Dispatched 2026-11-17 ~20:20Z → [pilot#6456](https://github.com/qf-studio/pilot/issues/6456) (`pilot` + `no-decompose`)
 **Created**: 2026-11-17
 **Assignee**: Pilot
 
@@ -131,8 +131,8 @@ go test -race -count=1 ./cmd/pilot/ -run 'PreFlight|OwnRepoLinks'
 
 ## Done
 
-- [ ] J1 merged.
-- [ ] The next daemon-filed review issue with links to its own repository is not declined as out of scope.
+- [x] J1 merged.
+- [x] No issue is declined as out of scope from 11-18 05:00Z to 12-01 13:40Z (box log). Tickets with the `autopilot-fix` label and footer do not go to the judge.
 
 ---
 

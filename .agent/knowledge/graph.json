@@ -3430,9 +3430,9 @@
         ]
       },
       "TASK-654": {
-        "path": ".agent/tasks/TASK-654-lane-starvation-alert-noise.md",
+        "path": ".agent/tasks/archive/TASK-654-lane-starvation-alert-noise.md",
         "title": "Lane starvation alert \u2014 count only what the poller would pick, name the issues, one cooldown per lane",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "deployment",
           "testing",
@@ -3444,9 +3444,9 @@
         ]
       },
       "TASK-655": {
-        "path": ".agent/tasks/TASK-655-preflight-judge-repository-identity.md",
+        "path": ".agent/tasks/archive/TASK-655-preflight-judge-repository-identity.md",
         "title": "Pre-flight judge \u2014 the judge knows the repository it works for, and a link to that repository is never \"external\"",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "deployment",
