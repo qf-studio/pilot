@@ -57,7 +57,18 @@ type CIMonitor struct {
 	// already written (GH-6327), so a PR waiting or held on a dead run logs one
 	// Warn per head, not one per poll.
 	noChecksWarned map[string]bool
-	mu             sync.RWMutex
+	// mismatchFirstSeen holds, per SHA, when checkRequiredChecks first saw a
+	// required-check mismatch (GH-6862). A summary job with needs: on every
+	// other job gets its check-run some seconds after the last job completes,
+	// so the verdict waits mismatchGrace from that first sight.
+	mismatchFirstSeen map[string]time.Time
+	mu                sync.RWMutex
+
+	// mismatchGrace is how long a required-check mismatch stays CIPending
+	// before it becomes CIConfigMismatch (GH-6862). Zero fails at once.
+	mismatchGrace time.Duration
+	// now is the clock of the mismatch wait; time.Now outside tests.
+	now func() time.Time
 
 	// everSeenCheckRuns records whether this repository has produced ANY
 	// check-run, for ANY SHA, during this monitor's lifetime (GH-5233). It's
@@ -167,6 +178,10 @@ func NewCIMonitor(ghClient *github.Client, owner, repo string, cfg *Config) *CIM
 		discoveredChecks: make(map[string][]string),
 		discoveryStart:   make(map[string]time.Time),
 		log:              startupLog,
+
+		mismatchFirstSeen: make(map[string]time.Time),
+		mismatchGrace:     ciChecks.DiscoveryGracePeriod,
+		now:               time.Now,
 	}
 }
 
@@ -332,7 +347,7 @@ func (m *CIMonitor) checkStatus(ctx context.Context, sha string, skipGrace bool)
 	// list scopes status to exactly those checks, sidestepping that class of
 	// false positive without requiring every such workflow to be Exclude-d.
 	if len(m.requiredChecks) > 0 {
-		return m.checkRequiredChecks(checkRuns), nil
+		return m.checkRequiredChecks(sha, checkRuns), nil
 	}
 
 	// Auto mode: use discovered checks with exclusions and grace period
@@ -361,7 +376,12 @@ func (m *CIMonitor) checkStatus(ctx context.Context, sha string, skipGrace bool)
 // never post" (auth-service/studio-sdk's RCA: 18 release-train scopes stuck
 // or parked, one 11 days without a release) and fail loudly instead of
 // silently returning CIPending.
-func (m *CIMonitor) checkRequiredChecks(checkRuns *github.CheckRunsResponse) CIStatus {
+//
+// GH-6862: the mismatch verdict waits mismatchGrace from the first poll that
+// saw the mismatch on sha — a summary job that GitHub creates late must not
+// fail a green pull request. Any poll without a mismatch drops the record, so
+// a mismatch that comes back starts a new wait.
+func (m *CIMonitor) checkRequiredChecks(sha string, checkRuns *github.CheckRunsResponse) CIStatus {
 	requiredStatus := make(map[string]CIStatus)
 	for _, name := range m.requiredChecks {
 		requiredStatus[name] = CIPending
@@ -389,24 +409,62 @@ func (m *CIMonitor) checkRequiredChecks(checkRuns *github.CheckRunsResponse) CIS
 			"required_checks", m.requiredChecks,
 			"failed_unlisted_checks", unlisted,
 		)
+		m.clearMismatch(sha)
 		return CIFailure
 	}
 
 	if status != CIPending {
+		m.clearMismatch(sha)
 		return status
 	}
 
-	if missing, discovered, mismatched := m.requiredCheckMismatch(checkRuns); mismatched {
-		m.log.Warn("required-checks config mismatch: required check(s) never posted on this SHA and every discovered check-run has already completed — this required_checks/ci_checks.required allowlist can never be satisfied on this repo (GH-4646)",
-			"owner", m.owner,
-			"repo", m.repo,
-			"missing_required_checks", missing,
-			"discovered_checks", discovered,
-		)
-		return CIConfigMismatch
+	missing, discovered, mismatched := m.requiredCheckMismatch(checkRuns)
+	if !mismatched {
+		m.clearMismatch(sha)
+		return status
 	}
 
-	return status
+	if m.mismatchGrace > 0 {
+		now := m.now()
+		m.mu.Lock()
+		firstSeen, seen := m.mismatchFirstSeen[sha]
+		if !seen {
+			if m.mismatchFirstSeen == nil {
+				m.mismatchFirstSeen = make(map[string]time.Time)
+			}
+			m.mismatchFirstSeen[sha] = now
+			firstSeen = now
+		}
+		m.mu.Unlock()
+
+		if waited := now.Sub(firstSeen); waited < m.mismatchGrace {
+			if !seen {
+				m.log.Info("required check(s) not posted on this SHA yet though every discovered check-run has completed — waiting before the config mismatch verdict (GH-6862)",
+					"owner", m.owner,
+					"repo", m.repo,
+					"sha", ShortSHA(sha),
+					"missing_required_checks", missing,
+					"wait_left", m.mismatchGrace-waited,
+				)
+			}
+			return CIPending
+		}
+	}
+
+	m.log.Warn("required-checks config mismatch: required check(s) never posted on this SHA and every discovered check-run has already completed — this required_checks/ci_checks.required allowlist can never be satisfied on this repo (GH-4646)",
+		"owner", m.owner,
+		"repo", m.repo,
+		"missing_required_checks", missing,
+		"discovered_checks", discovered,
+	)
+	return CIConfigMismatch
+}
+
+// clearMismatch drops the mismatch record of sha (GH-6862).
+func (m *CIMonitor) clearMismatch(sha string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.mismatchFirstSeen, sha)
 }
 
 // failedUnlistedChecks returns the names of check-runs on the SHA that are
@@ -1370,4 +1428,5 @@ func (m *CIMonitor) ClearDiscovery(sha string) {
 	delete(m.discoveredChecks, sha)
 	delete(m.discoveryStart, sha)
 	delete(m.noChecksWarned, sha)
+	delete(m.mismatchFirstSeen, sha)
 }

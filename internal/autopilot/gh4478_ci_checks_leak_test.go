@@ -60,6 +60,7 @@ func TestCIMonitor_MismatchedGlobalRequiredChecks_GH4478(t *testing.T) {
 	cfg.RequiredChecks = []string{"test", "lint"}
 
 	monitor := NewCIMonitor(ghClient, "qf-studio", "pointer", cfg)
+	monitor.mismatchGrace = 0 // GH-6862: the verdict at the first call
 
 	status, err := monitor.CheckCI(context.Background(), "f671620")
 	if err != nil {
@@ -146,6 +147,7 @@ func TestController_ProjectCIChecksOverride_GH4478(t *testing.T) {
 
 	t.Run("without override: fails loudly instead of hanging at waiting_ci (GH-4646)", func(t *testing.T) {
 		c := NewController(cfg, ghClient, nil, "qf-studio", "pointer")
+		c.ciMonitor.mismatchGrace = 0 // GH-6862: the verdict at the first poll
 		newPointerControllerState(c)
 
 		ctx := context.Background()

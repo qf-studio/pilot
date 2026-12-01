@@ -89,8 +89,9 @@ func TestCIMonitor_CheckRequiredChecks_MismatchClassification(t *testing.T) {
 			cfg := DefaultConfig()
 			cfg.RequiredChecks = tt.required
 			m := NewCIMonitor(github.NewClientWithBaseURL(testutil.FakeGitHubToken, "http://127.0.0.1:0"), "owner", "repo", cfg)
+			m.mismatchGrace = 0 // GH-6862: the verdict at the first call
 
-			status := m.checkRequiredChecks(&github.CheckRunsResponse{
+			status := m.checkRequiredChecks("abc123", &github.CheckRunsResponse{
 				TotalCount: len(tt.checkRuns),
 				CheckRuns:  tt.checkRuns,
 			})
@@ -137,6 +138,7 @@ func TestHandlePostMergeCI_ConfigMismatch_FailsLoudlyWithoutFixCascade(t *testin
 	cfg.RequiredChecks = []string{"build", "lint"}
 
 	c := NewController(cfg, ghClient, nil, "owner", "repo")
+	c.ciMonitor.mismatchGrace = 0 // GH-6862: the verdict at the first poll
 
 	prState := &PRState{
 		PRNumber:             9,
