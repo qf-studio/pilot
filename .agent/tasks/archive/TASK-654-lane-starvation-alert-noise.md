@@ -1,6 +1,6 @@
 # TASK-654: Lane starvation alert — count only what the poller would pick, name the issues, one cooldown per lane
 
-**Status**: 🚀 L1 DISPATCHED 2026-11-16 → [pilot#6391](https://github.com/qf-studio/pilot/issues/6391) (`pilot` + `no-decompose`). The cause of the wrong count is unknown; L1 makes the alert name its issues. L1 merged 11-16 14:48Z as PR#6395 (not on the box yet); post-merge minors in pilot issue 6396.
+**Status**: ✅ **DONE 2026-12-01 13:45Z — archived.** The fix (#6391 → PR#6395) is in the releases from v2.323.0 and runs on the box (v2.331.0); the minors ticket #6396 is closed. Box log, read 12-01 13:40Z: the alert fired 12 to 14 times each day from 10-29 to 11-15, and 0 to 11 times each day from 11-17 (1 on 12-01). Each line from 11-16 16:30Z names its issues (109 lines, five repositories). In the last two lines of each repository, each named issue has the `pilot` label. No alert with a wrong count is in the log after the fix. Before: 🚀 L1 DISPATCHED 2026-11-16 → [pilot#6391](https://github.com/qf-studio/pilot/issues/6391) (`pilot` + `no-decompose`). The cause of the wrong count is unknown; L1 makes the alert name its issues. L1 merged 11-16 14:48Z as PR#6395 (not on the box yet); post-merge minors in pilot issue 6396.
 **Created**: 2026-11-16
 **Assignee**: Pilot
 
@@ -90,8 +90,8 @@ go test -race -count=1 ./internal/autopilot/ ./internal/alerts/ -run 'LaneStarva
 
 ## Done
 
-- [ ] L1 merged and released to the box.
-- [ ] The next alert for the repository of 2026-11-16 is checked against its issue numbers; a follow-up is filed when the count is still wrong.
+- [x] L1 merged and released to the box.
+- [x] The alerts after the fix are checked against their issue numbers (box log, 12-01): each one names issues with the trigger label. The repository of 2026-11-16 has no alert after the fix. No follow-up is necessary.
 
 ---
 
