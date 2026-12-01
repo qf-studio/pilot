@@ -3542,9 +3542,9 @@
         ]
       },
       "TASK-661": {
-        "path": ".agent/tasks/TASK-661-first-run-commands-know-plane-and-agent-user.md",
+        "path": ".agent/tasks/archive/TASK-661-first-run-commands-know-plane-and-agent-user.md",
         "title": "First-run commands \u2014 the Telegram check stops its own conflict, and `pilot onboard`, `pilot doctor` and the config check know Plane and the agent user option",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "deployment",
           "testing",
@@ -3636,7 +3636,9 @@
           "https://github.com/qf-studio/pilot/pull/6837",
           "https://github.com/qf-studio/pilot/issues/6839",
           "https://github.com/qf-studio/pilot/pull/6840",
-          "https://github.com/qf-studio/pilot/issues/6843"
+          "https://github.com/qf-studio/pilot/issues/6843",
+          "https://github.com/qf-studio/pilot/pull/6844",
+          "https://github.com/qf-studio/pilot/issues/6841"
         ]
       }
     },
