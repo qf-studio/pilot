@@ -8689,4 +8689,29 @@ func TestProcessQueue_TwoSlots_PanicFreesTheSlot(t *testing.T) {
 	if running := worker.running.snapshot(); len(running) != 0 {
 		t.Errorf("running set = %v after processQueue, want empty", running)
 	}
+
+	// GH-6841: the worker survived the panic and stays registered, yet the
+	// stale-running reap must take the panicked row. A running row of the
+	// same project that did not panic is still left to the live worker.
+	const other = "GH-9763"
+	if err := store.SaveExecution(&memory.Execution{
+		ID: "exec-" + other, TaskID: other, ProjectPath: worker.projectPath, Status: "running",
+	}); err != nil {
+		t.Fatalf("SaveExecution(%s): %v", other, err)
+	}
+	stubBootPRChecks(t)
+	dispatcher := NewDispatcher(store, worker.runner, &DispatcherConfig{
+		StaleRunningThreshold: 0,
+		StaleQueuedThreshold:  0,
+		StaleRecoveryInterval: time.Hour,
+	})
+	dispatcher.mu.Lock()
+	dispatcher.workers[worker.projectPath] = worker
+	dispatcher.mu.Unlock()
+
+	if n := dispatcher.recoverStaleRunningTasks(); n != 1 {
+		t.Errorf("recoverStaleRunningTasks reset %d rows, want 1", n)
+	}
+	assertExecStatus(t, store, "exec-"+a, "stalled")
+	assertExecStatus(t, store, "exec-"+other, "running")
 }
