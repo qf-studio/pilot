@@ -380,7 +380,7 @@ func (m *CIMonitor) checkStatus(ctx context.Context, sha string, skipGrace bool)
 // GH-6862: the mismatch verdict waits mismatchGrace from the first poll that
 // saw the mismatch on sha — a summary job that GitHub creates late must not
 // fail a green pull request. Any poll without a mismatch drops the record, so
-// a mismatch that comes back starts a new wait.
+// a mismatch that comes back starts a new wait; the verdict drops it too.
 func (m *CIMonitor) checkRequiredChecks(sha string, checkRuns *github.CheckRunsResponse) CIStatus {
 	requiredStatus := make(map[string]CIStatus)
 	for _, name := range m.requiredChecks {
@@ -454,9 +454,13 @@ func (m *CIMonitor) checkRequiredChecks(sha string, checkRuns *github.CheckRunsR
 	m.log.Warn("required-checks config mismatch: required check(s) never posted on this SHA and every discovered check-run has already completed — this required_checks/ci_checks.required allowlist can never be satisfied on this repo (GH-4646)",
 		"owner", m.owner,
 		"repo", m.repo,
+		"sha", ShortSHA(sha),
 		"missing_required_checks", missing,
 		"discovered_checks", discovered,
 	)
+	// GH-6868: the verdict ends the wait on sha — drop its record here, so a
+	// failed head whose PR never reaches ClearDiscovery leaves no entry behind.
+	m.clearMismatch(sha)
 	return CIConfigMismatch
 }
 
