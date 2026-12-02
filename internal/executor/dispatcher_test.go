@@ -9177,3 +9177,53 @@ func TestDispatcher_TwoRuns_TwoRateLimitSignalsArmOnePause(t *testing.T) {
 		t.Errorf("status after the release = %+v, want cleared", st)
 	}
 }
+
+// TestDispatcher_IdenticalFailureStreak_GateTimeoutIsNotCounted pins GH-6889:
+// two prior failures with the same quality gate time-limit text form no
+// identical-failure streak (a loaded host, not the code), while two prior
+// failures with the same "exited with code 1" text still do.
+func TestDispatcher_IdenticalFailureStreak_GateTimeoutIsNotCounted(t *testing.T) {
+	tests := []struct {
+		name       string
+		errText    string
+		wantStreak bool
+	}{
+		{
+			name:       "gate time limit",
+			errText:    "quality gates failed after 2 auto-retries\n\n- gate `test`: `make test-changed` timed out after 10m0s (time limit of the gate: not a code failure)",
+			wantStreak: false,
+		},
+		{
+			name:       "gate exit code 1",
+			errText:    "quality gates failed after 2 auto-retries\n\n- gate `test`: `make test-changed` exited with code 1",
+			wantStreak: true,
+		},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, cleanup := setupTestStore(t)
+			defer cleanup()
+			dispatcher := NewDispatcher(store, NewRunner(), nil)
+			task := &Task{ID: fmt.Sprintf("GH-6889-%d", i), ProjectPath: "/project-6889", Title: "gate time limit"}
+
+			lifecycle := NewExecutionLifecycle(store)
+			for gen := 0; gen < consecutiveIdenticalFailureThreshold; gen++ {
+				execID, err := lifecycle.Begin(task, ExecStatusRunning, gen)
+				if err != nil {
+					t.Fatalf("Begin gen%d: %v", gen, err)
+				}
+				if err := store.UpdateExecutionStatus(execID, "failed", tt.errText); err != nil {
+					t.Fatalf("mark gen%d failed: %v", gen, err)
+				}
+			}
+
+			streak, _ := dispatcher.priorClaimsHadIdenticalFailureStreak(task.ID, task.ProjectPath)
+			if streak != tt.wantStreak {
+				t.Errorf("streak = %v, want %v", streak, tt.wantStreak)
+			}
+			if got := isGateTimeoutFailure(tt.errText); got == tt.wantStreak {
+				t.Errorf("isGateTimeoutFailure = %v for %q", got, tt.errText)
+			}
+		})
+	}
+}

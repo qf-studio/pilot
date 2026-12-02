@@ -2,7 +2,12 @@ package executor
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/qf-studio/pilot/internal/quality"
 )
 
 // mockQualityChecker implements QualityChecker for testing
@@ -126,5 +131,54 @@ func TestQualityOutcomeFields(t *testing.T) {
 	}
 	if outcome.Attempt != 1 {
 		t.Errorf("Expected Attempt to be 1, got %d", outcome.Attempt)
+	}
+}
+
+// TestQualityGateTimeoutSummarySaysTimedOut pins GH-6889: a gate killed at its
+// time limit says "timed out after LIMIT", not "exited with code -1"; a failed
+// test and a missing runner keep their lines.
+func TestQualityGateTimeoutSummarySaysTimedOut(t *testing.T) {
+	timeoutErr := fmt.Errorf("%w: after %s", quality.ErrGateTimeout, 10*time.Minute).Error()
+	tests := []struct {
+		name    string
+		gate    QualityGateDetail
+		want    string
+		notWant string
+	}{
+		{
+			name:    "time limit",
+			gate:    QualityGateDetail{Name: "test", Command: "make test-changed", ExitCode: -1, Error: timeoutErr},
+			want:    "- gate `test`: `make test-changed` timed out after 10m0s (time limit of the gate: not a code failure)",
+			notWant: "exited with code -1",
+		},
+		{
+			name:    "time limit without a duration",
+			gate:    QualityGateDetail{Name: "test", Command: "make test-changed", ExitCode: -1, Error: quality.ErrGateTimeout.Error()},
+			want:    "- gate `test`: `make test-changed` timed out",
+			notWant: "exited with code -1",
+		},
+		{
+			name:    "failed test",
+			gate:    QualityGateDetail{Name: "test", Command: "go test ./...", ExitCode: 1, Error: "exit status 1"},
+			want:    "- gate `test`: `go test ./...` exited with code 1",
+			notWant: "timed out",
+		},
+		{
+			name:    "missing runner",
+			gate:    QualityGateDetail{Name: "lint", Command: "make lint", ExitCode: 127, RunnerMissing: true},
+			want:    "- gate `lint`: `make lint` exited with code 127 (command not found or make target absent: not a code failure)",
+			notWant: "timed out",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := qualityGateFailureSummary(&QualityOutcome{GateDetails: []QualityGateDetail{tt.gate}})
+			if got != tt.want {
+				t.Errorf("summary = %q, want %q", got, tt.want)
+			}
+			if strings.Contains(got, tt.notWant) {
+				t.Errorf("summary %q holds %q", got, tt.notWant)
+			}
+		})
 	}
 }

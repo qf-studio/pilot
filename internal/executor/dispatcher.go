@@ -2003,6 +2003,22 @@ func (d *Dispatcher) priorClaimWasDeterministicFailure(taskID, projectPath strin
 	return true, exec.Error
 }
 
+// isGateTimeoutFailure reports whether a failure text names a quality gate
+// that its time limit killed: a gate line of qualityGateFailureSummary
+// ("- gate `test`: `make test-changed` timed out after 10m0s ...") holds
+// "timed out". GH-6889: a loaded host repeats the same time-limit text on each
+// run though no code failed, so such a failure must not form an
+// identical-failure streak; the ordinary retry limit still applies.
+func isGateTimeoutFailure(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "- gate `") && strings.Contains(line, "timed out") {
+			return true
+		}
+	}
+	return false
+}
+
 // priorClaimsHadIdenticalFailureStreak reports whether the most recent
 // consecutiveIdenticalFailureThreshold executions recorded for (taskID,
 // projectPath) all have status "failed" and share the exact same, non-empty
@@ -2014,7 +2030,8 @@ func (d *Dispatcher) priorClaimWasDeterministicFailure(taskID, projectPath strin
 // the retry changed nothing about the outcome, so granting a third
 // generation is unlikely to behave differently either. Errors (or fewer than
 // threshold rows) are treated as "no streak" — the caller falls through to
-// the ordinary backoff/hard-cap path, which is the safe default.
+// the ordinary backoff/hard-cap path, which is the safe default. A quality
+// gate time-limit failure (isGateTimeoutFailure) never counts (GH-6889).
 func (d *Dispatcher) priorClaimsHadIdenticalFailureStreak(taskID, projectPath string) (bool, string) {
 	execs, err := d.store.ListExecutionsForTask(taskID, projectPath)
 	if err != nil || len(execs) < consecutiveIdenticalFailureThreshold {
@@ -2022,7 +2039,7 @@ func (d *Dispatcher) priorClaimsHadIdenticalFailureStreak(taskID, projectPath st
 	}
 	recent := execs[:consecutiveIdenticalFailureThreshold]
 	firstErr := recent[0].Error
-	if firstErr == "" {
+	if firstErr == "" || isGateTimeoutFailure(firstErr) {
 		return false, ""
 	}
 	for _, exec := range recent {
