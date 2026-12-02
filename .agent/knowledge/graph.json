@@ -3703,9 +3703,9 @@
         ]
       },
       "TASK-667": {
-        "path": ".agent/tasks/TASK-667-dashboard-history-outcome-label.md",
+        "path": ".agent/tasks/archive/TASK-667-dashboard-history-outcome-label.md",
         "title": "Dashboard history \u2014 a failed, stalled or held row shows its outcome, not the word \"running\"",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "testing",
