@@ -1,6 +1,6 @@
 # TASK-667: Dashboard history — a failed, stalled or held row shows its outcome, not the word "running"
 
-**Status**: ✅ **12-02 10:45Z: the ticket merged (#6881 → PR#6882, 10:43Z, `d85ad89c3`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6882#issuecomment-7342934353): the package tests pass, three mutations each fail the intended test, no defect.** One note: a run that failed in CI showed `ci_failed` and shows `failed` now; the meter keeps the CI step. Open: a release (v2.331.2 does not hold it), then a look at a failed row on the box dashboard. Before: 🚀 **The ticket is DISPATCHED 2026-12-02 10:15Z → [pilot#6881](https://github.com/qf-studio/pilot/issues/6881) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("Approved, go" on the list with "a ticket for the dashboard label"). One ticket.
+**Status**: ✅ **DONE 2026-12-02 11:45Z — archived.** The founder's screenshot of the history zoom view on v2.331.3 shows the new labels: GH-582 and GH-44 read "stalled", GH-6852 reads "held", LIN-QF-312 reads "failed"; no failed row reads "running". Before: ✅ **12-02 11:31Z: RELEASED in v2.331.3** (a hand tag on `d85ad89c3` after the founder's word "Release"; the local push gate passed at the first try; release 11:28Z). The box daemon runs it (build metric 2.331.3 at 11:30Z). **Open: the look at a failed row.** The history panel of the box shows five rows at 11:31Z, each one merged, so no failed row is on the screen; the dashboard pane also shows the banner "2.331.2 -> v2.331.3 available". The founder sees the rows in the zoom view. Before: ✅ **12-02 10:45Z: the ticket merged (#6881 → PR#6882, 10:43Z, `d85ad89c3`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6882#issuecomment-7342934353): the package tests pass, three mutations each fail the intended test, no defect.** One note: a run that failed in CI showed `ci_failed` and shows `failed` now; the meter keeps the CI step. Open: a release (v2.331.2 does not hold it), then a look at a failed row on the box dashboard. Before: 🚀 **The ticket is DISPATCHED 2026-12-02 10:15Z → [pilot#6881](https://github.com/qf-studio/pilot/issues/6881) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("Approved, go" on the list with "a ticket for the dashboard label"). One ticket.
 **Created**: 2026-12-02
 **Assignee**: Pilot
 
@@ -123,7 +123,7 @@ go test -race -count=1 ./internal/dashboard/
 ## Done
 
 - [x] The ticket is merged and reviewed after the merge.
-- [ ] A release holds the change; a failed row on the box dashboard reads "failed".
+- [x] A release holds the change; a failed row on the box dashboard reads "failed".
 
 ---
 

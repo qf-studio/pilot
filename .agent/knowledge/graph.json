@@ -3459,7 +3459,7 @@
       "TASK-656": {
         "path": ".agent/tasks/TASK-656-run-process-cleanup.md",
         "title": "Run process clean-up \u2014 the daemon stops every process that a run started; a gate that its time limit killed says so",
-        "status": "planned",
+        "status": "dispatched",
         "concepts": [
           "context",
           "markers",
@@ -3468,6 +3468,9 @@
           "knowledge",
           "api",
           "testing"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6889"
         ]
       },
       "TASK-657": {
@@ -3624,7 +3627,8 @@
           "https://github.com/qf-studio/pilot/issues/6796",
           "https://github.com/qf-studio/pilot/pull/6797",
           "https://github.com/qf-studio/pilot/pull/6799",
-          "https://github.com/qf-studio/pilot/pull/6800"
+          "https://github.com/qf-studio/pilot/pull/6800",
+          "https://github.com/qf-studio/pilot/issues/6887"
         ]
       },
       "TASK-664": {
@@ -3687,9 +3691,9 @@
         ]
       },
       "TASK-666": {
-        "path": ".agent/tasks/TASK-666-push-gate-delete-only-fast-path.md",
+        "path": ".agent/tasks/archive/TASK-666-push-gate-delete-only-fast-path.md",
         "title": "Push gate \u2014 a push that only deletes branches takes the fast path",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "deployment",
@@ -3703,9 +3707,9 @@
         ]
       },
       "TASK-667": {
-        "path": ".agent/tasks/TASK-667-dashboard-history-outcome-label.md",
+        "path": ".agent/tasks/archive/TASK-667-dashboard-history-outcome-label.md",
         "title": "Dashboard history \u2014 a failed, stalled or held row shows its outcome, not the word \"running\"",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "testing",
@@ -3713,6 +3717,21 @@
         ],
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6881"
+        ]
+      },
+      "TASK-668": {
+        "path": ".agent/tasks/TASK-668-task-sessions-refuse-peer-messages.md",
+        "title": "Task sessions refuse messages from other Claude Code sessions",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "deployment",
+          "markers",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6888",
+          "https://github.com/qf-studio/pilot/issues/6777"
         ]
       }
     },
@@ -15029,6 +15048,26 @@
       "from": "TASK-667",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "markers",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15677,7 +15716,8 @@
       "TASK-664",
       "TASK-665",
       "TASK-666",
-      "TASK-667"
+      "TASK-667",
+      "TASK-668"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16008,7 +16048,8 @@
       "TASK-664",
       "TASK-665",
       "TASK-666",
-      "TASK-667"
+      "TASK-667",
+      "TASK-668"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16634,7 +16675,8 @@
       "TASK-656",
       "TASK-659",
       "TASK-661",
-      "TASK-666"
+      "TASK-666",
+      "TASK-668"
     ],
     "memory": [
       "TASK-358",
@@ -17171,7 +17213,8 @@
       "mem-365",
       "TASK-665",
       "TASK-666",
-      "TASK-667"
+      "TASK-667",
+      "TASK-668"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17964,10 +18007,10 @@
       "mem-364"
     ]
   },
-  "last_updated": "2026-12-02T10:15:05.929441+00:00",
+  "last_updated": "2026-12-02T11:54:03.639244+00:00",
   "stats": {
-    "total_nodes": 879,
-    "total_edges": 945,
+    "total_nodes": 880,
+    "total_edges": 949,
     "memory_count": 490
   },
   "metadata": {

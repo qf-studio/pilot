@@ -1,6 +1,6 @@
 # TASK-656: Run process clean-up — the daemon stops every process that a run started; a gate that its time limit killed says so
 
-**Status**: 📋 Planned 2026-11-19. Founder go for the task: 11-19 ("yes"). No leg is dispatched. One decision round is open (see "Waits for you").
+**Status**: 🚀 **12-02 12:00Z: the gate time limit ticket is DISPATCHED → [pilot#6889](https://github.com/qf-studio/pilot/issues/6889) (`pilot` + `no-decompose`).** Founder decisions 12-02: question 3 go; questions 1, 2 and 4 (the sweep) are HELD; question 5 has no use now. Reason for the hold: the plan predates the separate agent user (on since 11-26). Box read 12-02 11:51Z: 8 leftover processes (133 on 11-19), each of `ec2-user` and 12 days old or more, none from after 11-26. A sweep by the daemon cannot stop processes of the agent user without sudo, so the sweep tickets need a new design. The 8 old processes were stopped by hand at 12:00Z with the founder's word (`box-orphans-stop.sh`: 8 matched, 0 left, the daemon stayed up). Next: the review of the ticket after its merge; a new box read on 12-08; then a proposal for the sweep tickets or the close of the task. Before: 📋 Planned 2026-11-19. Founder go for the task: 11-19 ("yes"). No leg is dispatched. One decision round is open (see "Waits for you").
 **Created**: 2026-11-19
 **Assignee**: Pilot
 
@@ -58,7 +58,7 @@ At the end of a run the daemon stops each process that the run started. At its s
 - [ ] 2. Helper sessions of the agent (planner, judge, classifiers, summary) get a process group and a group kill. (needs the firewall probe ticket #6530 of TASK-651: same file)
 
 ### Phase 2: Report a gate time limit as a time limit
-- [ ] 3. The failure text says "timed out after N", and a time limit is not an identical code failure.
+- [ ] 3. The failure text says "timed out after N", and a time limit is not an identical code failure. (#6889)
 
 ### Phase 3: Stop what left the process group
 - [ ] 4. A sweep function finds the processes of a run by a marker or by the worktree path, and stops them (Linux).
@@ -73,7 +73,7 @@ At the end of a run the daemon stops each process that the run started. At its s
 - [ ] The sweep for processes of the agent user when `run_as_user` is set (a kill through sudo). A later leg, after TASK-651 turns the option on.
 
 ### Waits for you
-- [ ] The decision round below (D1 to D5).
+- [x] The decision round below (D1 to D5) — answered 12-02: D3 go; D1, D2 and D4 held; D5 has no use now.
 
 ---
 
@@ -193,12 +193,17 @@ Navigator TASK-656. A quality gate that runs longer than its time limit is kille
 1. qualityGateFailureSummary: for a gate whose result is a time limit (the error of the gate holds the text of quality.ErrGateTimeout, as regateTimedOut reads it) the line is "- gate `NAME`: `COMMAND` timed out after LIMIT (time limit of the gate: not a code failure)". LIMIT is the duration from the gate error when it is there; with no duration the line ends after "timed out". Each other line stays.
 2. A function isGateTimeoutFailure(text string) bool next to the streak check: true when a failure text holds "timed out" in a gate line of the summary. priorClaimsHadIdenticalFailureStreak does not count a failure for which it is true: such a ticket is retried up to the usual retry limit and is never parked as "consecutive identical failures".
 3. The retry prompt for the agent after a gate time limit keeps its text of today.
-4. Tests: a function TestQualityGateTimeoutSummarySaysTimedOut — an outcome with one gate killed by its limit of 10 minutes gives the new line and no "exited with code -1"; an outcome with a failed test keeps "exited with code 1"; a gate with a missing runner keeps its note. A dispatcher test: two prior failures with the same time limit text give no streak; two prior failures with the same "exited with code 1" text still give the streak.
+4. Tests: a function TestQualityGateTimeoutSummarySaysTimedOut — an outcome with one gate killed by its limit of 10 minutes gives the new line and no "exited with code -1"; an outcome with a failed test keeps "exited with code 1"; a gate with a missing runner keeps its note. A dispatcher test: two prior failures with the same time limit text give no streak; two prior failures with the same "exited with code 1" text still give the streak. Give the dispatcher test a name that holds IdenticalFailure.
+
+When a test fails for a reason that this change cannot cause, do not change that test and do not change code outside the scope. Name the test and its output in the PR body.
 
 ## Acceptance
 
-- [ ] `go test -race -count=1 ./internal/executor/ -run 'QualityGateTimeout|IdenticalFailure'` passes; paste the output into the PR body.
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run QualityGateTimeout` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run IdenticalFailure` passes; paste the output into the PR body.
 - [ ] Remove the time limit branch of qualityGateFailureSummary -> TestQualityGateTimeoutSummarySaysTimedOut fails.
+- [ ] Count a time limit failure in priorClaimsHadIdenticalFailureStreak again -> the dispatcher test with two equal time limit texts fails.
 - [ ] Do not re-run make build, make test or make lint as evidence.
 
 ## Out of scope
@@ -439,3 +444,7 @@ On the daemon host after the release with R7 (read-only): the count of processes
 ---
 
 **Last Updated**: 2026-11-19
+
+## Refs
+
+- R3 → https://github.com/qf-studio/pilot/issues/6889
