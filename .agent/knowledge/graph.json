@@ -3701,6 +3701,19 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6876"
         ]
+      },
+      "TASK-667": {
+        "path": ".agent/tasks/TASK-667-dashboard-history-outcome-label.md",
+        "title": "Dashboard history \u2014 a failed, stalled or held row shows its outcome, not the word \"running\"",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "testing",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6881"
+        ]
       }
     },
     "memories": {
@@ -15001,6 +15014,21 @@
       "from": "TASK-666",
       "to": "workflow",
       "type": "implements"
+    },
+    {
+      "from": "TASK-667",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-667",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-667",
+      "to": "deployment",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15648,7 +15676,8 @@
       "TASK-663",
       "TASK-664",
       "TASK-665",
-      "TASK-666"
+      "TASK-666",
+      "TASK-667"
     ],
     "conversational-bot": [
       "mem-036",
@@ -15978,7 +16007,8 @@
       "TASK-663",
       "TASK-664",
       "TASK-665",
-      "TASK-666"
+      "TASK-666",
+      "TASK-667"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17140,7 +17170,8 @@
       "mem-362",
       "mem-365",
       "TASK-665",
-      "TASK-666"
+      "TASK-666",
+      "TASK-667"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17933,10 +17964,10 @@
       "mem-364"
     ]
   },
-  "last_updated": "2026-12-02T09:37:31.929232+00:00",
+  "last_updated": "2026-12-02T10:15:05.929441+00:00",
   "stats": {
-    "total_nodes": 878,
-    "total_edges": 942,
+    "total_nodes": 879,
+    "total_edges": 945,
     "memory_count": 490
   },
   "metadata": {
