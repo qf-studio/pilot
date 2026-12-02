@@ -1,6 +1,6 @@
 # TASK-666: Push gate — a push that only deletes branches takes the fast path
 
-**Status**: 🚀 **The ticket is DISPATCHED 2026-12-02 09:37Z → [pilot#6876](https://github.com/qf-studio/pilot/issues/6876) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("continue with the list of awaiting items"; the item was "a ticket so that a delete-only push skips the test set"). One ticket.
+**Status**: ✅ **12-02 10:15Z: the ticket merged (#6876 → PR#6878, 10:11Z, `87cf05edc`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6878#issuecomment-7342128860): the test script passes with 13 cases, one mutation fails three cases, no defect.** Open: the first real delete-only push from the laptop as a proof, then the archive. Before: 🚀 **The ticket is DISPATCHED 2026-12-02 09:37Z → [pilot#6876](https://github.com/qf-studio/pilot/issues/6876) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("continue with the list of awaiting items"; the item was "a ticket so that a delete-only push skips the test set"). One ticket.
 **Created**: 2026-12-02
 **Assignee**: Pilot
 
@@ -42,7 +42,7 @@
 ## Route
 
 ### Phase 1: The change
-- [ ] 1. A ref deletion adds no path to the push decision; a delete-only push takes the fast path (#6876)
+- [x] 1. A ref deletion adds no path to the push decision; a delete-only push takes the fast path (#6876)
 
 ### Waits for you
 - [ ] Nothing.
@@ -117,7 +117,7 @@ The gate script `scripts/pre-push-gate.sh`. The hook installer. A new classifica
 
 ## Done
 
-- [ ] The ticket is merged and reviewed after the merge.
+- [x] The ticket is merged and reviewed after the merge.
 - [ ] A delete-only push from this laptop takes the fast path (the hook reads the scripts of the worktree that pushes).
 
 ---
