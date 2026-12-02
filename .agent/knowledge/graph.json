@@ -3685,6 +3685,22 @@
           "https://github.com/qf-studio/pilot/issues/6868",
           "https://github.com/qf-studio/pilot/issues/6872"
         ]
+      },
+      "TASK-666": {
+        "path": ".agent/tasks/TASK-666-push-gate-delete-only-fast-path.md",
+        "title": "Push gate \u2014 a push that only deletes branches takes the fast path",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "deployment",
+          "testing",
+          "markers",
+          "knowledge",
+          "workflow"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6876"
+        ]
       }
     },
     "memories": {
@@ -14955,6 +14971,36 @@
       "from": "TASK-665",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-666",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-666",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-666",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-666",
+      "to": "markers",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-666",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-666",
+      "to": "workflow",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15601,7 +15647,8 @@
       "TASK-662",
       "TASK-663",
       "TASK-664",
-      "TASK-665"
+      "TASK-665",
+      "TASK-666"
     ],
     "conversational-bot": [
       "mem-036",
@@ -15930,7 +15977,8 @@
       "TASK-662",
       "TASK-663",
       "TASK-664",
-      "TASK-665"
+      "TASK-665",
+      "TASK-666"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16477,7 +16525,8 @@
       "TASK-660",
       "TASK-661",
       "TASK-663",
-      "TASK-664"
+      "TASK-664",
+      "TASK-666"
     ],
     "labels": [
       "mem-100",
@@ -16554,7 +16603,8 @@
       "TASK-650",
       "TASK-656",
       "TASK-659",
-      "TASK-661"
+      "TASK-661",
+      "TASK-666"
     ],
     "memory": [
       "TASK-358",
@@ -17089,7 +17139,8 @@
       "TASK-664",
       "mem-362",
       "mem-365",
-      "TASK-665"
+      "TASK-665",
+      "TASK-666"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17254,7 +17305,8 @@
       "mem-318",
       "TASK-656",
       "TASK-657",
-      "TASK-661"
+      "TASK-661",
+      "TASK-666"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -17881,10 +17933,10 @@
       "mem-364"
     ]
   },
-  "last_updated": "2026-12-01T14:32:08.269640+00:00",
+  "last_updated": "2026-12-02T09:37:31.929232+00:00",
   "stats": {
-    "total_nodes": 877,
-    "total_edges": 936,
+    "total_nodes": 878,
+    "total_edges": 942,
     "memory_count": 490
   },
   "metadata": {
