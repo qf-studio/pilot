@@ -1340,6 +1340,14 @@ type ClaudeCodeConfig struct {
 	// read (unset is enabled).
 	ReadGuard *bool `yaml:"read_guard,omitempty"`
 
+	// RefusePeerMessages puts crossSessionInbound: refuse into the run
+	// settings file of every Claude Code session (GH-6888): the session drops
+	// messages other Claude Code sessions of the same Unix user send to its
+	// inbox socket. Needs Claude Code 2.1.224 or later; an older version
+	// ignores the key. Default: true; use RefusePeerMessagesEnabled() to read
+	// (unset is enabled).
+	RefusePeerMessages *bool `yaml:"refuse_peer_messages,omitempty"`
+
 	// RunAsUser starts every model process as this Unix user through sudo
 	// (TASK-651). Empty (the default) runs them as the daemon user, exactly as
 	// before. Linux only; leave empty until the agent workspace legs of
@@ -1443,6 +1451,16 @@ func (c *ClaudeCodeConfig) ReadGuardEnabled() bool {
 		return true
 	}
 	return GetBoolPtrValue(c.ReadGuard, true)
+}
+
+// RefusePeerMessagesEnabled reports whether Claude Code sessions refuse
+// messages from other sessions (GH-6888). Defaults to true; a nil config
+// means enabled.
+func (c *ClaudeCodeConfig) RefusePeerMessagesEnabled() bool {
+	if c == nil {
+		return true
+	}
+	return GetBoolPtrValue(c.RefusePeerMessages, true)
 }
 
 // PlanningConfig controls the model and behavior for epic planning subprocesses.

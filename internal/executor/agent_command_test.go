@@ -650,7 +650,7 @@ func TestRunAsUserGuardFileModes(t *testing.T) {
 
 	t.Run("option empty", func(t *testing.T) {
 		setRunAsStateForTest(t, nil, "")
-		settings, cleanup, err := setupRunGuards(t.TempDir(), t.TempDir(), spec)
+		settings, cleanup, err := setupRunGuards(t.TempDir(), t.TempDir(), spec, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -684,7 +684,7 @@ func TestRunAsUserGuardFileModes(t *testing.T) {
 			}
 		}
 		setRunAsStateForTest(t, s, "")
-		settings, cleanup, err := setupRunGuards(t.TempDir(), t.TempDir(), spec)
+		settings, cleanup, err := setupRunGuards(t.TempDir(), t.TempDir(), spec, true)
 		if err != nil {
 			t.Fatal(err)
 		}

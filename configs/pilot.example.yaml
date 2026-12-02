@@ -947,6 +947,10 @@ executor:
   #                                # the loaded config file or /proc/*/environ. Guards against accidental
   #                                # reads (an agent cat-ing config.yaml); NOT a security boundary - a
   #                                # separate uid is the real fix. Set false only to debug.
+  #   refuse_peer_messages: true  # GH-6888 - default true. The run settings file of every Claude Code
+  #                                # session carries crossSessionInbound: refuse, so the session drops
+  #                                # messages other Claude Code sessions of the same Unix user send to
+  #                                # its inbox. Needs Claude Code 2.1.224 or later (older ignore the key).
   #   run_as_user: ""             # TASK-651 - start every model process as this Unix user through
   #   run_as_group: ""            # `sudo -n -u <user> [-g <group>]` (run_as_group also owns the run guard
   #                                # files). Empty (default) = run as the daemon user. Linux only. Run

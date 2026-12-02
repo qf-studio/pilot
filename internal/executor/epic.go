@@ -288,9 +288,12 @@ func (r *Runner) PlanEpic(ctx context.Context, task *Task, executionPath string)
 	}
 
 	// GH-6252: the planning session reads files with Read/Grep/Glob, so it
-	// gets the same read guard as an execution run.
-	if readSpec := r.claudeCodeConfig().readGuardSpec(); readSpec != nil {
-		settingsPath, guardCleanup, guardErr := setupRunGuards(executionPath, "", readSpec)
+	// gets the same read guard as an execution run. GH-6888: and refuses
+	// messages from other Claude Code sessions.
+	cc := r.claudeCodeConfig()
+	readSpec, refusePeers := cc.readGuardSpec(), cc.RefusePeerMessagesEnabled()
+	if readSpec != nil || refusePeers {
+		settingsPath, guardCleanup, guardErr := setupRunGuards(executionPath, "", readSpec, refusePeers)
 		if guardErr != nil {
 			return nil, guardErr
 		}

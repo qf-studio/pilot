@@ -89,7 +89,7 @@ deny "$target is outside the writable area"
 // registers it as a PreToolUse hook into a fresh temp dir. The settings path
 // goes to the CLI as --settings; cleanup removes both files.
 func setupWriteBoundary(projectPath, boundary string) (settingsPath string, cleanup func(), err error) {
-	return setupRunGuards(projectPath, boundary, nil)
+	return setupRunGuards(projectPath, boundary, nil, false)
 }
 
 // shellSingleQuote quotes s for a POSIX shell command line.

@@ -121,9 +121,12 @@ exit 0
 
 // setupRunGuards writes the guard scripts and one settings JSON registering
 // them as PreToolUse hooks into a fresh temp dir. The read guard is included
-// when read is non-nil, the write guard when writeBoundary is non-empty. The
-// settings path goes to the CLI as --settings; cleanup removes the dir.
-func setupRunGuards(projectPath, writeBoundary string, read *readGuardSpec) (settingsPath string, cleanup func(), err error) {
+// when read is non-nil, the write guard when writeBoundary is non-empty. With
+// refusePeers the settings carry crossSessionInbound: refuse, so the session
+// drops messages from other Claude Code sessions (GH-6888); a file with no
+// hook entry has no hooks key. The settings path goes to the CLI as
+// --settings; cleanup removes the dir.
+func setupRunGuards(projectPath, writeBoundary string, read *readGuardSpec, refusePeers bool) (settingsPath string, cleanup func(), err error) {
 	dir, err := os.MkdirTemp("", "pilot-runguard-*")
 	if err != nil {
 		return "", func() {}, fmt.Errorf("run guards: create dir: %w", err)
@@ -167,7 +170,14 @@ func setupRunGuards(projectPath, writeBoundary string, read *readGuardSpec) (set
 		}
 	}
 
-	raw, err := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": entries}})
+	settings := map[string]any{}
+	if len(entries) > 0 {
+		settings["hooks"] = map[string]any{"PreToolUse": entries}
+	}
+	if refusePeers {
+		settings["crossSessionInbound"] = "refuse"
+	}
+	raw, err := json.Marshal(settings)
 	if err != nil {
 		return fail("marshal settings", err)
 	}
@@ -224,23 +234,25 @@ func ReadGuardConfig() *ClaudeCodeConfig { return processClaudeCodeConfig.Load()
 // guard follows (read_guard switch, Pilot home, loaded config path). GH-6258.
 func SetReadGuardConfig(cfg *ClaudeCodeConfig) { processClaudeCodeConfig.Store(cfg) }
 
-// withReadGuard returns args plus "--settings <read guard>" and a cleanup for
-// the settings dir. With the guard disabled it returns args and a no-op
-// cleanup. A setup failure is an error: a spawn must not run unguarded just
-// because the guard could not be written. GH-6258: every Claude Code spawn
-// gets the guard, not only the main backend and epic planning.
+// withReadGuard returns args plus "--settings <run settings>" and a cleanup
+// for the settings dir. With the read guard and refuse_peer_messages both
+// disabled it returns args and a no-op cleanup. A setup failure is an error: a
+// spawn must not run unguarded just because the guard could not be written.
+// GH-6258: every Claude Code spawn gets the guard, not only the main backend
+// and epic planning. GH-6888: every spawn refuses peer session messages.
 func withReadGuard(cfg *ClaudeCodeConfig, args []string) ([]string, func(), error) {
-	if !cfg.ReadGuardEnabled() {
+	refusePeers := cfg.RefusePeerMessagesEnabled()
+	if !cfg.ReadGuardEnabled() && !refusePeers {
 		return args, func() {}, nil
 	}
 	spec := cfg.readGuardSpec()
-	if spec == nil {
+	if spec == nil && cfg.ReadGuardEnabled() {
 		// Enabled, but the Pilot home cannot be resolved (no PilotHome and no
 		// user home dir): that is not the same as the guard being switched
 		// off. Fail closed.
 		return nil, func() {}, errors.New("run guards: cannot resolve the Pilot home to protect (set HOME or claude_code.read_guard: false)")
 	}
-	settingsPath, cleanup, err := setupRunGuards("", "", spec)
+	settingsPath, cleanup, err := setupRunGuards("", "", spec, refusePeers)
 	if err != nil {
 		return nil, func() {}, err
 	}
