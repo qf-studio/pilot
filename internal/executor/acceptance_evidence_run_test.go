@@ -246,6 +246,65 @@ func TestRunPasteOutputItem_ShellOperatorRefusal(t *testing.T) {
 	})
 }
 
+// quotedPipeArgvCommand prints each argument it receives wrapped in brackets,
+// so the output of the spawned process is the argv the runner built.
+const quotedPipeArgvCommand = "printf [%s] -run 'TestA|TestB'"
+
+// quotedPipeArgvOutput is the output of quotedPipeArgvCommand when the quoted
+// pattern reaches the process as one argument with its quotes stripped.
+const quotedPipeArgvOutput = "[-run][TestA|TestB]"
+
+// mutation pin: the single-argument check reads the argv shellAcceptanceCommandRunner builds, not a second splitCommandFields call -> this test fails
+//
+// GH-6891: the spawned process echoes its own argv, so the check is about
+// what RunCommand actually executes. Building the argv in RunCommand with
+// strings.Fields instead of splitCommandFields makes this test fail.
+func TestShellAcceptanceCommandRunner_QuotedPipePatternIsOneArgument(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("relies on a printf binary")
+	}
+	runner := shellAcceptanceCommandRunner{timeout: 10 * time.Second}
+	out, err := runner.RunCommand(t.Context(), t.TempDir(), quotedPipeArgvCommand)
+	if err != nil {
+		t.Fatalf("RunCommand(%q): %v: %s", quotedPipeArgvCommand, err, out)
+	}
+	if out != quotedPipeArgvOutput {
+		t.Fatalf("argv seen by the process = %q, want %q", out, quotedPipeArgvOutput)
+	}
+}
+
+// mutation pin: the runner row runs through the real shellAcceptanceCommandRunner, not fakeAcceptanceCommandRunner -> this test fails
+//
+// GH-6891: the paste-output row of a command with a pipe inside a single-quoted
+// pattern goes through validateEvidenceCommand and the real runner, and the
+// pasted output shows the pattern arrived as one argument. Building the argv
+// in RunCommand with strings.Fields instead of splitCommandFields makes this
+// test fail.
+func TestRunPasteOutputItem_QuotedPipePatternRealRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("relies on a printf binary")
+	}
+	runner := shellAcceptanceCommandRunner{timeout: 10 * time.Second}
+	item := ClassifyAcceptanceItem("paste the output of `" + quotedPipeArgvCommand + "`")
+	result := runPasteOutputItem(t.Context(), runner, t.TempDir(), item, []string{"printf"})
+	if result.NotVerifiedReason != "" {
+		t.Fatalf("unexpected NotVerifiedReason: %s", result.NotVerifiedReason)
+	}
+	if len(result.Commands) != 1 {
+		t.Fatalf("expected 1 command result, got %+v", result.Commands)
+	}
+	cr := result.Commands[0]
+	if cr.Command != quotedPipeArgvCommand {
+		t.Fatalf("command = %q, want %q", cr.Command, quotedPipeArgvCommand)
+	}
+	if cr.Err != "" || cr.Failed {
+		t.Fatalf("command did not run cleanly: err=%q failed=%v output=%q", cr.Err, cr.Failed, cr.Output)
+	}
+	if !strings.Contains(cr.Output, quotedPipeArgvOutput) {
+		t.Fatalf("pasted output = %q, want it to contain %q", cr.Output, quotedPipeArgvOutput)
+	}
+}
+
 // --- Shell-operator detection and argv splitting ---
 
 func TestHasDisallowedShellOperators(t *testing.T) {
