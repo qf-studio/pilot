@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/quality"
 )
 
 // QualityGateDetail represents detailed information about a single gate check.
@@ -67,8 +69,38 @@ const (
 	gateFailureLineLen = 300
 )
 
+// gateTimeoutLimit reports whether a gate error holds the text of
+// quality.ErrGateTimeout (the gate runner killed the gate at its time limit)
+// and returns the limit from "quality gate timed out: after 10m0s", or "" when
+// the error carries no duration.
+func gateTimeoutLimit(gateErr string) (limit string, timedOut bool) {
+	marker := quality.ErrGateTimeout.Error()
+	i := strings.Index(gateErr, marker)
+	if i < 0 {
+		return "", false
+	}
+	rest := strings.TrimSpace(gateErr[i+len(marker):])
+	rest = strings.TrimSpace(strings.TrimPrefix(rest, ":"))
+	if !strings.HasPrefix(rest, "after ") {
+		return "", true
+	}
+	fields := strings.Fields(strings.TrimPrefix(rest, "after "))
+	if len(fields) == 0 {
+		return "", true
+	}
+	if _, err := time.ParseDuration(fields[0]); err != nil {
+		return "", true
+	}
+	return fields[0], true
+}
+
 // qualityGateFailureSummary lists each failed gate with its command and exit
 // code, one bullet per gate. Returns "" when no gate in outcome failed.
+//
+// GH-6889: a gate killed at its time limit says "timed out" instead of
+// "exited with code -1", so the issue comment and the ledger name the time
+// limit and isGateTimeoutFailure can keep it out of the identical-failure
+// streak.
 func qualityGateFailureSummary(outcome *QualityOutcome) string {
 	if outcome == nil {
 		return ""
@@ -81,6 +113,14 @@ func qualityGateFailureSummary(outcome *QualityOutcome) string {
 		cmd := g.Command
 		if cmd == "" {
 			cmd = "(unknown command)"
+		}
+		if limit, timedOut := gateTimeoutLimit(g.Error); timedOut {
+			fmt.Fprintf(&sb, "- gate `%s`: `%s` timed out", g.Name, cmd)
+			if limit != "" {
+				fmt.Fprintf(&sb, " after %s (time limit of the gate: not a code failure)", limit)
+			}
+			sb.WriteString("\n")
+			continue
 		}
 		fmt.Fprintf(&sb, "- gate `%s`: `%s` exited with code %d", g.Name, cmd, g.ExitCode)
 		if g.RunnerMissing {
