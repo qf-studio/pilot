@@ -3715,6 +3715,21 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6881"
         ]
+      },
+      "TASK-668": {
+        "path": ".agent/tasks/TASK-668-task-sessions-refuse-peer-messages.md",
+        "title": "Task sessions refuse messages from other Claude Code sessions",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "deployment",
+          "markers",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6888",
+          "https://github.com/qf-studio/pilot/issues/6777"
+        ]
       }
     },
     "memories": {
@@ -15030,6 +15045,26 @@
       "from": "TASK-667",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "markers",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-668",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15678,7 +15713,8 @@
       "TASK-664",
       "TASK-665",
       "TASK-666",
-      "TASK-667"
+      "TASK-667",
+      "TASK-668"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16009,7 +16045,8 @@
       "TASK-664",
       "TASK-665",
       "TASK-666",
-      "TASK-667"
+      "TASK-667",
+      "TASK-668"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16635,7 +16672,8 @@
       "TASK-656",
       "TASK-659",
       "TASK-661",
-      "TASK-666"
+      "TASK-666",
+      "TASK-668"
     ],
     "memory": [
       "TASK-358",
@@ -17172,7 +17210,8 @@
       "mem-365",
       "TASK-665",
       "TASK-666",
-      "TASK-667"
+      "TASK-667",
+      "TASK-668"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17965,10 +18004,10 @@
       "mem-364"
     ]
   },
-  "last_updated": "2026-12-02T10:15:05.929441+00:00",
+  "last_updated": "2026-12-02T11:54:03.639244+00:00",
   "stats": {
-    "total_nodes": 879,
-    "total_edges": 945,
+    "total_nodes": 880,
+    "total_edges": 949,
     "memory_count": 490
   },
   "metadata": {
