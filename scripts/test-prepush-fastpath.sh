@@ -4,7 +4,9 @@
 # Exercises the docs-only fast-path classifier against a disposable fixture
 # git repo — never touches the real repo's history or hooks. Covers:
 # docs-only, code-only, mixed (docs+code across two pushed refs), null-OID
-# remote (new branch: docs-only, code, and no origin/main), and ref-deletion pushes, plus the "no stdin" edge case.
+# remote (new branch: docs-only, code, and no origin/main), and ref-deletion
+# pushes (deletion only, two deletions, deletion + code, deletion + docs),
+# plus the "no stdin" edge case.
 #
 # Usage: ./scripts/test-prepush-fastpath.sh
 
@@ -129,9 +131,26 @@ assert_classification "new branch without origin/main classifies as full" "full"
     "refs/heads/new-branch $DOCS_SHA refs/heads/new-branch $NULL_SHA"
 rm -rf "$NO_ORIGIN"
 
-echo "=== test: ref deletion (null-OID local) -> full ==="
-assert_classification "ref deletion (null local OID) classifies as full" "full" "$FIXTURE" \
+echo "=== test: ref deletion (null-OID local) -> docs-only ==="
+assert_classification "ref deletion (null local OID) classifies as docs-only" "docs-only" "$FIXTURE" \
     "(delete) $NULL_SHA refs/heads/main $BASE_SHA"
+
+echo "=== test: two ref deletions in one push -> docs-only ==="
+assert_classification "two ref deletions classify as docs-only" "docs-only" "$FIXTURE" \
+    "(delete) $NULL_SHA refs/heads/old-a $BASE_SHA" \
+    "(delete) $NULL_SHA refs/heads/old-b $DOCS_SHA"
+
+# The deletion line comes first in the mixed cases: they prove the loop goes
+# on to the next ref after a deletion.
+echo "=== test: ref deletion + ref with a .go change -> full ==="
+assert_classification "deletion then a .go change classifies as full" "full" "$FIXTURE" \
+    "(delete) $NULL_SHA refs/heads/old-a $BASE_SHA" \
+    "refs/heads/code-branch $CODE_SHA refs/heads/code-branch $DOCS_SHA"
+
+echo "=== test: ref deletion + ref with a docs change -> docs-only ==="
+assert_classification "deletion then a docs change classifies as docs-only" "docs-only" "$FIXTURE" \
+    "(delete) $NULL_SHA refs/heads/old-a $BASE_SHA" \
+    "refs/heads/docs-branch $DOCS_SHA refs/heads/docs-branch $BASE_SHA"
 
 echo "=== test: no stdin at all -> full ==="
 actual="$(cd "$FIXTURE" && printf '' | "$CLASSIFY_SCRIPT" 2>/dev/null)"
