@@ -1,6 +1,6 @@
 # TASK-663: Roadmap refresh follow-ups of 11-30 — the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split
 
-**Status**: ✅ **11-30 15:32Z: the Jev acceptance gate runs in enforce mode on the box (one config line, a restart with an empty queue; details in the Jev gates roadmap). Open: the look at the first ten pull request bodies after the switch.** Before: **11-30 15:09Z: release v2.330.0 (15:05Z) holds each merge of 11-30 (`git tag --contains` for the eight merge commits) and runs on the founder box (build metric 2.330.0; hot restart 15:09Z).** **Each ticket of this task is merged, reviewed and released. Open: the founder decision on enforce mode for the Jev acceptance gate (config key `executor.acceptance_evidence.classifier.shadow: false` on the box, then a restart); the five wizard sources with no real check; the macOS parallel-read observation.** Before: **2026-11-30 13:24Z — real wizard checks for GitHub and Slack merged ([#6796](https://github.com/qf-studio/pilot/issues/6796) → PR#6800) and is reviewed after the merge, no defect.** Before: **2026-11-30 12:56Z — the macOS test case (10 of 10 runs pass on a Mac) merged ([#6795](https://github.com/qf-studio/pilot/issues/6795) → PR#6799) and is reviewed after the merge, no defect.** Before: **2026-11-30 12:24Z — no agent-user check for `pilot version` merged ([#6794](https://github.com/qf-studio/pilot/issues/6794) → PR#6797) and is reviewed after the merge, no defect.** Before: **2026-11-30 11:57Z — three small tickets dispatched: no preflight for `pilot version` ([#6794](https://github.com/qf-studio/pilot/issues/6794)), the macOS test case ([#6795](https://github.com/qf-studio/pilot/issues/6795)), real wizard checks for GitHub and Slack ([#6796](https://github.com/qf-studio/pilot/issues/6796)). The wizard checks of five other sources need a real adapter check first (five tickets, not written).** Before: **2026-11-30 11:09Z — the approval change merged ([#6788](https://github.com/qf-studio/pilot/issues/6788) → PR#6789) and is reviewed after the merge (the tests pass, three mutations each fail the intended test; no defect). Both tickets of this task are merged; neither is in a release yet. Open: the release, the box version, the founder decision on enforce mode for the Jev acceptance gate.** Before: **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
+**Status**: 🚀 **12-02 11:55Z: the first ten pull request bodies after the switch are read (26 Pilot pull requests merged since 11-30 15:32Z).** One class of line is wrong: the evidence runner refuses a pipe inside a single-quoted -run pattern and writes "Not verified: shell operators are not allowed in evidence commands" for a valid command (5 of the first 10 bodies: PR 6808, 6809, 6814, 6817, 6819). The runner starts no shell, so the refusal has no use there. The fix ticket is DISPATCHED 11:49Z → [pilot#6887](https://github.com/qf-studio/pilot/issues/6887) (`pilot` + `no-decompose`). No other wrong line: mutation bullets read "freeform mutation, run manually", PR 6826 hit the real 10-minute limit of the executor package, PR 6867 names a context file that it did not change. Before: ✅ **11-30 15:32Z: the Jev acceptance gate runs in enforce mode on the box (one config line, a restart with an empty queue; details in the Jev gates roadmap). Open: the look at the first ten pull request bodies after the switch.** Before: **11-30 15:09Z: release v2.330.0 (15:05Z) holds each merge of 11-30 (`git tag --contains` for the eight merge commits) and runs on the founder box (build metric 2.330.0; hot restart 15:09Z).** **Each ticket of this task is merged, reviewed and released. Open: the founder decision on enforce mode for the Jev acceptance gate (config key `executor.acceptance_evidence.classifier.shadow: false` on the box, then a restart); the five wizard sources with no real check; the macOS parallel-read observation.** Before: **2026-11-30 13:24Z — real wizard checks for GitHub and Slack merged ([#6796](https://github.com/qf-studio/pilot/issues/6796) → PR#6800) and is reviewed after the merge, no defect.** Before: **2026-11-30 12:56Z — the macOS test case (10 of 10 runs pass on a Mac) merged ([#6795](https://github.com/qf-studio/pilot/issues/6795) → PR#6799) and is reviewed after the merge, no defect.** Before: **2026-11-30 12:24Z — no agent-user check for `pilot version` merged ([#6794](https://github.com/qf-studio/pilot/issues/6794) → PR#6797) and is reviewed after the merge, no defect.** Before: **2026-11-30 11:57Z — three small tickets dispatched: no preflight for `pilot version` ([#6794](https://github.com/qf-studio/pilot/issues/6794)), the macOS test case ([#6795](https://github.com/qf-studio/pilot/issues/6795)), real wizard checks for GitHub and Slack ([#6796](https://github.com/qf-studio/pilot/issues/6796)). The wizard checks of five other sources need a real adapter check first (five tickets, not written).** Before: **2026-11-30 11:09Z — the approval change merged ([#6788](https://github.com/qf-studio/pilot/issues/6788) → PR#6789) and is reviewed after the merge (the tests pass, three mutations each fail the intended test; no defect). Both tickets of this task are merged; neither is in a release yet. Open: the release, the box version, the founder decision on enforce mode for the Jev acceptance gate.** Before: **2026-11-30 10:22Z — the approval ticket is dispatched ([#6788](https://github.com/qf-studio/pilot/issues/6788)): the Manager writes the pending-approval row before the send. The execution-row read is done (numbers in the throughput roadmap).** Before: **2026-11-30 09:54Z — the Jev path fix merged ([#6782](https://github.com/qf-studio/pilot/issues/6782) → PR#6784) and is reviewed after the merge (21 tests pass, two mutations each fail the intended case; no defect). Not in a release yet. Next: the release, the box version, then the founder decision on enforce mode.** Before: 2026-11-30 09:21Z — the ticket for the Jev path (allowlisted command spans) is dispatched: [#6782](https://github.com/qf-studio/pilot/issues/6782). Two side steps need a read before a ticket.
 **Created**: 2026-11-30
 **Assignee**: Pilot (the ticket), the session (the reads)
 
@@ -41,7 +41,8 @@ The acceptance gate can be switched to enforce mode with no known defect. The ap
 ### Phase 1: The acceptance gate before enforce mode
 - [x] 1. The Jev path prefers the allowlisted command spans, as the regex path does (#6782)
 - [x] 2. The founder decides the switch of the acceptance gate to enforce mode: a config change on the box with a restart (operator, needs 1)
-- [ ] 3. After the switch: read the first ten pull request bodies for wrong "Not verified" lines (needs 2)
+- [x] 3. After the switch: read the first ten pull request bodies for wrong "Not verified" lines (needs 2) — read 12-02: 5 of 10 bodies have a wrong line for a go test command with a pipe inside a quoted -run pattern; the other lines are right (mutation bullets "run manually", one real 10-minute limit)
+- [ ] 4. The evidence runner accepts an operator character inside a single-quoted argument (#6887, needs 3)
 
 ### Side tracks
 - [x] Read how each approval handler writes the pending-approval row: no field comes from the sent message, so the Manager can write the whole row before the send
@@ -259,6 +260,56 @@ Linear, Jira, GitLab, Azure DevOps and Asana (their adapters have no real check 
 
 ---
 
+### LEG E1 — repo: qf-studio/pilot — title: fix(executor): the evidence runner accepts an operator character inside a single-quoted argument — a go test command with -run 'A|B' is no longer "Not verified"
+
+probe: present qf-studio/pilot func[[:space:]]hasDisallowedShellOperators\(
+probe: present qf-studio/pilot func[[:space:]]splitCommandFields\(
+probe: present qf-studio/pilot func[[:space:]]TestHasDisallowedShellOperators\(
+probe: absent  qf-studio/pilot func[[:space:]]TestHasDisallowedShellOperators_SingleQuoted
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-663. The evidence runner in `internal/executor/acceptance_evidence_run.go` runs the command of an acceptance bullet and pastes its output into the PR body. validateEvidenceCommand first calls hasDisallowedShellOperators. That function refuses a command when the whole text holds one of these bytes: a semicolon, an ampersand, a pipe, a backtick, a greater-than sign, a less-than sign or a newline, or one of the two expansion sequences, or a comment start. The refusal came with GH-5442, when the runner gave the line to a shell. The runner starts no shell now: splitCommandFields splits the line into arguments, keeps a single-quoted or double-quoted span as one argument, and the runner starts the program with those arguments.
+
+The byte scan does not look at quotes. A command such as go test with a -run pattern of two test names, joined by a pipe inside single quotes, is refused with the reason "Not verified: shell operators are not allowed in evidence commands". Five of the first ten PR bodies after 2026-11-30 15:32Z have that line for a valid command.
+
+This is a change of a security check. Keep it narrow: only the items below, only the two files named in the scope.
+
+## Scope
+
+1. hasDisallowedShellOperators does not count a byte or a sequence that is inside a single-quoted span. Inside single quotes a POSIX shell gives no character a special meaning, and splitCommandFields keeps the span as one argument.
+2. Each character outside a single-quoted span is checked as today. This includes each character inside a double-quoted span: a double-quoted span keeps the refusal of today for each listed byte and sequence.
+3. A command with a single quote that has no closing quote is refused with the reason of today.
+4. A newline is refused at each place, also inside a single-quoted span.
+5. The comment check (hasShellCommentStart) uses the same rule: a number sign inside a single-quoted span is no comment start.
+6. validateEvidenceCommand, isCommandAllowed, splitCommandFields and the runner do not change. The first token of the command is still checked against the allowlist.
+7. Tests in `internal/executor/acceptance_evidence_run_test.go`. A new table test with a name that starts with TestHasDisallowedShellOperators_SingleQuoted has these rows. Accepted: a go test command with a pipe inside a single-quoted -run pattern; a single-quoted argument that holds a semicolon; a single-quoted argument that holds a number sign after a space. Refused: a pipe outside quotes after a single-quoted argument; two ampersands outside quotes after a single-quoted argument; a pipe inside a double-quoted argument; a command substitution sequence inside a double-quoted argument; a single quote with no closing quote and a pipe after it; a newline inside a single-quoted span; a single-quoted span that closes, then a semicolon. Add one row to TestRunPasteOutputItem_ShellOperatorRefusal or a new test beside it: a go test command with a pipe inside a single-quoted -run pattern reaches the injected runner with the pattern as one argument.
+
+A caller must NOT be able to do these things after the change: start a second program from one evidence command; send output to a file; get an expansion of a variable or of a command; pass the allowlist with a first token that is not allowlisted.
+
+When a test fails for a reason that this change cannot cause, do not change that test and do not change code outside the scope. Name the test and its output in the PR body.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestHasDisallowedShellOperators` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run TestRunPasteOutputItem` passes; paste the output into the PR body.
+- [ ] Skip the check also inside a double-quoted span -> the row "a pipe inside a double-quoted argument" fails.
+- [ ] Accept a single quote with no closing quote -> the row for the open quote fails.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A shell. Backslash escapes. A change of the allowlist. A change of splitCommandFields. Any file other than `internal/executor/acceptance_evidence_run.go` and `internal/executor/acceptance_evidence_run_test.go`.
+
+## Refs
+
+- Navigator TASK-663 in this repo · GH-5442 (the refusal of shell operators) · GH-5437 (the allowlist)
+
+---
+
 ## Out of Scope
 
 - Gate 2 (base-presence) stays in shadow: its sample is 14 distinct cases.
@@ -309,3 +360,4 @@ go test -race -count=1 ./internal/executor/ -run 'TestAcceptanceClassifier|TestC
 - V1 → https://github.com/qf-studio/pilot/issues/6794
 - T1 → https://github.com/qf-studio/pilot/issues/6795
 - W1 → https://github.com/qf-studio/pilot/issues/6796
+- E1 → https://github.com/qf-studio/pilot/issues/6887
