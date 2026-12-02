@@ -104,23 +104,67 @@ var disallowedShellOperatorSequences = []string{"$(", "${"}
 // shell, which interpreted everything after the allowlisted first token.
 // This check runs before the allowlist check and before the command is ever
 // tokenized, so a rejected command is never spawned.
+//
+// GH-6887: a byte or sequence inside a single-quoted span is not counted, so
+// `go test -run 'TestA|TestB' ./...` is accepted. Inside single quotes a POSIX
+// shell gives no character a special meaning, and splitCommandFields keeps
+// the span as one argument. A double-quoted span is scanned as before, a
+// newline is refused everywhere, and a single quote with no closing quote is
+// refused.
 func hasDisallowedShellOperators(command string) bool {
+	masked, ok := maskSingleQuotedSpans(command)
+	if !ok {
+		return true
+	}
 	for _, b := range disallowedShellOperatorBytes {
-		if strings.IndexByte(command, b) >= 0 {
+		if strings.IndexByte(masked, b) >= 0 {
 			return true
 		}
 	}
 	for _, seq := range disallowedShellOperatorSequences {
-		if strings.Contains(command, seq) {
+		if strings.Contains(masked, seq) {
 			return true
 		}
 	}
-	return hasShellCommentStart(command)
+	return hasShellCommentStart(masked)
+}
+
+// maskSingleQuotedSpans returns command with each byte inside a single-quoted
+// span replaced by a neutral byte, except a newline, which is kept so it is
+// still refused. Quote spans are tracked the way splitCommandFields tracks
+// them: a single quote inside a double-quoted span opens no span. ok is false
+// when a single quote has no closing quote.
+func maskSingleQuotedSpans(command string) (masked string, ok bool) {
+	out := []byte(command)
+	var quote byte
+	for i := 0; i < len(out); i++ {
+		c := out[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else if c != '\n' {
+				out[i] = '_'
+			}
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		}
+	}
+	if quote == '\'' {
+		return "", false
+	}
+	return string(out), true
 }
 
 // hasShellCommentStart reports whether command contains a `#` that would
 // start a shell comment: at the very start of command, or preceded by a
-// space or tab.
+// space or tab. hasDisallowedShellOperators passes the command with its
+// single-quoted spans masked, so a `#` inside single quotes is no comment
+// start (GH-6887).
 func hasShellCommentStart(command string) bool {
 	if strings.HasPrefix(command, "#") {
 		return true
