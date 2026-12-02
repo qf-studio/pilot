@@ -1420,6 +1420,11 @@
         "name": "Route-Report",
         "aliases": [],
         "domain": "general"
+      },
+      "tag-push": {
+        "name": "Tag-Push",
+        "aliases": [],
+        "domain": "general"
       }
     },
     "tasks": {
@@ -10321,6 +10326,19 @@
         ],
         "created": "2026-12-01",
         "last_validated": "2026-12-01"
+      },
+      "mem-366": {
+        "type": "pitfall",
+        "summary": "A hand release tag can lose a race with the daily release train (2026-12-02). The pilot repository releases on a schedule at 16:00 Europe/Berlin (15:00Z; autopilot release, trigger on_schedule; the README says: let merged work ride the train, ad-hoc releases for incidents only). The session started a hand tag v2.331.4 at 14:25Z; the local push gate needs 20 minutes and failed once, so the tag reached GitHub at 15:08Z, six minutes after the train had released v2.332.0 from a later commit. The workflows of the older tag then (1) closed the version sync pull request of v2.332.0 as 'Superseded by v2.331.4' (docs-version-sync.yml closes each other sync PR with no version compare) and (2) started release, Docker and desktop builds that would publish an older version after a newer one. Repair: cancel the runs of the older tag, close its sync PR, delete the tag, re-run the Sync Docs Version run of the newer tag. Before a hand tag: read the release trigger and its next time in the box config (rule: read what the box already does), tell the founder that a train exists, do not start a tag push inside the hour before the train, and read gh release list again when the gate has passed. A release at an unknown time (v2.331.1 on 12-01 15:12Z) is the train, not an unknown hand.",
+        "path": "memories/pitfalls/mem-366.md",
+        "confidence": 0.9,
+        "concepts": [
+          "release",
+          "autopilot",
+          "tag-push"
+        ],
+        "created": "2026-12-02",
+        "last_validated": "2026-12-02"
       }
     }
   },
@@ -15458,7 +15476,8 @@
       "mem-322",
       "mem-323",
       "mem-333",
-      "mem-340"
+      "mem-340",
+      "mem-366"
     ],
     "aws": [
       "absolute-state-paths-bypass-cutover-shim",
@@ -16844,7 +16863,8 @@
       "goreleaser-rerun-on-published-tag-fails-422-push-formula-by-hand",
       "tag-push-runs-full-pre-push-gate",
       "mem-281",
-      "mem-335"
+      "mem-335",
+      "mem-366"
     ],
     "repo-onboarding-x": [
       "config-env-expansion-eats-dollar-vars-in-commands",
@@ -18006,13 +18026,16 @@
     ],
     "route-report": [
       "mem-364"
+    ],
+    "tag-push": [
+      "mem-366"
     ]
   },
-  "last_updated": "2026-12-02T11:54:03.639244+00:00",
+  "last_updated": "2026-12-02T15:11:56.331560+00:00",
   "stats": {
-    "total_nodes": 880,
+    "total_nodes": 882,
     "total_edges": 949,
-    "memory_count": 490
+    "memory_count": 491
   },
   "metadata": {
     "last_updated": null
