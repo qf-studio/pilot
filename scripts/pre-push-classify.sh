@@ -7,9 +7,13 @@
 #     stdin, exactly as git passes them to a pre-push hook.
 #   - Prints exactly one word to stdout: "docs-only" or "full".
 #   - Always exits 0 — classification itself never fails. Any uncertainty
-#     (new branch without a usable merge base, ref deletion, an errored/empty
-#     diff, no input at all) biases toward "full", per GH-4771's "fail toward
-#     the full gate on any doubt" rule.
+#     (new branch without a usable merge base, an errored/empty diff, no
+#     input at all) biases toward "full", per GH-4771's "fail toward the
+#     full gate on any doubt" rule.
+#   - A ref deletion (null local OID) adds no path to the union: it is
+#     logged to stderr and skipped, but still counts as a ref that was read.
+#     A push of deletions only therefore classifies as "docs-only" — there is
+#     no content to test (TASK-666).
 #   - Diagnostics (why a decision was made) go to stderr, never stdout, so
 #     stdout stays a clean single-word classification callers can capture
 #     with `$(...)`.
@@ -46,8 +50,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     saw_ref=1
 
     if [[ "$local_sha" =~ $NULL_SHA_RE ]]; then
-        echo "pre-push-classify: ref deletion (${remote_ref}) -> full gate" >&2
-        classify_full
+        echo "pre-push-classify: ref deletion adds no path (${remote_ref})" >&2
+        continue
     fi
 
     if [[ "$remote_sha" =~ $NULL_SHA_RE ]]; then
