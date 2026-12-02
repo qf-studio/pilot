@@ -220,6 +220,30 @@ func TestRunPasteOutputItem_ShellOperatorRefusal(t *testing.T) {
 			}
 		}
 	})
+
+	// GH-6887: a pipe inside a single-quoted -run pattern is no operator; the
+	// command reaches the runner and the pattern stays one argument.
+	t.Run("pipe inside a single-quoted -run pattern reaches the runner", func(t *testing.T) {
+		command := "go test -race -count=1 ./internal/executor/ -run 'TestA|TestB'"
+		runner := &fakeAcceptanceCommandRunner{responses: map[string]fakeCommandResponse{
+			command: {output: "ok"},
+		}}
+		item := ClassifyAcceptanceItem("paste the output of `" + command + "`")
+		result := runPasteOutputItem(context.Background(), runner, "/tmp/whatever", item, defaultTestAllowedCommands)
+		if result.NotVerifiedReason != "" {
+			t.Fatalf("unexpected NotVerifiedReason: %s", result.NotVerifiedReason)
+		}
+		if len(runner.calls) != 1 || runner.calls[0] != command {
+			t.Fatalf("runner calls = %q, want exactly [%q]", runner.calls, command)
+		}
+		argv, err := splitCommandFields(runner.calls[0])
+		if err != nil {
+			t.Fatalf("splitCommandFields(%q) unexpected error: %v", runner.calls[0], err)
+		}
+		if got := argv[len(argv)-1]; got != "TestA|TestB" {
+			t.Fatalf("last argument = %q, want %q (argv %q)", got, "TestA|TestB", argv)
+		}
+	})
 }
 
 // --- Shell-operator detection and argv splitting ---
@@ -251,6 +275,35 @@ func TestHasDisallowedShellOperators(t *testing.T) {
 		if got := hasDisallowedShellOperators(c.command); got != c.want {
 			t.Errorf("hasDisallowedShellOperators(%q) = %v, want %v", c.command, got, c.want)
 		}
+	}
+}
+
+// GH-6887: a byte or sequence inside a single-quoted span is not an operator;
+// each character outside one, including inside a double-quoted span, is
+// checked as before.
+func TestHasDisallowedShellOperators_SingleQuoted(t *testing.T) {
+	cases := []struct {
+		name    string
+		command string
+		want    bool
+	}{
+		{"pipe inside a single-quoted -run pattern", "go test -race -count=1 ./internal/executor/ -run 'TestA|TestB'", false},
+		{"semicolon inside a single-quoted argument", "go test -run 'TestA;TestB' ./...", false},
+		{"number sign after a space inside a single-quoted argument", "go test -run 'TestA #x' ./...", false},
+		{"pipe outside quotes after a single-quoted argument", "go test -run 'TestA' ./... | tee out.txt", true},
+		{"two ampersands outside quotes after a single-quoted argument", "go test -run 'TestA' ./... && echo second", true},
+		{"a pipe inside a double-quoted argument", `go test -run "TestA|TestB" ./...`, true},
+		{"command substitution inside a double-quoted argument", `go test -run "$(echo TestA)" ./...`, true},
+		{"single quote with no closing quote and a pipe after it", "go test -run 'TestA | tee out.txt", true},
+		{"newline inside a single-quoted span", "go test -run 'TestA\nTestB' ./...", true},
+		{"single-quoted span closes, then a semicolon", "go test -run 'TestA'; rm -rf /", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := hasDisallowedShellOperators(c.command); got != c.want {
+				t.Errorf("hasDisallowedShellOperators(%q) = %v, want %v", c.command, got, c.want)
+			}
+		})
 	}
 }
 
