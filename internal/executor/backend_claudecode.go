@@ -618,9 +618,11 @@ func (b *ClaudeCodeBackend) executeWithFromPR(ctx context.Context, opts ExecuteO
 	// so a write boundary is a PreToolUse hook delivered via --settings. Fail
 	// closed: a session that asked for a boundary does not run without it.
 	// GH-6252: the read guard rides in the same settings file, on every run.
+	// GH-6888: so does crossSessionInbound: refuse (refuse_peer_messages).
 	readSpec := b.config.readGuardSpec()
-	if opts.WriteBoundary != "" || readSpec != nil {
-		settingsPath, guardCleanup, guardErr := setupRunGuards(opts.ProjectPath, opts.WriteBoundary, readSpec)
+	refusePeers := b.config.RefusePeerMessagesEnabled()
+	if opts.WriteBoundary != "" || readSpec != nil || refusePeers {
+		settingsPath, guardCleanup, guardErr := setupRunGuards(opts.ProjectPath, opts.WriteBoundary, readSpec, refusePeers)
 		if guardErr != nil {
 			return nil, guardErr
 		}

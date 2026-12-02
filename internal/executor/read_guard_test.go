@@ -59,7 +59,7 @@ func TestReadGuardScript(t *testing.T) {
 	if spec == nil || spec.Home != pilotHome || spec.ConfigPath != cfgPath {
 		t.Fatalf("spec = %+v, want home %q config %q", spec, pilotHome, cfgPath)
 	}
-	settings, cleanup, err := setupRunGuards(worktree, "", spec)
+	settings, cleanup, err := setupRunGuards(worktree, "", spec, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestReadGuardProcEnvironGlob(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	spec := &readGuardSpec{Home: filepath.Join(home, ".pilot"), ConfigPath: filepath.Join(home, ".pilot", "config.yaml")}
-	settings, cleanup, err := setupRunGuards(t.TempDir(), "", spec)
+	settings, cleanup, err := setupRunGuards(t.TempDir(), "", spec, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestReadGuardScriptPython3Fallback(t *testing.T) {
 	cfgPath := filepath.Join(pilotHome, "config.yaml")
 	worktree := t.TempDir()
 	spec := &readGuardSpec{Home: pilotHome, ConfigPath: cfgPath}
-	settings, cleanup, err := setupRunGuards(worktree, "", spec)
+	settings, cleanup, err := setupRunGuards(worktree, "", spec, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestReadGuardSettingsWithWriteBoundary(t *testing.T) {
 		} `json:"hooks"`
 	}
 	load := func(boundary string) hooks {
-		path, cleanup, err := setupRunGuards("/proj", boundary, spec)
+		path, cleanup, err := setupRunGuards("/proj", boundary, spec, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,41 +303,155 @@ func TestReadGuardSettingsWithWriteBoundary(t *testing.T) {
 	}
 }
 
+// runSettings is the part of a run settings file the GH-6888 tests read.
+type runSettings struct {
+	Hooks *struct {
+		PreToolUse []struct {
+			Matcher string `json:"matcher"`
+		} `json:"PreToolUse"`
+	} `json:"hooks"`
+	CrossSessionInbound *string `json:"crossSessionInbound"`
+}
+
+func parseRunSettings(t *testing.T, raw []byte) runSettings {
+	t.Helper()
+	var s runSettings
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatalf("settings not JSON: %v: %q", err, raw)
+	}
+	return s
+}
+
+func (s runSettings) refusesPeers() bool {
+	return s.CrossSessionInbound != nil && *s.CrossSessionInbound == "refuse"
+}
+
+// mutation pin: the crossSessionInbound key dropped from the settings JSON of setupRunGuards -> this test fails
+func TestRefusePeerSettingsFile(t *testing.T) {
+	load := func(read *readGuardSpec, refusePeers bool) (runSettings, string) {
+		t.Helper()
+		path, cleanup, err := setupRunGuards("/proj", "", read, refusePeers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parseRunSettings(t, raw), string(raw)
+	}
+
+	// No hook entry: the key alone, no hooks key.
+	s, raw := load(nil, true)
+	if !s.refusesPeers() {
+		t.Errorf("no hook, refusePeers: crossSessionInbound is not refuse: %s", raw)
+	}
+	if s.Hooks != nil || strings.Contains(raw, `"hooks"`) {
+		t.Errorf("no hook entry, but the settings carry a hooks key: %s", raw)
+	}
+
+	// The read guard hook and the key together.
+	spec := &readGuardSpec{Home: "/home/x/guarded", ConfigPath: "/home/x/guarded/config.yaml"}
+	s, raw = load(spec, true)
+	if !s.refusesPeers() {
+		t.Errorf("read guard, refusePeers: crossSessionInbound is not refuse: %s", raw)
+	}
+	if s.Hooks == nil || len(s.Hooks.PreToolUse) != 1 || s.Hooks.PreToolUse[0].Matcher != readGuardMatcher {
+		t.Errorf("read guard hook lost beside the key: %s", raw)
+	}
+
+	// refusePeers false: no key, the hook stays.
+	s, raw = load(spec, false)
+	if s.CrossSessionInbound != nil {
+		t.Errorf("refusePeers false, but crossSessionInbound is set: %s", raw)
+	}
+	if s.Hooks == nil || len(s.Hooks.PreToolUse) != 1 {
+		t.Errorf("refusePeers false lost the read guard hook: %s", raw)
+	}
+}
+
+func TestRefusePeerMessagesEnabled(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		name string
+		cfg  *ClaudeCodeConfig
+		want bool
+	}{
+		{"nil config", nil, true},
+		{"unset", &ClaudeCodeConfig{}, true},
+		{"true", &ClaudeCodeConfig{RefusePeerMessages: &on}, true},
+		{"false", &ClaudeCodeConfig{RefusePeerMessages: &off}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.RefusePeerMessagesEnabled(); got != tc.want {
+				t.Errorf("RefusePeerMessagesEnabled() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestReadGuardBackendPassesSettingsOnEveryRun checks that a plain ticket run
-// (no write boundary) still gets --settings with the read guard, and that
-// read_guard: false removes it.
+// (no write boundary) still gets --settings with the read guard, that
+// read_guard: false keeps a settings file with crossSessionInbound: refuse and
+// no hook (GH-6888), and that refuse_peer_messages: false on top removes it.
+//
+// mutation pin: the task backend calls setupRunGuards only when the read guard is on or a write boundary is set -> this test fails
 func TestReadGuardBackendPassesSettingsOnEveryRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake-CLI test relies on shell scripts")
 	}
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
-	argsFile := filepath.Join(tmp, "args")
+	capture := filepath.Join(tmp, "captured")
 	cli := filepath.Join(tmp, "fake-claude")
-	body := "#!/bin/sh\nprintf '%s\\n' \"$*\" > " + argsFile + "\nexit 0\n"
+	body := `#!/bin/sh
+printf '%s\n' "$*" > ` + capture + `.args
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--settings" ]; then cp "$a" ` + capture + `.settings; fi
+  prev=$a
+done
+exit 0
+`
 	if err := os.WriteFile(cli, []byte(body), 0o755); err != nil { //nolint:gosec // fake CLI must be executable
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	run := func(cfg *ClaudeCodeConfig) string {
+	run := func(cfg *ClaudeCodeConfig) (string, []byte) {
+		_ = os.Remove(capture + ".settings")
 		b := NewClaudeCodeBackend(cfg)
 		if _, err := b.Execute(ctx, ExecuteOptions{Prompt: "hi", ProjectPath: t.TempDir(), EventHandler: func(BackendEvent) {}}); err != nil {
 			t.Fatalf("Execute: %v", err)
 		}
-		raw, err := os.ReadFile(argsFile)
+		raw, err := os.ReadFile(capture + ".args")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(raw)
+		settings, _ := os.ReadFile(capture + ".settings")
+		return string(raw), settings
 	}
 
-	if args := run(&ClaudeCodeConfig{Command: cli}); !strings.Contains(args, "--settings") {
-		t.Errorf("default run has no --settings: %q", args)
+	args, settings := run(&ClaudeCodeConfig{Command: cli})
+	if !strings.Contains(args, "--settings") {
+		t.Fatalf("default run has no --settings: %q", args)
 	}
+	if s := parseRunSettings(t, settings); !s.refusesPeers() || s.Hooks == nil || len(s.Hooks.PreToolUse) != 1 {
+		t.Errorf("default run settings lack the read guard hook or crossSessionInbound refuse: %s", settings)
+	}
+
 	off := false
-	if args := run(&ClaudeCodeConfig{Command: cli, ReadGuard: &off}); strings.Contains(args, "--settings") {
-		t.Errorf("read_guard: false run still has --settings: %q", args)
+	args, settings = run(&ClaudeCodeConfig{Command: cli, ReadGuard: &off})
+	if !strings.Contains(args, "--settings") {
+		t.Fatalf("read_guard: false run with the default refuse_peer_messages has no --settings: %q", args)
+	}
+	if s := parseRunSettings(t, settings); !s.refusesPeers() || s.Hooks != nil {
+		t.Errorf("read_guard: false run: want crossSessionInbound refuse and no hooks key: %s", settings)
+	}
+
+	if args, _ := run(&ClaudeCodeConfig{Command: cli, ReadGuard: &off, RefusePeerMessages: &off}); strings.Contains(args, "--settings") {
+		t.Errorf("read_guard: false, refuse_peer_messages: false run still has --settings: %q", args)
 	}
 }
 
@@ -385,11 +499,23 @@ printf '1. **feat(a): one** - first\n2. **feat(b): two** - second\n'
 	if err != nil || !strings.Contains(string(settings), readGuardName) {
 		t.Errorf("planning settings lack the read guard: %q (%v)", settings, err)
 	}
+	if !parseRunSettings(t, settings).refusesPeers() {
+		t.Errorf("planning settings lack crossSessionInbound refuse: %s", settings)
+	}
 
 	off := false
 	plan(&ClaudeCodeConfig{ReadGuard: &off})
+	settings, err = os.ReadFile(capture + ".settings")
+	if err != nil {
+		t.Fatalf("read_guard: false planning run with the default refuse_peer_messages has no --settings: %v", err)
+	}
+	if s := parseRunSettings(t, settings); !s.refusesPeers() || s.Hooks != nil {
+		t.Errorf("read_guard: false planning run: want crossSessionInbound refuse and no hooks key: %s", settings)
+	}
+
+	plan(&ClaudeCodeConfig{ReadGuard: &off, RefusePeerMessages: &off})
 	args, _ = os.ReadFile(capture + ".args")
 	if strings.Contains(string(args), "--settings") {
-		t.Errorf("read_guard: false planning run still has --settings: %q", args)
+		t.Errorf("read_guard: false, refuse_peer_messages: false planning run still has --settings: %q", args)
 	}
 }

@@ -2409,9 +2409,14 @@ exit 0
 				} `json:"hooks"`
 			} `json:"PreToolUse"`
 		} `json:"hooks"`
+		CrossSessionInbound string `json:"crossSessionInbound"`
 	}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		t.Fatalf("settings is not valid JSON: %v\n%s", err, raw)
+	}
+	// GH-6888: the write boundary hook and the peer refusal share the file.
+	if settings.CrossSessionInbound != "refuse" {
+		t.Errorf("crossSessionInbound = %q, want refuse: %s", settings.CrossSessionInbound, raw)
 	}
 	if len(settings.Hooks.PreToolUse) != 1 {
 		t.Fatalf("PreToolUse entries = %d, want 1: %s", len(settings.Hooks.PreToolUse), raw)
@@ -2433,7 +2438,8 @@ exit 0
 		t.Errorf("per-run settings dir still exists after the run: %v", err)
 	}
 
-	// No boundary and no read guard, no --settings.
+	// No boundary, no read guard and no peer refusal, no --settings.
+	backend = NewClaudeCodeBackend(&ClaudeCodeConfig{Command: script, ReadGuard: &noReadGuard, RefusePeerMessages: &noReadGuard})
 	if _, err := backend.Execute(ctx, ExecuteOptions{Prompt: "hello", ProjectPath: project, EventHandler: func(BackendEvent) {}}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}

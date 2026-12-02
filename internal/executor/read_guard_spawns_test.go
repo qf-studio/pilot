@@ -44,12 +44,13 @@ exit 0
 	return cli, dir, capture
 }
 
-// disableReadGuardForTest turns the helper-spawn read guard off for tests that
-// run a non-claude binary as the "CLI": it would reject the --settings flag.
+// disableReadGuardForTest turns the helper-spawn read guard and the peer
+// message refusal off for tests that run a non-claude binary as the "CLI": it
+// would reject the --settings flag.
 func disableReadGuardForTest(t *testing.T) {
 	t.Helper()
 	off := false
-	SetReadGuardConfig(&ClaudeCodeConfig{ReadGuard: &off})
+	SetReadGuardConfig(&ClaudeCodeConfig{ReadGuard: &off, RefusePeerMessages: &off})
 	t.Cleanup(func() { SetReadGuardConfig(nil) })
 }
 
@@ -118,6 +119,7 @@ func guardTestEnv(t *testing.T) (cli, capture string) {
 	return cli, capture
 }
 
+// mutation pin: withReadGuard returns early when the read guard is off (the peer message refusal lost) -> this test fails
 func TestReadGuardReachesHelperSpawns(t *testing.T) {
 	cli, capture := guardTestEnv(t)
 
@@ -133,14 +135,28 @@ func TestReadGuardReachesHelperSpawns(t *testing.T) {
 			if !strings.Contains(got, readGuardName) || !strings.Contains(got, readGuardMatcher) {
 				t.Errorf("default spawn has no read guard hook in --settings: %q", got)
 			}
+			if got == "" || !parseRunSettings(t, []byte(got)).refusesPeers() {
+				t.Errorf("default spawn settings lack crossSessionInbound refuse: %q", got)
+			}
 
 			if followsRunnerConfig(name) {
 				return
 			}
+			// GH-6888: the read guard off still refuses peer messages.
 			SetReadGuardConfig(&ClaudeCodeConfig{ReadGuard: &off})
 			spawn()
+			got = capturedSettings(t, capture)
+			if got == "" {
+				t.Fatalf("read_guard: false spawn has no --settings: crossSessionInbound refuse lost")
+			}
+			if s := parseRunSettings(t, []byte(got)); !s.refusesPeers() || s.Hooks != nil {
+				t.Errorf("read_guard: false spawn: want crossSessionInbound refuse and no hooks key: %q", got)
+			}
+
+			SetReadGuardConfig(&ClaudeCodeConfig{ReadGuard: &off, RefusePeerMessages: &off})
+			spawn()
 			if got := capturedSettings(t, capture); got != "" {
-				t.Errorf("read_guard: false spawn still has --settings: %q", got)
+				t.Errorf("read_guard: false, refuse_peer_messages: false spawn still has --settings: %q", got)
 			}
 		})
 	}
@@ -248,10 +264,19 @@ func TestWithReadGuardFailsClosedWhenHomeUnresolvable(t *testing.T) {
 		t.Error("guard enabled, home unresolvable: want an error, got none (spawn would run unguarded)")
 	}
 	off := false
-	if _, _, err := withReadGuard(&ClaudeCodeConfig{ReadGuard: &off}, args); err != nil {
+	got, cleanup, err := withReadGuard(&ClaudeCodeConfig{ReadGuard: &off}, args)
+	if err != nil {
 		t.Errorf("guard switched off must not error: %v", err)
 	}
-	got, cleanup, err := withReadGuard(&ClaudeCodeConfig{PilotHome: t.TempDir()}, args)
+	cleanup()
+	// GH-6888: the peer message refusal needs no Pilot home.
+	if len(got) != 3 || got[1] != "--settings" {
+		t.Errorf("guard off, refuse_peer_messages default: args = %v, want --settings appended", got)
+	}
+	if got, _, err := withReadGuard(&ClaudeCodeConfig{ReadGuard: &off, RefusePeerMessages: &off}, args); err != nil || len(got) != 1 {
+		t.Errorf("guard and refusal off: args = %v, err = %v, want args unchanged", got, err)
+	}
+	got, cleanup, err = withReadGuard(&ClaudeCodeConfig{PilotHome: t.TempDir()}, args)
 	if err != nil {
 		t.Fatalf("explicit PilotHome must not error: %v", err)
 	}
@@ -324,9 +349,24 @@ func TestReadGuardRunnerSpawnsHonorReadGuardOff(t *testing.T) {
 	r := NewRunner()
 	r.config = &BackendConfig{ClaudeCode: &ClaudeCodeConfig{Command: cli, ReadGuard: &off}}
 
-	_, _ = r.getPostExecutionSummary(ctx, t.TempDir())
-	_, _ = r.getContractEvidence(ctx, t.TempDir(), []string{"field"})
-	if got := capturedSettings(t, capture); got != "" {
-		t.Errorf("read_guard: false still passes --settings: %q", got)
+	for name, spawn := range map[string]func(){
+		"post-execution summary": func() { _, _ = r.getPostExecutionSummary(ctx, t.TempDir()) },
+		"contract evidence":      func() { _, _ = r.getContractEvidence(ctx, t.TempDir(), []string{"field"}) },
+	} {
+		// GH-6888: read_guard: false drops the hook, not the peer refusal.
+		r.config.ClaudeCode.RefusePeerMessages = nil
+		spawn()
+		got := capturedSettings(t, capture)
+		if got == "" {
+			t.Errorf("%s: read_guard: false has no --settings: crossSessionInbound refuse lost", name)
+		} else if s := parseRunSettings(t, []byte(got)); !s.refusesPeers() || s.Hooks != nil {
+			t.Errorf("%s: read_guard: false: want crossSessionInbound refuse and no hooks key: %q", name, got)
+		}
+
+		r.config.ClaudeCode.RefusePeerMessages = &off
+		spawn()
+		if got := capturedSettings(t, capture); got != "" {
+			t.Errorf("%s: read_guard: false, refuse_peer_messages: false still passes --settings: %q", name, got)
+		}
 	}
 }
