@@ -3459,7 +3459,7 @@
       "TASK-656": {
         "path": ".agent/tasks/TASK-656-run-process-cleanup.md",
         "title": "Run process clean-up \u2014 the daemon stops every process that a run started; a gate that its time limit killed says so",
-        "status": "planned",
+        "status": "dispatched",
         "concepts": [
           "context",
           "markers",
@@ -3468,6 +3468,9 @@
           "knowledge",
           "api",
           "testing"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6889"
         ]
       },
       "TASK-657": {
