@@ -3671,9 +3671,9 @@
         ]
       },
       "TASK-665": {
-        "path": ".agent/tasks/TASK-665-required-check-mismatch-wait-time.md",
+        "path": ".agent/tasks/archive/TASK-665-required-check-mismatch-wait-time.md",
         "title": "Autopilot required-check mismatch \u2014 a wait time before the verdict, so a late summary job does not fail a green pull request",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "deployment",

@@ -1,6 +1,6 @@
 # TASK-667: Dashboard history — a failed, stalled or held row shows its outcome, not the word "running"
 
-**Status**: 🚀 **The ticket is DISPATCHED 2026-12-02 10:15Z → [pilot#6881](https://github.com/qf-studio/pilot/issues/6881) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("Approved, go" on the list with "a ticket for the dashboard label"). One ticket.
+**Status**: ✅ **12-02 10:45Z: the ticket merged (#6881 → PR#6882, 10:43Z, `d85ad89c3`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6882#issuecomment-7342934353): the package tests pass, three mutations each fail the intended test, no defect.** One note: a run that failed in CI showed `ci_failed` and shows `failed` now; the meter keeps the CI step. Open: a release (v2.331.2 does not hold it), then a look at a failed row on the box dashboard. Before: 🚀 **The ticket is DISPATCHED 2026-12-02 10:15Z → [pilot#6881](https://github.com/qf-studio/pilot/issues/6881) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("Approved, go" on the list with "a ticket for the dashboard label"). One ticket.
 **Created**: 2026-12-02
 **Assignee**: Pilot
 
@@ -42,7 +42,7 @@
 ## Route
 
 ### Phase 1: The label
-- [ ] 1. A failed, stalled or held history row shows its outcome word; the meter keeps the stage (#6881)
+- [x] 1. A failed, stalled or held history row shows its outcome word; the meter keeps the stage (#6881)
 
 ### Waits for you
 - [ ] Nothing.
@@ -122,7 +122,7 @@ go test -race -count=1 ./internal/dashboard/
 
 ## Done
 
-- [ ] The ticket is merged and reviewed after the merge.
+- [x] The ticket is merged and reviewed after the merge.
 - [ ] A release holds the change; a failed row on the box dashboard reads "failed".
 
 ---
