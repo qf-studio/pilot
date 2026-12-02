@@ -327,18 +327,85 @@ func TestStageInfoForExecution_RunningPassthrough(t *testing.T) {
 	}
 }
 
-// stalled keeps the rung label (shows where it died) and flags failure,
-// like failed — it is deliberately not a muted outcome.
-func TestStageInfoForExecution_StalledKeepsRung(t *testing.T) {
+// stalled labels its outcome and keeps the rung on the meter (Reached shows
+// where it died) and flags failure, like failed — it is deliberately not a
+// muted outcome (TASK-667/GH-6881).
+func TestStageInfoForExecution_StalledLabelKeepsRung(t *testing.T) {
 	events := []*memory.Event{
 		evt(memory.StageSpecValidated),
 		evt(memory.StageRunning),
 		evt(memory.StageCommit),
 	}
 	got := stageInfoForExecution(events, "stalled")
-	want := StageInfo{Reached: 3, Label: "commit", Failed: true, Known: true, Muted: false}
+	want := StageInfo{Reached: 3, Label: "stalled", Failed: true, Known: true, Muted: false}
 	if got != want {
 		t.Errorf("stalled run: got %+v, want %+v", got, want)
+	}
+}
+
+// TestStageInfoForExecution_OutcomeLabel is the TASK-667/GH-6881 regression:
+// a failed, stalled or needs_human row with events labels its outcome word —
+// a run that failed in the agent stage must not read "running" — while the
+// meter (Reached, Failed) still shows where the run stopped. A row with no
+// events stays unknown, and running/completed rows keep their stage label.
+func TestStageInfoForExecution_OutcomeLabel(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+		events []*memory.Event
+		want   StageInfo
+	}{
+		{
+			name:   "failed with events to running",
+			status: "failed",
+			events: []*memory.Event{evt(memory.StageSpecValidated), evt(memory.StageRunning)},
+			want:   StageInfo{Reached: stageLadderPosition(memory.StageRunning), Label: "failed", Failed: true, Known: true},
+		},
+		{
+			name:   "stalled with events to commit",
+			status: "stalled",
+			events: []*memory.Event{evt(memory.StageSpecValidated), evt(memory.StageRunning), evt(memory.StageCommit)},
+			want:   StageInfo{Reached: stageLadderPosition(memory.StageCommit), Label: "stalled", Failed: true, Known: true},
+		},
+		{
+			name:   "needs_human with events to running",
+			status: "needs_human",
+			events: []*memory.Event{evt(memory.StageSpecValidated), evt(memory.StageRunning)},
+			want:   StageInfo{Reached: stageLadderPosition(memory.StageRunning), Label: "held", Failed: false, Known: true},
+		},
+		{
+			name:   "failed with no events",
+			status: "failed",
+			events: nil,
+			want:   StageInfo{},
+		},
+		{
+			name:   "running with events to running",
+			status: "running",
+			events: []*memory.Event{evt(memory.StageSpecValidated), evt(memory.StageRunning)},
+			want:   StageInfo{Reached: stageLadderPosition(memory.StageRunning), Label: "running", Failed: false, Known: true},
+		},
+		{
+			name:   "completed with events to merged",
+			status: "completed",
+			events: []*memory.Event{
+				evt(memory.StageSpecValidated),
+				evt(memory.StageRunning),
+				evt(memory.StageCommit),
+				evt(memory.StagePRCreated),
+				evt(memory.StageCIPassed),
+				evt(memory.StageMerged),
+			},
+			want: StageInfo{Reached: stageLadderPosition(memory.StageMerged), Label: "merged", Failed: false, Known: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stageInfoForExecution(tt.events, tt.status)
+			if got != tt.want {
+				t.Errorf("stageInfoForExecution(%v, %q) = %+v, want %+v", tt.events, tt.status, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -545,7 +612,7 @@ func TestResolveHistoryStatus_SupersededNotRenderedAsFailure(t *testing.T) {
 			events:     []*memory.Event{evt(memory.StageCIFailed)},
 			want: HistoryStatus{
 				Status: "failed",
-				Stage:  StageInfo{Reached: 4, Label: "ci_failed", Failed: true, Known: true, Muted: false},
+				Stage:  StageInfo{Reached: 4, Label: "failed", Failed: true, Known: true, Muted: false},
 			},
 		},
 		{

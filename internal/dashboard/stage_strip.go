@@ -81,8 +81,9 @@ func displayStatus(execStatus string) string {
 
 // mutedOutcomes are terminal statuses that never name a ladder rung: the row
 // label shows the outcome itself (a skipped run must not read "running") and
-// the meter renders muted. stalled is excluded — it keeps the rung label to
-// show where the run died, like failed.
+// the meter renders muted. failed, stalled and needs_human are excluded — they
+// are not muted: the label names the outcome (see outcomeLabels) and the
+// meter, unmuted, shows the rung where the run stopped.
 //
 // declined-preflight (GH-4368): the intent judge declines a task before any
 // work starts, so the row has zero execution_events — with no override it
@@ -138,10 +139,25 @@ var stageStripCleanTerminalEvents = map[memory.Stage]bool{
 	memory.StageDecomposed: true,
 }
 
+// outcomeLabels are terminal statuses that stopped at a real ladder rung
+// (TASK-667/GH-6881): the label names the outcome and the meter (Reached,
+// Failed) shows where the run stopped. Before this, a run that failed in the
+// agent stage showed a ✗ icon beside the label "running" and read as still in
+// progress. The label column is stageLabelWidth (10) wide, so needs_human
+// reads "held".
+var outcomeLabels = map[string]string{
+	"failed":      "failed",
+	"stalled":     "stalled",
+	"needs_human": "held",
+}
+
 // stageInfoForExecution derives the history-row StageInfo from the event
 // timeline plus the authoritative executions.status. The label override is
 // status-driven, never event-driven, so GH-4023's stray-late-event guard in
-// buildStageInfo is untouched.
+// buildStageInfo is untouched. The label names the outcome, the meter shows
+// where the run stopped: a failed, stalled or needs_human row with events
+// labels its outcome word (outcomeLabels) and keeps Reached/Failed from the
+// events; a row with no events stays unknown (no stage evidence to show).
 //
 // A muted outcome forces Known=true even when the row has zero events (e.g.
 // declined-preflight, GH-4368): unlike a genuinely unaccounted-for row (no
@@ -154,6 +170,9 @@ func stageInfoForExecution(events []*memory.Event, status string) StageInfo {
 		info.Label = truncateString(status, maxStageStripLabelWidth)
 		info.Muted = true
 		info.Known = true
+	}
+	if label, ok := outcomeLabels[status]; ok && info.Known {
+		info.Label = label
 	}
 	return info
 }
