@@ -674,7 +674,9 @@ step_agent_user() {
 }
 
 step_daemon_membership() {
-    if id -nG "$DAEMON_USER" | tr ' ' '\n' | grep -qx "$GROUP"; then
+    local groups
+    # A failed id gives false here, as the pipe into grep did (pipefail).
+    if groups="$(id -nG "$DAEMON_USER" | tr ' ' '\n')" && grep -qx "$GROUP" <<<"$groups"; then
         RESULT=skipped
         return 0
     fi
@@ -811,7 +813,11 @@ cloud_init_plan() {
 # has_active_root_line FILE — FILE has a line that gives the daemon user sudo
 # to root, one the apply would comment out.
 has_active_root_line() {
-    cloud_init_plan "$1" | grep -q '^DISABLE'
+    local plan
+    # grep reads no pipe: under pipefail an early exit of grep -q is a race
+    # (SC2337). A failed plan is false, as the pipe was.
+    plan="$(cloud_init_plan "$1")" || return 1
+    grep -q '^DISABLE' <<<"$plan"
 }
 
 # restore_cloud_init BACKUP — put BACKUP back with the mode and owner the file

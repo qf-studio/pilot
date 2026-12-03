@@ -61,10 +61,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The ShellCheck version is fixed: a new release must not fail this job
+      # with no change of the code. An upgrade is a change of this version line.
       - name: ShellCheck
         uses: ludeeus/action-shellcheck@2.0.0
         with:
           scandir: scripts/box
+          version: v0.12.0
 
       - name: Run pilot-backup-s3 test suite
         run: ./scripts/box/pilot-backup-s3_test.sh
