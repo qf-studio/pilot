@@ -3726,9 +3726,9 @@
         ]
       },
       "TASK-668": {
-        "path": ".agent/tasks/TASK-668-task-sessions-refuse-peer-messages.md",
+        "path": ".agent/tasks/archive/TASK-668-task-sessions-refuse-peer-messages.md",
         "title": "Task sessions refuse messages from other Claude Code sessions",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "deployment",
