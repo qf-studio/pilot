@@ -1,6 +1,6 @@
 # TASK-669: The ShellCheck job of CI has a pinned version, and the box scripts pass ShellCheck 0.12.0
 
-**Status**: 🚀 **The ticket is DISPATCHED 2026-12-03 16:05Z → [pilot#6905](https://github.com/qf-studio/pilot/issues/6905) (`pilot` + `no-decompose`).** Nothing is held. Open after the merge: the review, then the branch update of pull request 6904 (ticket #6903, held with `pilot-needs-human`). Planned 2026-12-03 16:04Z. Founder go: 12-03 ("let's fix that"). One ticket.
+**Status**: ✅ **12-03 17:15Z: DONE AND ARCHIVED.** The ticket merged (#6905 → PR#6906, 16:44Z, `dd1810dae`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6906#issuecomment-7386169272): no defect; the mock suite has 925 checks (923 before), and two mutations each fail only the intended check. The job "Box Scripts (ShellCheck + tests)" is green on main with ShellCheck v0.12.0 (run 47154221323). Pull request 6904 (ticket #6903) got a branch update at 16:46Z; the daemon took it again (`redriveHeldPR`) and all 10 checks passed at 17:04Z. Nothing is open. Before: 🚀 **The ticket is DISPATCHED 2026-12-03 16:05Z → [pilot#6905](https://github.com/qf-studio/pilot/issues/6905) (`pilot` + `no-decompose`).** Nothing is held. Open after the merge: the review, then the branch update of pull request 6904 (ticket #6903, held with `pilot-needs-human`). Planned 2026-12-03 16:04Z. Founder go: 12-03 ("let's fix that"). One ticket.
 **Created**: 2026-12-03
 **Assignee**: Pilot
 
@@ -32,24 +32,24 @@
 
 ## Acceptance Criteria
 
-- [ ] The ShellCheck step names one fixed ShellCheck version.
-- [ ] ShellCheck 0.12.0 gives no line for `scripts/box`.
-- [ ] The mock test suite and the real-host test suite of the agent user script pass in CI.
-- [ ] Pull request 6904 has a green "Box Scripts (ShellCheck + tests)" job after its branch update.
+- [x] The ShellCheck step names one fixed ShellCheck version.
+- [x] ShellCheck 0.12.0 gives no line for `scripts/box`.
+- [x] The mock test suite and the real-host test suite of the agent user script pass in CI.
+- [x] Pull request 6904 has a green "Box Scripts (ShellCheck + tests)" job after its branch update.
 
 ---
 
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The ShellCheck job uses a fixed version, and the seven pipes into grep have a form with no race (#6905)
+- [x] 1. The ShellCheck job uses a fixed version, and the seven pipes into grep have a form with no race (#6905)
 
 ### Phase 2: The held ticket
-- [ ] 2. Review the pull request after the merge and post the review comment (needs 1)
-- [ ] 3. Update the branch of pull request 6904 and read its checks (operator, needs 1)
+- [x] 2. Review the pull request after the merge and post the review comment (needs 1)
+- [x] 3. Update the branch of pull request 6904 and read its checks (operator, needs 1)
 
 ### Waits for you
-- [ ] Nothing.
+- [x] Nothing.
 
 ---
 
@@ -140,9 +140,9 @@ gh pr checks <the fix pull request>
 
 ## Done
 
-- [ ] The ticket is merged and reviewed after the merge.
-- [ ] The job "Box Scripts (ShellCheck + tests)" is green on main.
-- [ ] Pull request 6904 has a green job after its branch update.
+- [x] The ticket is merged and reviewed after the merge.
+- [x] The job "Box Scripts (ShellCheck + tests)" is green on main.
+- [x] Pull request 6904 has a green job after its branch update.
 
 ---
 

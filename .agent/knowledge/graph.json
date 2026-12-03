@@ -3741,9 +3741,9 @@
         ]
       },
       "TASK-669": {
-        "path": ".agent/tasks/TASK-669-shellcheck-pin-box-scripts.md",
+        "path": ".agent/tasks/archive/TASK-669-shellcheck-pin-box-scripts.md",
         "title": "The ShellCheck job of CI has a pinned version, and the box scripts pass ShellCheck 0.12.0",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "deployment",
           "testing",
