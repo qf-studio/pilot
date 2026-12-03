@@ -3739,6 +3739,19 @@
           "https://github.com/qf-studio/pilot/issues/6888",
           "https://github.com/qf-studio/pilot/issues/6777"
         ]
+      },
+      "TASK-669": {
+        "path": ".agent/tasks/TASK-669-shellcheck-pin-box-scripts.md",
+        "title": "The ShellCheck job of CI has a pinned version, and the box scripts pass ShellCheck 0.12.0",
+        "status": "dispatched",
+        "concepts": [
+          "deployment",
+          "testing",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6905"
+        ]
       }
     },
     "memories": {
@@ -15087,6 +15100,21 @@
       "from": "TASK-668",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-669",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-669",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-669",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15737,7 +15765,8 @@
       "TASK-665",
       "TASK-666",
       "TASK-667",
-      "TASK-668"
+      "TASK-668",
+      "TASK-669"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16069,7 +16098,8 @@
       "TASK-665",
       "TASK-666",
       "TASK-667",
-      "TASK-668"
+      "TASK-668",
+      "TASK-669"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17235,7 +17265,8 @@
       "TASK-665",
       "TASK-666",
       "TASK-667",
-      "TASK-668"
+      "TASK-668",
+      "TASK-669"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18031,10 +18062,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-02T15:11:56.331560+00:00",
+  "last_updated": "2026-12-03T16:06:04.381814+00:00",
   "stats": {
-    "total_nodes": 882,
-    "total_edges": 949,
+    "total_nodes": 883,
+    "total_edges": 952,
     "memory_count": 491
   },
   "metadata": {

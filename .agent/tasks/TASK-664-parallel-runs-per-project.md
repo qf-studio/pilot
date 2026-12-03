@@ -104,6 +104,7 @@ One line for each day of the window (box, read-only, through SSM).
 
 - **12-01 (13:33Z):** 1 second-run start (#6855 beside #6854, 11:26Z). 0 conflicting pull requests. 0 error lines since the restart. Memory available 12.5 GB of 15.8 GB.
 - **12-02 (10:17Z):** 3 second-run starts in total (11:26Z, 14:33Z #5505 beside #6862, 14:47Z #6864 beside #5505). Rows of the pilot project since the start: 8 completed, 1 held (#6852, before the first parallel run), 1 in a run; no failed and no stalled row. 0 conflicting pull requests. 13 error lines on the box, none names a second run (12 are the failed quality gates of auth-service GH-582, 1 is a Slack socket line). Memory available 12.2 GB. The daemon restarted at 09:33:38Z (not by this session); the config line is in place and the worker logged `max_concurrent_runs=2` again at 09:37:56Z. The stop rule did not fire.
+- **12-03 (16:03Z):** 3 second-run starts in total; none since 12-01 14:47Z (on 12-02 and 12-03 the tickets of the pilot project changed the same folder or came one at a time). Rows of the pilot project since the start: 13 completed, 1 failed (#6903: a CI job failed from the ShellCheck release of 12-03, TASK-669; no second run was live), 1 held (#6852). 0 conflicting pull requests. 14 error lines on the box, none names a second run (12 are auth-service GH-582, 1 is a Slack socket line, 1 is a refused write to a finished row). Memory available 13.1 GB. No daemon start since 12-02 09:33Z; the build is v2.332.0. The stop rule did not fire.
 
 ---
 
