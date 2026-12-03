@@ -325,6 +325,40 @@ EOF
     chmod 755 "${STUB_BIN}/pgrep"
 }
 
+# id_nG_fails USER — the id of the mocks, but `id -nG USER` fails with no output.
+id_nG_fails() {
+    mkdir -p "${SANDBOX}/mockbin"
+    ln -s "$MOCK_CMDS" "${SANDBOX}/mockbin/id"
+    rm -f "${STUB_BIN}/id"
+    cat >"${STUB_BIN}/id" <<EOF
+#!/bin/bash
+if [ "\$*" = '-nG $1' ]; then
+    echo "id: failure for $1" >&2
+    exit 1
+fi
+exec '${SANDBOX}/mockbin/id' "\$@"
+EOF
+    chmod 755 "${STUB_BIN}/id"
+}
+
+# fail_awk_of PATH — an awk in the stub bin that fails when one of its
+# arguments is PATH (no output) and runs the real awk for every other call.
+fail_awk_of() {
+    local real_awk
+    real_awk="$(command -v awk)"
+    cat >"${STUB_BIN}/awk" <<EOF
+#!/bin/bash
+for a in "\$@"; do
+    if [ "\$a" = '$1' ]; then
+        echo "awk: cannot open '\$a'" >&2
+        exit 2
+    fi
+done
+exec '${real_awk}' "\$@"
+EOF
+    chmod 755 "${STUB_BIN}/awk"
+}
+
 echo "=== test: dry run — prints every command, changes nothing ==="
 setup_sandbox
 build_repos
@@ -678,6 +712,27 @@ check "both backups are kept" test -e "$BAK" -a -e "${BAK}.1"
 : >"$MUT_LOG"
 run_setup -- --undo >/dev/null || true
 check "a second undo changes nothing (the root line is active)" test ! -s "$MUT_LOG"
+teardown_sandbox
+
+echo "=== test: undo passes over a backup that awk cannot read ==="
+setup_sandbox
+run_setup -- >/dev/null || true
+cp "$BAK" "${BAK}.1"
+set_meta "${BAK}.1" root:root
+fail_awk_of "$BAK"
+run_setup -- --undo >/dev/null || true
+# mutation pin: a failed plan of the backup taken as an active root line -> this test fails
+check "a backup with a failed plan has no active root line: the older one is restored" grep -qF "restoring ${SUDOERS_DIR}/90-cloud-init-users from ${BAK}.1, the newest backup with an active root line of ec2-user" "$OUT"
+teardown_sandbox
+
+echo "=== test: a failed id -nG of the daemon user — daemon-membership runs usermod ==="
+setup_sandbox
+run_setup -- >/dev/null || true
+id_nG_fails ec2-user
+: >"$CALL_LOG"
+run_setup -- >/dev/null || true
+# mutation pin: a failed id -nG taken as a member of the group (the step skipped) -> this test fails
+check "a failed id -nG is no membership: usermod runs" has_line "$CALL_LOG" "usermod -aG pilot ec2-user"
 teardown_sandbox
 
 echo "=== test: a backup not owned by root is passed over for an older one of root ==="
