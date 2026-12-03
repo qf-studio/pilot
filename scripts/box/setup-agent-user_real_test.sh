@@ -206,7 +206,7 @@ rules_of() {
 # gateway port PORT, default 9091), the jump first in OUTPUT and the only one,
 # no temporary chain. iptables -S prints the uid.
 firewall_in_place() {
-    local bin="$1" rule
+    local bin="$1" rule all
     "$bin" -w -C OUTPUT -m owner --uid-owner "$AGENT" -j "$CHAIN" || return 1
     [ "$("$bin" -w -S OUTPUT | grep '^-A OUTPUT' | head -1)" = "-A OUTPUT -m owner --uid-owner $(id -u "$AGENT") -j ${CHAIN}" ] || return 1
     [ "$("$bin" -w -S OUTPUT | grep -c -- "-j ${CHAIN}\$")" = 1 ] || return 1
@@ -215,12 +215,17 @@ firewall_in_place() {
         "$bin" -w -C "$CHAIN" $rule || return 1
     done < <(rules_of "$bin" "${2:-9091}")
     [ "$("$bin" -w -S "$CHAIN" | grep -c '^-A ')" = 3 ] || return 1
-    ! "$bin" -w -S | grep -qE "^-N ${CHAIN}_(NEW|ALT)\$"
+    # A failed -S passes, as the negated pipe did (pipefail).
+    all="$("$bin" -w -S)" || return 0
+    ! grep -qE "^-N ${CHAIN}_(NEW|ALT)\$" <<<"$all"
 }
 
 # no_firewall BIN — no chain of the script and no jump to one.
 no_firewall() {
-    ! "$1" -w -S | grep -q "$CHAIN"
+    local all
+    # A failed -S passes, as the negated pipe did (pipefail).
+    all="$("$1" -w -S)" || return 0
+    ! grep -q "$CHAIN" <<<"$all"
 }
 
 # curl_ok USER URL — USER gets an answer from URL (-g: [::1] is an address, not a glob).
@@ -387,19 +392,19 @@ for bin in iptables ip6tables; do
     check "${bin}: the chain with its three rules, the jump first in OUTPUT (-C)" firewall_in_place "$bin"
 done
 IPT_CHAIN="$(iptables -w -S "$CHAIN" 2>&1 || true)"
-if printf '%s\n' "$IPT_CHAIN" | grep -qE -- "^-A ${CHAIN} -d 169\.254\.169\.254(/32)? -j REJECT --reject-with icmp-port-unreachable\$"; then
+if grep -qE -- "^-A ${CHAIN} -d 169\.254\.169\.254(/32)? -j REJECT --reject-with icmp-port-unreachable\$" <<<"$IPT_CHAIN"; then
     pass "iptables -S: the metadata address is rejected"
 else
     printf '%s\n' "$IPT_CHAIN"
     fail_test "iptables -S: no reject rule for the metadata address"
 fi
-if printf '%s\n' "$IPT_CHAIN" | grep -qE -- "^-A ${CHAIN} -d 127\.0\.0\.1(/32)? -p tcp -m tcp --dport 9091 -j REJECT --reject-with tcp-reset\$"; then
+if grep -qE -- "^-A ${CHAIN} -d 127\.0\.0\.1(/32)? -p tcp -m tcp --dport 9091 -j REJECT --reject-with tcp-reset\$" <<<"$IPT_CHAIN"; then
     pass "iptables -S: tcp to 127.0.0.1:9091 is reset"
 else
     printf '%s\n' "$IPT_CHAIN"
     fail_test "iptables -S: no reject rule for 127.0.0.1:9091"
 fi
-if printf '%s\n' "$IPT_CHAIN" | grep -qE -- "^-A ${CHAIN} -o lo -p tcp -m tcp --dport 9091 -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset\$"; then
+if grep -qE -- "^-A ${CHAIN} -o lo -p tcp -m tcp --dport 9091 -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset\$" <<<"$IPT_CHAIN"; then
     pass "iptables -S: tcp to port 9091 on lo for a local address is reset"
 else
     printf '%s\n' "$IPT_CHAIN"
