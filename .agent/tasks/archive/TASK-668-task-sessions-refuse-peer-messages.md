@@ -1,6 +1,6 @@
 # TASK-668: Task sessions refuse messages from other Claude Code sessions
 
-**Status**: ✅ **12-02 15:15Z: RELEASED in v2.332.0** (the daily release train of 15:00Z; the box runs it, build metric 15:11Z). The reporter has the answer and #6777 is closed (https://github.com/qf-studio/pilot/issues/6777). **Open: the look at the settings file of a live task session on the box** (no run was live at 15:11Z); then archive. Before: ✅ **12-02 13:16Z: the ticket merged (#6888 → PR#6892, 13:12Z, `59ae1c18c`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6892#issuecomment-7346564717): five mutations each fail the intended test, no defect.** Open: a release, the look at the settings file of a live task session on the box, the answer to the reporter on #6777. Before: 🚀 **The ticket is DISPATCHED 2026-12-02 11:54Z → [pilot#6888](https://github.com/qf-studio/pilot/issues/6888) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("1. go" on "plan and dispatch #6777"). One ticket.
+**Status**: ✅ **12-03 16:07Z: PROVEN ON THE BOX AND ARCHIVED.** During the live run of ticket #6905 (v2.332.0) the Claude Code process of the agent user (`pilot-agent`) ran with `--settings /tmp/pilot-runguard-696203231/settings.json`; the file (owner `ec2-user:pilot`, mode 640) holds `"crossSessionInbound":"refuse"` (read as root through SSM, 16:07:41Z). Nothing is open. Before: ✅ **12-02 15:15Z: RELEASED in v2.332.0** (the daily release train of 15:00Z; the box runs it, build metric 15:11Z). The reporter has the answer and #6777 is closed (https://github.com/qf-studio/pilot/issues/6777). **Open: the look at the settings file of a live task session on the box** (no run was live at 15:11Z); then archive. Before: ✅ **12-02 13:16Z: the ticket merged (#6888 → PR#6892, 13:12Z, `59ae1c18c`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6892#issuecomment-7346564717): five mutations each fail the intended test, no defect.** Open: a release, the look at the settings file of a live task session on the box, the answer to the reporter on #6777. Before: 🚀 **The ticket is DISPATCHED 2026-12-02 11:54Z → [pilot#6888](https://github.com/qf-studio/pilot/issues/6888) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-02. Founder go: 12-02 ("1. go" on "plan and dispatch #6777"). One ticket.
 **Created**: 2026-12-02
 **Assignee**: Pilot
 
@@ -56,7 +56,7 @@
 
 ### Phase 2: Close the user issue
 - [x] 2. Review the pull request after the merge and post the review comment (needs 1)
-- [ ] 3. Check on the box that a task session has the key in its settings file (operator, needs a release with 1)
+- [x] 3. Check on the box that a task session has the key in its settings file (operator, needs a release with 1)
 - [x] 4. Answer the reporter on issue 6777 with the release that holds the change (needs 1)
 
 ### Waits for you
@@ -157,7 +157,7 @@ On the box after the release (read-only): the settings file of a live task sessi
 ## Done
 
 - [x] The ticket is merged and reviewed after the merge.
-- [ ] A release holds the change and runs on the box; a live task session has the key in its settings file.
+- [x] A release holds the change and runs on the box; a live task session has the key in its settings file.
 - [x] The reporter has an answer on issue 6777 with the release number.
 
 ---
