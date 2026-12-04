@@ -1,6 +1,6 @@
 # Agent isolation: agent sessions under a separate Unix user
 
-**Status**: design accepted 2026-11-12 (founder decisions below). Plan and legs: `.agent/tasks/TASK-651-agent-uid-isolation.md`.
+**Status**: design accepted 2026-11-12 (founder decisions below). Plan and legs: `.agent/tasks/archive/TASK-651-agent-uid-isolation.md`.
 **Scope**: the Linux host that runs the Pilot daemon. macOS and local development keep the present behaviour; every part is off by default.
 
 ## 1. Why
@@ -113,7 +113,7 @@ Each step is useful alone. No step needs a later one.
 
 ## Refs
 
-- `.agent/tasks/TASK-651-agent-uid-isolation.md` (plan, legs, operator steps)
+- `.agent/tasks/archive/TASK-651-agent-uid-isolation.md` (plan, legs, operator steps)
 - `.agent/tasks/TASK-650-secret-exposure-hardening.md` (L1–L6, the held H1 notes)
 - `.agent/tasks/archive/TASK-461-app-cutover-sdk-token-wiring.md` (GitHub App)
 - `.agent/sops/operations/secret-leak-response.md`

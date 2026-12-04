@@ -2859,9 +2859,9 @@
         ]
       },
       "TASK-589": {
-        "path": ".agent/tasks/TASK-589-daemon-owned-daily-ticket-cap.md",
+        "path": ".agent/tasks/archive/TASK-589-daemon-owned-daily-ticket-cap.md",
         "title": "Daemon-owned daily ticket cap \u2014 one hold at `Begin`, console renders the cap and shows the notice",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "knowledge",
           "deployment",
@@ -3300,9 +3300,9 @@
         ]
       },
       "TASK-651": {
-        "path": ".agent/tasks/TASK-651-agent-uid-isolation.md",
+        "path": ".agent/tasks/archive/TASK-651-agent-uid-isolation.md",
         "title": "Agent isolation \u2014 agent sessions under a separate Unix user, read-only GitHub token per run, secrets from SSM",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "database",
           "authentication",
@@ -3614,9 +3614,9 @@
         ]
       },
       "TASK-663": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/task-651-step5-spec/.agent/tasks/TASK-663-roadmap-refresh-follow-ups.md",
+        "path": ".agent/tasks/archive/TASK-663-roadmap-refresh-follow-ups.md",
         "title": "Roadmap refresh follow-ups of 11-30 \u2014 the Jev acceptance gate is ready for enforce mode, the open approval item, the execution-time split",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "api",
           "deployment",
@@ -3751,6 +3751,31 @@
         ],
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6905"
+        ]
+      },
+      "TASK-670": {
+        "path": ".agent/tasks/TASK-670-release-tag-guard.md",
+        "title": "A version tag that is older than the newest one starts no release and closes no version pull request",
+        "status": "dispatched",
+        "concepts": [
+          "knowledge",
+          "testing",
+          "deployment",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6908"
+        ]
+      },
+      "TASK-671": {
+        "path": ".agent/tasks/TASK-671-gate-tools-for-the-agent-user.md",
+        "title": "Quality gates as the agent user \u2014 tools from the daemon user's home and tests that need Docker",
+        "status": "backlog",
+        "concepts": [
+          "context",
+          "authentication",
+          "testing",
+          "deployment"
         ]
       }
     },
@@ -15115,6 +15140,46 @@
       "from": "TASK-669",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-670",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-670",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-670",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-670",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-671",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-671",
+      "to": "authentication",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-671",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-671",
+      "to": "deployment",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15408,7 +15473,8 @@
       "mem-346",
       "TASK-658",
       "TASK-659",
-      "TASK-661"
+      "TASK-661",
+      "TASK-671"
     ],
     "auto-merge": [
       "mem-103",
@@ -15766,7 +15832,9 @@
       "TASK-666",
       "TASK-667",
       "TASK-668",
-      "TASK-669"
+      "TASK-669",
+      "TASK-670",
+      "TASK-671"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16099,7 +16167,9 @@
       "TASK-666",
       "TASK-667",
       "TASK-668",
-      "TASK-669"
+      "TASK-669",
+      "TASK-670",
+      "TASK-671"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16647,7 +16717,8 @@
       "TASK-661",
       "TASK-663",
       "TASK-664",
-      "TASK-666"
+      "TASK-666",
+      "TASK-670"
     ],
     "labels": [
       "mem-100",
@@ -17266,7 +17337,9 @@
       "TASK-666",
       "TASK-667",
       "TASK-668",
-      "TASK-669"
+      "TASK-669",
+      "TASK-670",
+      "TASK-671"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18062,10 +18135,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-03T16:06:04.381814+00:00",
+  "last_updated": "2026-12-04T10:40:33.408207+00:00",
   "stats": {
-    "total_nodes": 883,
-    "total_edges": 952,
+    "total_nodes": 885,
+    "total_edges": 960,
     "memory_count": 491
   },
   "metadata": {
