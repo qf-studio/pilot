@@ -23,6 +23,18 @@
 - Each failed run left its agent workspace on the box by design (one commit that was not pushed). Eight are in `/var/lib/pilot/agent/workspaces`; both tickets are closed by merged hand pull requests (auth-service 583, pilotcloud-site 45).
 - The daemon retried each ticket to its cap: the cause is not one that a retry can repair.
 
+**Step 1, the gate tools of the box (read 12-04 11:11Z, read-only; 13 project entries in the daemon config)**:
+
+| Tool | Path for the daemon user | The agent user can run it | Projects whose gates call it |
+|---|---|---|---|
+| go, make, node, npm, python3, git, gh, golangci-lint | system paths (`/usr/bin`, `/usr/local/bin`) | yes | 9 |
+| bun | `~/.bun/bin` of the daemon user | NO | 2 (pilotcloud-site and one more front end) |
+| pnpm | `~/.bun/bin` of the daemon user | NO | 1 by its Makefile; the config has three more gate commands that call pnpm |
+| docker (the binary) | `/usr/bin/docker` | yes, but the socket refuses the agent user | 1 by its Makefile |
+| container tests (testcontainers or dockertest in the module file) | the Docker socket | NO | 2 (auth-service and one more service) |
+
+Result: 5 of 13 projects cannot pass each gate as the agent user today: 3 for a tool in the home of the daemon user and 2 for a container; no project is in both sets. This comes from the Makefile targets and the module files, not from a gate run of each project; one of the two container projects completed tickets as the agent user this week, so its configured gate does not start a container. Two projects have no Makefile; their gate commands come from the config. yarn, cargo, playwright and chromium are absent on the box.
+
 **Why the Docker group is not the fix**: a member of the group `docker` can start a container with the host file system mounted. That is equal to root, and it would give the agent user each secret that TASK-651 took away. (The daemon user is in that group today; this is a separate point for TASK-657.)
 
 **Goal**: a project whose gates need a tool outside the system paths, or a container, can pass its gates as the agent user, with no root-equal right for that user. When a gate cannot run for such a cause, the run stops at the first failure with a clear reason and does not retry to the cap.
@@ -50,7 +62,7 @@
 ## Route
 
 ### Phase 1: Facts and design
-- [ ] 1. Read the gate commands and tools of each project of the box; write the table (operator)
+- [x] 1. Read the gate commands and tools of each project of the box; write the table (operator)
 - [ ] 2. Compare the choices for containers: rootless Docker for the agent user, Podman, or no container tests in the gate; write the choice with its cost (needs 1)
 
 ### Phase 2: The box

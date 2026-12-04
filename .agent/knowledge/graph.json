@@ -3764,24 +3764,25 @@
           "context"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6908"
+          "https://github.com/qf-studio/pilot/issues/6908",
+          "https://github.com/qf-studio/pilot/issues/6913"
         ]
       },
       "TASK-671": {
-        "path": ".agent/tasks/TASK-671-gate-tools-for-the-agent-user.md",
+        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/task-651-step5-spec/.agent/tasks/TASK-671-gate-tools-for-the-agent-user.md",
         "title": "Quality gates as the agent user \u2014 tools from the daemon user's home and tests that need Docker",
         "status": "backlog",
         "concepts": [
           "context",
-          "authentication",
+          "deployment",
           "testing",
-          "deployment"
+          "authentication"
         ]
       },
       "TASK-672": {
-        "path": ".agent/tasks/TASK-672-pentest-direct-mode-verdict-gaps.md",
+        "path": ".agent/tasks/archive/TASK-672-pentest-direct-mode-verdict-gaps.md",
         "title": "The direct mode of the containment test gives no PASS for a reached host or for a probe that did not run",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "deployment",
           "testing",
@@ -3791,7 +3792,8 @@
           "markers"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6909"
+          "https://github.com/qf-studio/pilot/issues/6909",
+          "https://github.com/qf-studio/pilot/issues/6914"
         ]
       }
     },
@@ -18187,7 +18189,7 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-04T10:42:24.562656+00:00",
+  "last_updated": "2026-12-04T11:11:44.531710+00:00",
   "stats": {
     "total_nodes": 886,
     "total_edges": 966,
