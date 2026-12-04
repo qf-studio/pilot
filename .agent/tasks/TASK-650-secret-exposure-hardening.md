@@ -403,7 +403,7 @@ Every other git command that the daemon runs in the worktree (commits of the mem
 
 ### H1 — agent sessions under a separate Unix uid → moved to TASK-651
 
-**2026-11-12: design accepted; plan and legs are in `.agent/tasks/TASK-651-agent-uid-isolation.md`, design in `.agent/system/agent-isolation-design.md`.** The notes below are the 2026-11-09 research points, kept for history.
+**2026-11-12: design accepted; plan and legs are in `.agent/tasks/archive/TASK-651-agent-uid-isolation.md`, design in `.agent/system/agent-isolation-design.md`.** The notes below are the 2026-11-09 research points, kept for history.
 
 Held for a Navigator design pass; filed after the design doc lands in `.agent/system/`. Founder decision 2026-11-09: isolate agent sessions; this reverses TASK-491 "sandboxing the executor is out of scope". Open design points from the 2026-11-09 research:
 
