@@ -3780,9 +3780,9 @@
         ]
       },
       "TASK-672": {
-        "path": ".agent/tasks/TASK-672-pentest-direct-mode-verdict-gaps.md",
+        "path": ".agent/tasks/archive/TASK-672-pentest-direct-mode-verdict-gaps.md",
         "title": "The direct mode of the containment test gives no PASS for a reached host or for a probe that did not run",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "deployment",
           "testing",
