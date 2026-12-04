@@ -9,7 +9,30 @@ permissions:
   contents: write
 
 jobs:
+  # GH-6908: a version tag older than the newest one on the remote makes
+  # no desktop build. Exit 3 = older, exit 1 = the tag list could not be read.
+  # GH-6913: the guard runs one time on Linux, because the Windows runner checks the script out with Windows line ends.
+  tag-guard:
+    name: Tag guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tag guard
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set +e
+          scripts/release-tag-guard.sh "${GITHUB_REF_NAME}"
+          rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::error::${GITHUB_REF_NAME} is older than the newest version tag; no desktop build is made."
+          fi
+          exit "$rc"
+
   build-desktop:
+    needs: tag-guard
     strategy:
       fail-fast: false
       matrix:
@@ -28,20 +51,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      # GH-6908: a version tag older than the newest one on the remote makes
-      # no desktop build. Exit 3 = older, exit 1 = the tag list could not be read.
-      - name: Tag guard
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: |
-          set +e
-          scripts/release-tag-guard.sh "${GITHUB_REF_NAME}"
-          rc=$?
-          if [ "$rc" -eq 3 ]; then
-            echo "::error::${GITHUB_REF_NAME} is older than the newest version tag; no desktop build is made."
-          fi
-          exit "$rc"
 
       - name: Set up Go
         uses: actions/setup-go@v5
