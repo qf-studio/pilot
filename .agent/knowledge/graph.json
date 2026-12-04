@@ -3777,6 +3777,22 @@
           "testing",
           "deployment"
         ]
+      },
+      "TASK-672": {
+        "path": ".agent/tasks/TASK-672-pentest-direct-mode-verdict-gaps.md",
+        "title": "The direct mode of the containment test gives no PASS for a reached host or for a probe that did not run",
+        "status": "dispatched",
+        "concepts": [
+          "deployment",
+          "testing",
+          "context",
+          "api",
+          "workflow",
+          "markers"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6909"
+        ]
       }
     },
     "memories": {
@@ -15180,6 +15196,36 @@
       "from": "TASK-671",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-672",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-672",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-672",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-672",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-672",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-672",
+      "to": "markers",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15380,7 +15426,8 @@
       "TASK-659",
       "TASK-661",
       "TASK-662",
-      "TASK-663"
+      "TASK-663",
+      "TASK-672"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15834,7 +15881,8 @@
       "TASK-668",
       "TASK-669",
       "TASK-670",
-      "TASK-671"
+      "TASK-671",
+      "TASK-672"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16169,7 +16217,8 @@
       "TASK-668",
       "TASK-669",
       "TASK-670",
-      "TASK-671"
+      "TASK-671",
+      "TASK-672"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16797,7 +16846,8 @@
       "TASK-659",
       "TASK-661",
       "TASK-666",
-      "TASK-668"
+      "TASK-668",
+      "TASK-672"
     ],
     "memory": [
       "TASK-358",
@@ -17339,7 +17389,8 @@
       "TASK-668",
       "TASK-669",
       "TASK-670",
-      "TASK-671"
+      "TASK-671",
+      "TASK-672"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17505,7 +17556,8 @@
       "TASK-656",
       "TASK-657",
       "TASK-661",
-      "TASK-666"
+      "TASK-666",
+      "TASK-672"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18135,10 +18187,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-04T10:40:33.408207+00:00",
+  "last_updated": "2026-12-04T10:42:24.562656+00:00",
   "stats": {
-    "total_nodes": 885,
-    "total_edges": 960,
+    "total_nodes": 886,
+    "total_edges": 966,
     "memory_count": 491
   },
   "metadata": {
