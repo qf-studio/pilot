@@ -1,6 +1,6 @@
 # TASK-671: Quality gates as the agent user — tools from the daemon user's home and tests that need Docker
 
-**Status**: 🚧 Planned 2026-12-04 10:40Z; no ticket yet. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "close TASK-651 with this limit on record, and open one small task"). The first step is a read of the box and a design choice; it needs no code.
+**Status**: 🟡 **12-04 15:56Z: founder go for the repair. Part 1 (the tools) needs no step: `bun` and `pnpm` are system-wide on the box since 12-01, and the agent user runs them (the table of 11:11Z was wrong and is corrected below). Part 2 (a clear stop for a gate that cannot run) is DISPATCHED 15:57Z → [pilot#6924](https://github.com/qf-studio/pilot/issues/6924) (`pilot` + `no-decompose`). Part 3 (container tests) is for the check date.** Before: 📅 **Check date 2026-12-08 (founder go, 12-04):** on that day the session brings one line of state, and the founder gives a go, a new date or a park. Open until then: the founder's go for the repair (the install of `bun` and `pnpm` on the box, the ticket for a clear stop, gate commands with no container tests); no repair step is done before that word. Before: 🚧 Planned 2026-12-04 10:40Z; no ticket yet. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "close TASK-651 with this limit on record, and open one small task"). The first step is a read of the box and a design choice; it needs no code.
 **Created**: 2026-12-04
 **Assignee**: Navigator session (research and box reads), then Pilot
 
@@ -23,17 +23,20 @@
 - Each failed run left its agent workspace on the box by design (one commit that was not pushed). Eight are in `/var/lib/pilot/agent/workspaces`; both tickets are closed by merged hand pull requests (auth-service 583, pilotcloud-site 45).
 - The daemon retried each ticket to its cap: the cause is not one that a retry can repair.
 
-**Step 1, the gate tools of the box (read 12-04 11:11Z, read-only; 13 project entries in the daemon config)**:
+**Step 1, the gate tools of the box (read 12-04 11:11Z; CORRECTED 12-04 15:56Z)**:
 
-| Tool | Path for the daemon user | The agent user can run it | Projects whose gates call it |
-|---|---|---|---|
-| go, make, node, npm, python3, git, gh, golangci-lint | system paths (`/usr/bin`, `/usr/local/bin`) | yes | 9 |
-| bun | `~/.bun/bin` of the daemon user | NO | 2 (pilotcloud-site and one more front end) |
-| pnpm | `~/.bun/bin` of the daemon user | NO | 1 by its Makefile; the config has three more gate commands that call pnpm |
-| docker (the binary) | `/usr/bin/docker` | yes, but the socket refuses the agent user | 1 by its Makefile |
-| container tests (testcontainers or dockertest in the module file) | the Docker socket | NO | 2 (auth-service and one more service) |
+The first table of 12-04 said that the agent user cannot run `bun` and `pnpm`. That was wrong: the check looked only at the first match in the search path of the daemon (the copy in the home of the daemon user). Facts of the second read (15:54Z):
 
-Result: 5 of 13 projects cannot pass each gate as the agent user today: 3 for a tool in the home of the daemon user and 2 for a container; no project is in both sets. This comes from the Makefile targets and the module files, not from a gate run of each project; one of the two container projects completed tickets as the agent user this week, so its configured gate does not start a container. Two projects have no Makefile; their gate commands come from the config. yarn, cargo, playwright and chromium are absent on the box.
+| Tool | Where the agent user finds it | Proof |
+|---|---|---|
+| go, make, node, npm, python3, git, gh, golangci-lint | system paths | 13 projects, runs complete each day |
+| bun 1.3.14 | `/usr/local/bin/bun`, root, since 12-01 13:30Z (not installed by this session) | a make target as the agent user with the search path of the daemon prints the version; pilotcloud-site ticket 46 completed 12-02; three console UI tickets completed 12-04 |
+| pnpm 9.15.4 | `/usr/bin/pnpm`, root, since 12-01 08:33Z (the copy of the daemon user is 10.34.6) | the same make target prints the version |
+| docker | the binary is found; the socket refuses the agent user | auth-service ticket 582, six runs on 12-01 |
+
+Result: the failure of pilotcloud-site ticket 44 (12-01 09:25Z) came before the system-wide install and cannot happen again for that cause. The open limit is tests that need a container: 2 of 13 projects have such tests by their module file, and one of the two completed tickets as the agent user this week, so only auth-service is proven. Open point for the box image (TASK-657): `bun` and `pnpm` in the system paths must be part of the image, and the two pnpm versions differ.
+
+A check of a tool for the agent user must run the command AS that user (`sudo -n -u pilot-agent env PATH=... make ...`), not `command -v` as the daemon user.
 
 **Why the Docker group is not the fix**: a member of the group `docker` can start a container with the host file system mounted. That is equal to root, and it would give the agent user each secret that TASK-651 took away. (The daemon user is in that group today; this is a separate point for TASK-657.)
 
@@ -66,10 +69,10 @@ Result: 5 of 13 projects cannot pass each gate as the agent user today: 3 for a 
 - [ ] 2. Compare the choices for containers: rootless Docker for the agent user, Podman, or no container tests in the gate; write the choice with its cost (needs 1)
 
 ### Phase 2: The box
-- [ ] 3. The tools of the table go into the box image through the infra repository (operator with the infrastructure owner, needs 2)
+- [ ] 3. `bun` and `pnpm` in the system paths become part of the box image through the infra repository (they are on the box since 12-01 by a hand install; operator with the infrastructure owner)
 
 ### Phase 3: The daemon
-- [ ] 4. A gate that cannot start its tool or reach Docker ends the run with a clear reason and no retry (needs 1)
+- [ ] 4. A gate that cannot start its tool or reach Docker ends the run with a clear reason and no retry (needs 1) (#6924)
 
 ### Side tracks
 - [x] Remove the eight kept agent workspaces of 12-01 — DONE 12-04 13:15Z on the founder's word; the directory is empty (operator; each holds one commit that is on no remote, and both tickets are delivered by other pull requests)
@@ -83,7 +86,69 @@ Result: 5 of 13 projects cannot pass each gate as the agent user today: 3 for a 
 
 ## Implementation
 
-No ticket text yet. Step 4 becomes one small ticket after a read of the gate runner (`internal/executor/quality.go` and the identical-failure rule of TASK-656).
+Code read 12-04 (the gate and retry path): the gate runs in `internal/quality/runner.go` (runGate); the loop inside one execution is in `internal/executor/runner.go` (maxAutoRetries = 2); the identical-failure rule compares the full error text of the newest two failed rows with no change of the text, and the text holds the last 20 output lines of each failed gate, so test output with times or container names never matches; a gate through make exits 2 for a recipe line that exits 127, so it does not reach the runner-missing class.
+
+### LEG G1 — repo: qf-studio/pilot — title: fix(executor): a quality gate that cannot run in its environment ends the ticket at the first failure with a clear reason — no retry for a tool with no permission or a refused Docker socket
+
+probe: present qf-studio/pilot ErrGateRunnerMissing
+probe: present qf-studio/pilot func[[:space:]]isGateTimeoutFailure\(
+probe: present qf-studio/pilot Dispatcher\)[[:space:]]priorClaimWasDeterministicFailure\(
+probe: absent  qf-studio/pilot func[[:space:]]isGateEnvironmentFailur[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-671. On a host with run_as_user, each quality gate runs as the agent user. Two tickets of other projects failed there for a cause that no code change can repair:
+
+- Gate command `make build`, output: `make: bun: Permission denied` and `make: *** [Makefile:4: build] Error 127`. The tool was in a home directory that the agent user cannot read.
+- Gate command `make test`, output with the line `check host "unix:///var/run/docker.sock": docker info: permission denied`. The tests start a container, and the agent user has no access to the Docker socket.
+
+What the daemon did: inside one execution it sent the failure back to the agent two times (the loop with maxAutoRetries in `internal/executor/runner.go`). Then the dispatcher picked the ticket again. The first ticket stopped at the second execution by the identical-failure rule. The second ticket ran five executions, because that rule compares the full error text and the output tail of the tests differs in each run; it stopped at the repick hard cap.
+
+What exists today:
+
+- `internal/quality/runner.go`, runGate: when the gate command itself exits 127, or make has no such target (missingMakeTarget), the result gets ErrGateRunnerMissing. `internal/executor/quality.go` carries it as RunnerMissing in QualityGateDetail; such an outcome is not sent back to the agent, and qualityGateFailureHeadline says that it is not a code failure.
+- A gate through make does not reach that path: make exits 2 when a recipe line exits 127 or 126.
+- `internal/executor/dispatcher.go`: priorClaimWasDeterministicFailure with escalateDeterministicFailure stops a ticket at the first failure of a known class. isGateTimeoutFailure (GH-6889) is the model for a check on the summary line of a gate.
+
+Keep the change small: only the items below.
+
+## Scope
+
+1. A new class of gate result, "the gate cannot run in this environment". Give it its own error value in `internal/quality/runner.go` (beside ErrGateRunnerMissing) and its own field in QualityGateDetail. runGate sets it for a failed gate in these cases only:
+   - the gate command itself exits 126;
+   - the output has a make line for a recipe command that could not start: a line of the form "make: NAME: Permission denied" or "make: NAME: No such file or directory" (NAME is one word with no space), or a line of the form "make: *** [...] Error 127" or "make: *** [...] Error 126" (also with the prefix "make[N]:");
+   - the output has one line that holds both "docker.sock" and "permission denied" (any letter case).
+   A bare "Permission denied" in the output of a test is NOT in the class.
+2. The existing runner-missing class stays as it is, and its tests pass with no change.
+3. Inside one execution: when one or more failed gates are in the new class, the outcome is not sent back to the agent (no auto-retry), also when a different gate failed for a code cause. The agent cannot repair the environment, so the execution cannot pass.
+4. The summary line of such a gate (qualityGateFailureSummary) says: the command, then "cannot run in this environment (CAUSE): not a code failure", where CAUSE is the matched line, cut to 160 characters. The headline (qualityGateFailureHeadline) says that the gates could not run in this environment and names no count of auto-retries.
+5. Across executions: a function isGateEnvironmentFailure in `internal/executor/dispatcher.go` reads the stored error text and matches the summary line of item 4 (a line that starts with "- gate" and holds "cannot run in this environment"), in the way isGateTimeoutFailure does. priorClaimWasDeterministicFailure returns true for a failed row that matches. The ticket then stops at the first failure through escalateDeterministicFailure, and it is not picked again.
+6. The stop reason and the issue comment name the cause: the gate command, the matched line, and one sentence that a person must repair the host (install the tool in a system path, or give the gate a variant with no container) and re-arm the ticket. Find where the comment for a deterministic failure is built and use that place.
+7. Tests, table-driven, beside the existing ones (`internal/quality/gh5622_test.go`, `internal/executor/quality_test.go`, `internal/executor/dispatcher_test.go`):
+   - runGate: each case of item 1 gives the new class; a test output with a bare "Permission denied" line and exit 1 does not; exit 127 of the gate itself still gives the runner-missing class; "make: *** [Makefile:4: build] Error 2" does not.
+   - one execution with an environment-class gate and a code-failed gate: no retry prompt is built, and the error text has the summary line of item 4.
+   - dispatcher: one failed row with the environment summary line → the ticket is stopped as a deterministic failure at the next pick, with the reason of item 6; a failed row with an ordinary gate failure is picked again as today; a row with the timeout line of GH-6889 behaves as today.
+
+After the change these things must NOT happen: a second execution of a ticket whose gate could not run for one of the causes of item 1; a retry prompt to the agent for such a gate; the class for an ordinary test failure that only prints "Permission denied".
+
+When a test fails for a reason that this change cannot cause, do not change that test and do not change code outside the scope. Name the test and its output in the PR body.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/quality/...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run GateEnvironment` passes; paste the output into the PR body. Name each new test so that this pattern selects it.
+- [ ] `go test -race -count=1 ./internal/executor/ -run IdenticalFailureStreak` passes; paste the output into the PR body.
+- [ ] Remove the docker.sock case from runGate -> its runGate test case fails.
+- [ ] Return false from isGateEnvironmentFailure -> the dispatcher test for the stop at the first failure fails.
+- [ ] Send the outcome back to the agent for the new class -> the test for no retry prompt fails.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Any change of the host, of run_as_user or of the preflight. A way to run container tests as the agent user. The identical-failure rule and its text compare. The repick hard cap. The CI failure classifier of the autopilot. Gate commands of a project config.
 
 ---
 
@@ -120,3 +185,7 @@ No ticket text yet. Step 4 becomes one small ticket after a read of the gate run
 ---
 
 **Last Updated**: 2026-12-04
+
+## Refs
+
+- G1 → https://github.com/qf-studio/pilot/issues/6924

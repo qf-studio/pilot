@@ -3777,6 +3777,9 @@
           "deployment",
           "testing",
           "authentication"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6924"
         ]
       },
       "TASK-672": {
