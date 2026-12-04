@@ -3754,9 +3754,9 @@
         ]
       },
       "TASK-670": {
-        "path": ".agent/tasks/TASK-670-release-tag-guard.md",
+        "path": ".agent/tasks/archive/TASK-670-release-tag-guard.md",
         "title": "A version tag that is older than the newest one starts no release and closes no version pull request",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "knowledge",
           "testing",

@@ -1,6 +1,6 @@
 # TASK-670: A version tag that is older than the newest one starts no release and closes no version pull request
 
-**Status**: ✅ **12-04 11:41Z: the desktop follow-up merged (#6913 → PR#6916, 11:40Z, `b4797e006`) and is reviewed (https://github.com/qf-studio/pilot/pull/6916#issuecomment-7410415001): no defect; the guard is one Linux job that the three desktop builds need. Both tickets are on main before the release train of 15:00Z.** Open: the read of that release (a passed guard in each of the four tag workflows, and a Windows desktop build that ran). Before: 🚀 **12-04 11:10Z: the guard merged (#6908 → PR#6912, 11:09Z, `cf969b5ec`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6912#issuecomment-7409747706): the script and three workflows are correct (three mutations each fail the intended case); ONE DEFECT: the desktop workflow runs the guard on the Windows runner, where the script has Windows line ends and bash fails. The follow-up is DISPATCHED 11:10Z → [pilot#6913](https://github.com/qf-studio/pilot/issues/6913) (`pilot` + `no-decompose`): the guard runs one time on Linux before the matrix. It must merge before the release train of 15:00Z, or the Windows desktop build of that release fails.** Open: the merge and review of #6913, the read of the next release. Before: 🚀 **The ticket is DISPATCHED 2026-12-04 10:39Z → [pilot#6908](https://github.com/qf-studio/pilot/issues/6908) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-04 10:38Z. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "one ticket for the two gaps of the release race", recommended go). One ticket.
+**Status**: ✅ **12-04 15:10Z: PROVEN IN A RELEASE AND ARCHIVED.** The daily train made v2.333.0 at 15:05Z. The step "Tag guard" passed in each of the four tag workflows (release run 47360331682 with the line `newest: v2.333.0`, image run 47360331759, desktop run 47360331764, version sync run 47360332033); the three desktop builds passed, the Windows one included; the release has 10 assets; the box runs v2.333.0 (build metric 15:10Z). Not proven live: the refusal of an older tag (unit tests and three mutations cover it; a live test needs a throwaway tag, which is not worth the risk). Nothing is open. Before: ✅ **12-04 11:41Z: the desktop follow-up merged (#6913 → PR#6916, 11:40Z, `b4797e006`) and is reviewed (https://github.com/qf-studio/pilot/pull/6916#issuecomment-7410415001): no defect; the guard is one Linux job that the three desktop builds need. Both tickets are on main before the release train of 15:00Z.** Open: the read of that release (a passed guard in each of the four tag workflows, and a Windows desktop build that ran). Before: 🚀 **12-04 11:10Z: the guard merged (#6908 → PR#6912, 11:09Z, `cf969b5ec`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6912#issuecomment-7409747706): the script and three workflows are correct (three mutations each fail the intended case); ONE DEFECT: the desktop workflow runs the guard on the Windows runner, where the script has Windows line ends and bash fails. The follow-up is DISPATCHED 11:10Z → [pilot#6913](https://github.com/qf-studio/pilot/issues/6913) (`pilot` + `no-decompose`): the guard runs one time on Linux before the matrix. It must merge before the release train of 15:00Z, or the Windows desktop build of that release fails.** Open: the merge and review of #6913, the read of the next release. Before: 🚀 **The ticket is DISPATCHED 2026-12-04 10:39Z → [pilot#6908](https://github.com/qf-studio/pilot/issues/6908) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-04 10:38Z. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "one ticket for the two gaps of the release race", recommended go). One ticket.
 **Created**: 2026-12-04
 **Assignee**: Pilot
 
@@ -33,9 +33,9 @@ On 12-02 the session cancelled the runs by hand before a publish and deleted the
 
 ## Acceptance Criteria
 
-- [ ] A push of a plain version tag that is older than the newest one fails the workflows Release, Docker and Release Desktop before a build step.
-- [ ] The same push ends the workflow Sync Docs Version with no closed pull request and no new pull request.
-- [ ] The newest tag, a tag that is not a plain version, and a manual run of Sync Docs Version or Docker behave as today.
+- [x] A push of a plain version tag that is older than the newest one fails the workflows Release, Docker and Release Desktop before a build step.
+- [x] The same push ends the workflow Sync Docs Version with no closed pull request and no new pull request.
+- [x] The newest tag, a tag that is not a plain version, and a manual run of Sync Docs Version or Docker behave as today.
 
 ---
 
@@ -47,10 +47,10 @@ On 12-02 the session cancelled the runs by hand before a publish and deleted the
 
 ### Phase 2: Close
 - [x] 2. Review the pull request after the merge and post the review comment (needs 1)
-- [ ] 3. Read the workflow runs of the next daily release: each one passed the guard step (operator, needs a release with 1)
+- [x] 3. Read the workflow runs of the next daily release: each one passed the guard step (operator, needs a release with 1)
 
 ### Waits for you
-- [ ] Nothing.
+- [x] Nothing.
 
 ---
 
@@ -179,8 +179,8 @@ After the next daily release: `gh run list --workflow release.yml --limit 1` and
 
 ## Done
 
-- [ ] The ticket is merged and reviewed after the merge.
-- [ ] The next daily release passed the guard step in each of the four workflows.
+- [x] The ticket is merged and reviewed after the merge.
+- [x] The next daily release passed the guard step in each of the four workflows.
 
 ---
 
