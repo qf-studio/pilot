@@ -1,6 +1,6 @@
 # TASK-670: A version tag that is older than the newest one starts no release and closes no version pull request
 
-**Status**: 🚀 **12-04 11:10Z: the guard merged (#6908 → PR#6912, 11:09Z, `cf969b5ec`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6912#issuecomment-7409747706): the script and three workflows are correct (three mutations each fail the intended case); ONE DEFECT: the desktop workflow runs the guard on the Windows runner, where the script has Windows line ends and bash fails. The follow-up is DISPATCHED 11:10Z → [pilot#6913](https://github.com/qf-studio/pilot/issues/6913) (`pilot` + `no-decompose`): the guard runs one time on Linux before the matrix. It must merge before the release train of 15:00Z, or the Windows desktop build of that release fails.** Open: the merge and review of #6913, the read of the next release. Before: 🚀 **The ticket is DISPATCHED 2026-12-04 10:39Z → [pilot#6908](https://github.com/qf-studio/pilot/issues/6908) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-04 10:38Z. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "one ticket for the two gaps of the release race", recommended go). One ticket.
+**Status**: ✅ **12-04 11:41Z: the desktop follow-up merged (#6913 → PR#6916, 11:40Z, `b4797e006`) and is reviewed (https://github.com/qf-studio/pilot/pull/6916#issuecomment-7410415001): no defect; the guard is one Linux job that the three desktop builds need. Both tickets are on main before the release train of 15:00Z.** Open: the read of that release (a passed guard in each of the four tag workflows, and a Windows desktop build that ran). Before: 🚀 **12-04 11:10Z: the guard merged (#6908 → PR#6912, 11:09Z, `cf969b5ec`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6912#issuecomment-7409747706): the script and three workflows are correct (three mutations each fail the intended case); ONE DEFECT: the desktop workflow runs the guard on the Windows runner, where the script has Windows line ends and bash fails. The follow-up is DISPATCHED 11:10Z → [pilot#6913](https://github.com/qf-studio/pilot/issues/6913) (`pilot` + `no-decompose`): the guard runs one time on Linux before the matrix. It must merge before the release train of 15:00Z, or the Windows desktop build of that release fails.** Open: the merge and review of #6913, the read of the next release. Before: 🚀 **The ticket is DISPATCHED 2026-12-04 10:39Z → [pilot#6908](https://github.com/qf-studio/pilot/issues/6908) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-04 10:38Z. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "one ticket for the two gaps of the release race", recommended go). One ticket.
 **Created**: 2026-12-04
 **Assignee**: Pilot
 
@@ -43,7 +43,7 @@ On 12-02 the session cancelled the runs by hand before a publish and deleted the
 
 ### Phase 1: The guard
 - [x] 1. An older version tag starts no release, image or desktop build, and closes no version pull request (#6908)
-- [ ] 1b. The desktop release runs the guard one time on Linux, not on the Windows runner (#6913)
+- [x] 1b. The desktop release runs the guard one time on Linux, not on the Windows runner (#6913)
 
 ### Phase 2: Close
 - [x] 2. Review the pull request after the merge and post the review comment (needs 1)
