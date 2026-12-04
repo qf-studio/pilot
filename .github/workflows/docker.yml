@@ -18,6 +18,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # GH-6908: a version tag older than the newest one on the remote makes
+      # no image. Exit 3 = older, exit 1 = the tag list could not be read.
+      # A manual run has no guard.
+      - name: Tag guard
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set +e
+          scripts/release-tag-guard.sh "${GITHUB_REF_NAME}"
+          rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::error::${GITHUB_REF_NAME} is older than the newest version tag; no image is made."
+          fi
+          exit "$rc"
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@v5
