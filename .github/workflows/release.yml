@@ -17,6 +17,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      # GH-6908: a version tag older than the newest one on the remote makes
+      # no release. Exit 3 = older, exit 1 = the tag list could not be read.
+      - name: Tag guard
+        shell: bash
+        run: |
+          set +e
+          scripts/release-tag-guard.sh "${GITHUB_REF_NAME}"
+          rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::error::${GITHUB_REF_NAME} is older than the newest version tag; no release is made."
+          fi
+          exit "$rc"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:

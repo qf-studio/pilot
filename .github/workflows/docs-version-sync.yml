@@ -33,7 +33,29 @@ jobs:
             echo "VERSION=${{ github.event.release.tag_name }}" >> $GITHUB_OUTPUT
           fi
 
+      # GH-6908: the run of a tag older than the newest one must not close the
+      # sync PR of the newer release. Exit 3 sets older=true: each later step
+      # is skipped and the job ends green. Exit 1 (tags not readable) fails.
+      # A manual run has no guard.
+      - name: Tag guard
+        id: guard
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set +e
+          scripts/release-tag-guard.sh "${TAG}"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "older=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${TAG} is older than the newest version tag; no version sync is made."
+            exit 0
+          fi
+          exit "$rc"
+
       - name: Close previous version-sync PRs
+        if: steps.guard.outputs.older != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -46,9 +68,11 @@ jobs:
           done
 
       - name: Run version sync script
+        if: steps.guard.outputs.older != 'true'
         run: ./scripts/docs-version-sync.sh ${{ steps.version.outputs.VERSION }}
 
       - name: Warn if PAT missing
+        if: steps.guard.outputs.older != 'true'
         env:
           HAS_PAT: ${{ secrets.PILOT_DOCS_PAT != '' }}
         run: |
@@ -57,6 +81,7 @@ jobs:
           fi
 
       - name: Check for changes
+        if: steps.guard.outputs.older != 'true'
         id: changes
         run: |
           if git diff --quiet; then
@@ -66,7 +91,7 @@ jobs:
           fi
 
       - name: Create Pull Request
-        if: steps.changes.outputs.changed == 'true'
+        if: steps.guard.outputs.older != 'true' && steps.changes.outputs.changed == 'true'
         id: pr
         uses: peter-evans/create-pull-request@v6
         with:
@@ -88,7 +113,7 @@ jobs:
           labels: documentation
 
       - name: Enable auto-merge
-        if: steps.changes.outputs.changed == 'true'
+        if: steps.guard.outputs.older != 'true' && steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.PILOT_DOCS_PAT || secrets.GITHUB_TOKEN }}
         run: |
