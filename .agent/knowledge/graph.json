@@ -3764,7 +3764,8 @@
           "context"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6908"
+          "https://github.com/qf-studio/pilot/issues/6908",
+          "https://github.com/qf-studio/pilot/issues/6913"
         ]
       },
       "TASK-671": {

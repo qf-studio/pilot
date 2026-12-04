@@ -1,6 +1,6 @@
 # TASK-670: A version tag that is older than the newest one starts no release and closes no version pull request
 
-**Status**: 🚀 **The ticket is DISPATCHED 2026-12-04 10:39Z → [pilot#6908](https://github.com/qf-studio/pilot/issues/6908) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-04 10:38Z. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "one ticket for the two gaps of the release race", recommended go). One ticket.
+**Status**: 🚀 **12-04 11:10Z: the guard merged (#6908 → PR#6912, 11:09Z, `cf969b5ec`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6912#issuecomment-7409747706): the script and three workflows are correct (three mutations each fail the intended case); ONE DEFECT: the desktop workflow runs the guard on the Windows runner, where the script has Windows line ends and bash fails. The follow-up is DISPATCHED 11:10Z → [pilot#6913](https://github.com/qf-studio/pilot/issues/6913) (`pilot` + `no-decompose`): the guard runs one time on Linux before the matrix. It must merge before the release train of 15:00Z, or the Windows desktop build of that release fails.** Open: the merge and review of #6913, the read of the next release. Before: 🚀 **The ticket is DISPATCHED 2026-12-04 10:39Z → [pilot#6908](https://github.com/qf-studio/pilot/issues/6908) (`pilot` + `no-decompose`).** Nothing is held. Planned 2026-12-04 10:38Z. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "one ticket for the two gaps of the release race", recommended go). One ticket.
 **Created**: 2026-12-04
 **Assignee**: Pilot
 
@@ -42,10 +42,11 @@ On 12-02 the session cancelled the runs by hand before a publish and deleted the
 ## Route
 
 ### Phase 1: The guard
-- [ ] 1. An older version tag starts no release, image or desktop build, and closes no version pull request (#6908)
+- [x] 1. An older version tag starts no release, image or desktop build, and closes no version pull request (#6908)
+- [ ] 1b. The desktop release runs the guard one time on Linux, not on the Windows runner (#6913)
 
 ### Phase 2: Close
-- [ ] 2. Review the pull request after the merge and post the review comment (needs 1)
+- [x] 2. Review the pull request after the merge and post the review comment (needs 1)
 - [ ] 3. Read the workflow runs of the next daily release: each one passed the guard step (operator, needs a release with 1)
 
 ### Waits for you
@@ -107,6 +108,43 @@ The release code of the autopilot (`internal/autopilot`). The GoReleaser config.
 
 - Navigator TASK-670 in this repo · memory mem-366 (the race of 2026-12-02)
 
+### LEG R2 — repo: qf-studio/pilot — title: fix(ci): the desktop release runs the tag guard one time on Linux — the Windows runner cannot run the script with its line ends
+
+probe: present qf-studio/pilot no[[:space:]]desktop[[:space:]]build[[:space:]]is[[:space:]]made
+probe: absent  qf-studio/pilot needs:[[:space:]]tag-guar[d]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-670, a follow-up of GH-6908. The workflow `.github/workflows/release-desktop.yml` has one job, build-desktop, with a matrix of three runners: macOS, Windows and Linux. GH-6908 added the step "Tag guard" to that job; the step runs the script `scripts/release-tag-guard.sh` with the bash shell on each runner.
+
+The repository has no gitattributes file. On the Windows runner git checks text files out with Windows line ends (core.autocrlf is true there by default). A bash script with those line ends does not run: a copy of the script with such line ends fails on a laptop with "set: pipefail: invalid option name". So the guard step fails on the Windows runner for each tag, and the Windows desktop build is not made. No release ran since the merge, so no run has shown it yet.
+
+Keep the change small: only the items below.
+
+## Scope
+
+1. `.github/workflows/release-desktop.yml`: a new first job with the id tag-guard and the name "Tag guard" on ubuntu-latest. Its steps: the checkout, then the step "Tag guard" with the same condition, the same script call and the same error annotation as today.
+2. Remove the step "Tag guard" from the job build-desktop. The job build-desktop gets `needs: tag-guard`. When the guard job fails, no matrix job starts.
+3. Keep the comment that explains the guard, at the new job; add one line: the guard runs one time on Linux, because the Windows runner checks the script out with Windows line ends.
+4. Do not add a gitattributes file and do not change a git setting of a runner.
+5. Do not change the script, its test file, or the three other workflows (each of them runs on ubuntu only).
+
+When a test fails for a reason that this change cannot cause, do not change that test and do not change code outside the scope. Name the test and its output in the PR body.
+
+## Acceptance
+
+- [ ] `python3 -m unittest discover -s scripts -p "release_tag_guard_test.py"` passes; paste the output into the PR body.
+- [ ] The workflow file has the job tag-guard on ubuntu-latest, and the job build-desktop needs it.
+- [ ] The job build-desktop has no step that calls the guard script.
+- [ ] The PR body says that no workflow run for a tag was possible on this host, and that the next release is the live proof.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The guard script and its tests. The workflows for the release, the image and the version sync. A gitattributes file. Any Go file.
+
 ---
 
 ## Out of Scope
@@ -151,3 +189,4 @@ After the next daily release: `gh run list --workflow release.yml --limit 1` and
 ## Refs
 
 - R1 → https://github.com/qf-studio/pilot/issues/6908
+- R2 → https://github.com/qf-studio/pilot/issues/6913
