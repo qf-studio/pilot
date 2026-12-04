@@ -3792,7 +3792,8 @@
           "markers"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6909"
+          "https://github.com/qf-studio/pilot/issues/6909",
+          "https://github.com/qf-studio/pilot/issues/6914"
         ]
       }
     },
