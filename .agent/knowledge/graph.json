@@ -2165,9 +2165,9 @@
         ]
       },
       "TASK-460": {
-        "path": ".agent/tasks/TASK-460-delivery-evidence-false-success.md",
+        "path": ".agent/tasks/archive/TASK-460-delivery-evidence-false-success.md",
         "title": "Delivery-evidence audit \u2014 green CI is not proof the requested change shipped (false-success class)",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "authentication",
           "testing",
@@ -3769,7 +3769,7 @@
         ]
       },
       "TASK-671": {
-        "path": "/Users/aleks.petrov/Projects/startups/pilot/.claude/worktrees/task-651-step5-spec/.agent/tasks/TASK-671-gate-tools-for-the-agent-user.md",
+        "path": ".agent/tasks/TASK-671-gate-tools-for-the-agent-user.md",
         "title": "Quality gates as the agent user \u2014 tools from the daemon user's home and tests that need Docker",
         "status": "backlog",
         "concepts": [

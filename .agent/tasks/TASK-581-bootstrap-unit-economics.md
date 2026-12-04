@@ -1,6 +1,6 @@
 # TASK-581: Bootstrap unit economics — measure deep-research cost per repo size, set the per-repo cap and the degrade path
 
-**Status**: 🚀 HARNESS DISPATCHED 2026-10-21 → [#5788](https://github.com/qf-studio/pilot/issues/5788); the live 4-repo run is an operator step on the founder box (spends real Opus tokens); caps below are provisional until the run lands.
+**Status**: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work and no cost run until the founder opens it again. State at the park: the harness is on main (#5788, closed 10-21); the live cost run on the box (limit 250 USD) was never done; the five choices D1 to D5 have no answer. Before: 🚀 HARNESS DISPATCHED 2026-10-21 → [#5788](https://github.com/qf-studio/pilot/issues/5788); the live 4-repo run is an operator step on the founder box (spends real Opus tokens); caps below are provisional until the run lands.
 **Created**: 2026-10-21
 **Assignee**: Navigator plans · Pilot builds the harness · founder runs the matrix and decides D1–D5
 **Parent**: [TASK-549](TASK-549-legacy-repo-navigator-bootstrap.md) (legacy-repo bootstrap) · **Sibling**: [TASK-546](archive/PILOT-CLOUD-TASKS-MOVED.md) (pricing v3, D11) · [TASK-405](archive/PILOT-CLOUD-TASKS-MOVED.md)
