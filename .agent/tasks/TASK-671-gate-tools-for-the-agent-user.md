@@ -72,11 +72,11 @@ Result: 5 of 13 projects cannot pass each gate as the agent user today: 3 for a 
 - [ ] 4. A gate that cannot start its tool or reach Docker ends the run with a clear reason and no retry (needs 1)
 
 ### Side tracks
-- [ ] Remove the eight kept agent workspaces of 12-01 (operator; each holds one commit that is on no remote, and both tickets are delivered by other pull requests)
+- [x] Remove the eight kept agent workspaces of 12-01 — DONE 12-04 13:15Z on the founder's word; the directory is empty (operator; each holds one commit that is on no remote, and both tickets are delivered by other pull requests)
 - [ ] The daemon user is in the group docker, which is equal to root; decide with TASK-657
 
 ### Waits for you
-- [ ] The word to remove the eight kept workspaces.
+- [x] The word to remove the eight kept workspaces (given 12-04).
 - [ ] The choice of step 2, when it is written.
 
 ---
