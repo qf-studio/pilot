@@ -3,6 +3,7 @@ package approval
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -27,7 +28,19 @@ const (
 	DecisionApproved Decision = "approved"
 	DecisionRejected Decision = "rejected"
 	DecisionTimeout  Decision = "timeout"
+	// DecisionChangesRequested is a person's "request changes" on a held
+	// pull request (GH-6926): the reason is the instruction for a fix run on
+	// the same branch. Only the HTTP decision route records it; the chat
+	// handlers never produce it.
+	DecisionChangesRequested Decision = "changes_requested"
 )
+
+// ErrChangesLimitReached is returned by a PRStateWriter when a
+// DecisionChangesRequested would start a fix run past the review-feedback
+// iteration limit (GH-6926). The writer stores nothing; Manager keeps the
+// request pending (a writer error that is neither a lost race nor a missing
+// row), so the person can still approve or reject it.
+var ErrChangesLimitReached = errors.New("review-fix iteration limit reached")
 
 // Metadata keys the approval package interprets or renders. Callers (autopilot)
 // populate them on Request.Metadata; the keys are strings so they survive the

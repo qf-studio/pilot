@@ -5282,8 +5282,11 @@ func (c *Controller) logCIFailureClassification(prState *PRState, checks []Faile
 // — no separate origin-scope recording is needed here because the origin
 // PR (closed, not deleted) stays fetchable via ListPullRequestFiles for as
 // long as verifyFixPRDeliversSourceScope needs it.
-func (c *Controller) spawnReviewIssue(ctx context.Context, prState *PRState, reviews []*github.PullRequestReview, comments []*github.PRReviewComment, iteration int) (int, error) {
-	issueNum, err := c.feedbackLoop.CreateReviewIssue(ctx, prState, reviews, comments, iteration)
+//
+// GH-6926: changes is non-nil for a console "request changes" decision on a
+// held PR (applyChangesRequested); the review path passes nil.
+func (c *Controller) spawnReviewIssue(ctx context.Context, prState *PRState, reviews []*github.PullRequestReview, comments []*github.PRReviewComment, iteration int, changes *ApprovalChangeRequest) (int, error) {
+	issueNum, err := c.feedbackLoop.CreateReviewIssue(ctx, prState, reviews, comments, iteration, changes)
 	if err == nil && issueNum > 0 {
 		c.recordFixIssuePlaneLink(prState, issueNum)
 	}
@@ -5421,12 +5424,7 @@ func (c *Controller) handleReviewRequested(ctx context.Context, prState *PRState
 	// Check iteration limit
 	iteration := 0
 	if prState.IssueNumber > 0 && c.config.ReviewFeedback != nil && c.config.ReviewFeedback.MaxIterations > 0 {
-		issue, err := c.ghClient.GetIssue(ctx, c.owner, c.repo, prState.IssueNumber)
-		if err != nil {
-			c.log.Warn("failed to fetch issue for iteration check", "issue", prState.IssueNumber, "error", err)
-		} else {
-			iteration = parseAutopilotIteration(issue.Body)
-		}
+		iteration = c.sourceIssueIteration(ctx, prState.IssueNumber)
 
 		if iteration >= c.config.ReviewFeedback.MaxIterations {
 			c.log.Warn("review feedback iteration limit reached",
@@ -5471,7 +5469,7 @@ func (c *Controller) handleReviewRequested(ctx context.Context, prState *PRState
 	// (owner_death.go) now applies pilot-superseded to the source once the
 	// revision PR actually merges with confirmed file overlap. The wrapper
 	// itself stays, as the seam CreateReviewIssue is invoked through.
-	issueNum, err := c.spawnReviewIssue(ctx, prState, triggeringReviews, triggeringComments, iteration+1)
+	issueNum, err := c.spawnReviewIssue(ctx, prState, triggeringReviews, triggeringComments, iteration+1, nil)
 	// GH-4856/GH-4459: the PR must never be closed unless the revision issue
 	// actually cleared preflight admission — CreateReviewIssue's dedup guard
 	// can legitimately return (0, nil) when a claim is in flight but not yet
@@ -5525,14 +5523,38 @@ func (c *Controller) handleReviewRequested(ctx context.Context, prState *PRState
 		}
 	}
 
+	c.handOffToFixIssue(ctx, prState, issueNum,
+		fmt.Sprintf("changes requested by reviewer; revision issue #%d created to continue this work", issueNum))
+	return nil
+}
+
+// sourceIssueIteration reads the review-fix iteration of a PR's source issue
+// from its autopilot-meta footer (parseAutopilotIteration). A read failure is
+// WARN-only and counts as iteration 0, so the limit check lets the round pass
+// — the rule handleReviewRequested has always applied.
+func (c *Controller) sourceIssueIteration(ctx context.Context, issueNumber int) int {
+	issue, err := c.ghClient.GetIssue(ctx, c.owner, c.repo, issueNumber)
+	if err != nil {
+		c.log.Warn("failed to fetch issue for iteration check", "issue", issueNumber, "error", err)
+		return 0
+	}
+	return parseAutopilotIteration(issue.Body)
+}
+
+// handOffToFixIssue is the shared end of a successful hand-off of prState to
+// fix issue issueNum, which continues the work on the same branch: the
+// review-feedback path (handleReviewRequested) and the console "request
+// changes" decision (applyChangesRequested, GH-6926). errText becomes
+// prState.Error.
+func (c *Controller) handOffToFixIssue(ctx context.Context, prState *PRState, issueNum int, errText string) {
 	// Notify fix issue created
 	if c.notifier != nil {
 		if err := c.notifier.NotifyFixIssueCreated(ctx, prState, issueNum); err != nil {
-			c.log.Warn("failed to send review issue notification", "error", err)
+			c.log.Warn("failed to send fix issue notification", "pr", prState.PRNumber, "issue", issueNum, "error", err)
 		}
 	}
 
-	c.log.Info("created revision issue for review feedback", "pr", prState.PRNumber, "issue", issueNum)
+	c.log.Info("created fix issue to continue this PR", "pr", prState.PRNumber, "issue", issueNum)
 
 	// GH-5362: stamp the self-close marker BEFORE closing the PR, mirroring
 	// the pilot-console #275 fix GH-5348/GH-5351 applied to the CI-fix path.
@@ -5565,7 +5587,7 @@ func (c *Controller) handleReviewRequested(ctx context.Context, prState *PRState
 	// is no longer deleted here, and checkExternalMergeOrClose's self-close
 	// path never deletes it either.
 	if err := c.ghClient.ClosePullRequest(ctx, c.owner, c.repo, prState.PRNumber); err != nil {
-		c.log.Warn("failed to close PR after review", "pr", prState.PRNumber, "error", err)
+		c.log.Warn("failed to close PR after fix-issue hand-off", "pr", prState.PRNumber, "error", err)
 	}
 
 	// GH-5362: prState.TerminalLabel is intentionally left unset here (unlike
@@ -5579,8 +5601,7 @@ func (c *Controller) handleReviewRequested(ctx context.Context, prState *PRState
 	// c.metrics.RecordPRFailed() is deliberately NOT called here (see
 	// spawnFailureIssue's doc comment for the full rationale).
 	prState.Stage = StageFailed
-	prState.Error = fmt.Sprintf("changes requested by reviewer; revision issue #%d created to continue this work", issueNum)
-	return nil
+	prState.Error = errText
 }
 
 // isTrustedReviewer reports whether login belongs to a human reviewer whose
@@ -5763,7 +5784,8 @@ const approvalDecisionSourceWallClockExpiryDefault = "wall-clock-expiry-default"
 // persists the returned ID + ApprovalRequestedAt, stays in StageAwaitApproval.
 //
 // Tick N with decision recorded: advances to StageMerging (approved) or
-// StageFailed (rejected/timeout).
+// StageFailed (rejected/timeout), or hands the PR off to a fix issue
+// (changes_requested, GH-6926).
 //
 // Tick N with no decision: checks wall-clock expiry against the stage timeout and
 // applies default_action when expired (belt-and-suspenders for post-restart cases).
@@ -5990,6 +6012,15 @@ func (c *Controller) applyApprovalDecision(ctx context.Context, prState *PRState
 		c.metrics.RecordPRFailed()
 		c.metrics.RecordIssueProcessed("failed")
 		c.notifyApprovalNotGranted(ctx, prState)
+	case approval.DecisionChangesRequested:
+		// GH-6926: a person asked for changes instead of a merge. The text is
+		// the instruction of a fix run on the same branch. Not gated by
+		// ReviewFeedback.Enabled: that flag controls the automatic reaction to
+		// GitHub reviews, and a console decision is a direct instruction of a
+		// person. None of the reject side effects run here.
+		c.log.Info("approval answered with requested changes — handing off to a fix issue",
+			"pr", prState.PRNumber, "decided_by", decidedBy)
+		c.applyChangesRequested(ctx, prState)
 	default:
 		c.log.Warn("unknown approval decision — failing PR",
 			"pr", prState.PRNumber, "decision", prState.ApprovalDecision, "decided_by", decidedBy)
@@ -5999,6 +6030,53 @@ func (c *Controller) applyApprovalDecision(ctx context.Context, prState *PRState
 		c.metrics.RecordIssueProcessed("failed")
 	}
 	return nil
+}
+
+// applyChangesRequested starts the fix run for a DecisionChangesRequested
+// (GH-6926) through the review hand-off: it clears the approval state, creates
+// the fix issue with the person's text as the instruction and the next
+// iteration in its autopilot-meta footer, and on success ends as
+// handleReviewRequested ends (handOffToFixIssue: the PR is closed, the branch
+// stays). The iteration limit was already checked before the decision was
+// stored (SetApprovalDecisionWithReason).
+//
+// When no fix issue can be created, the PR stays open in StageAwaitApproval
+// with the approval state cleared, so the next tick submits a new approval
+// request; one PR comment says the fix run did not start and quotes the text.
+func (c *Controller) applyChangesRequested(ctx context.Context, prState *PRState) {
+	changes := &ApprovalChangeRequest{By: prState.ApprovalDecisionBy, Text: prState.ApprovalDecisionReason}
+	c.resetApprovalForReescalation(ctx, prState)
+
+	iteration := 0
+	if prState.IssueNumber > 0 {
+		iteration = c.sourceIssueIteration(ctx, prState.IssueNumber)
+	}
+
+	var issueNum int
+	var err error
+	if prState.BranchName == "" {
+		err = errors.New("pull request state has no branch name")
+	} else {
+		issueNum, err = c.spawnReviewIssue(ctx, prState, nil, nil, iteration+1, changes)
+	}
+	if err != nil || issueNum <= 0 {
+		reason := "no fix issue number returned"
+		if err != nil {
+			reason = err.Error()
+		}
+		c.log.Warn("requested changes not started: fix issue not created — PR stays held for a new approval",
+			"pr", prState.PRNumber, "by", changes.By, "reason", reason)
+		comment := fmt.Sprintf("Pilot could not start the fix run for the changes that %s requested (%s). "+
+			"This pull request stays open and waits for a new approval decision.\n\nRequested changes:\n\n%s",
+			changes.By, reason, changes.Text)
+		if _, cerr := c.ghClient.AddPRComment(ctx, c.owner, c.repo, prState.PRNumber, comment); cerr != nil {
+			c.log.Warn("failed to post requested-changes failure comment", "pr", prState.PRNumber, "error", cerr)
+		}
+		return
+	}
+
+	c.handOffToFixIssue(ctx, prState, issueNum,
+		fmt.Sprintf("changes requested by %s in the merge approval; fix issue #%d created to continue this work", changes.By, issueNum))
 }
 
 // approvalReasonMaxRunes caps the reject reason quoted in the PR comment; the
@@ -6091,9 +6169,35 @@ func (c *Controller) SetApprovalDecision(ctx context.Context, requestID string, 
 // SetApprovalDecisionWithReason implements approval.ReasonedPRStateWriter:
 // SetApprovalDecision plus the free-text reason given with a reject (GH-6305),
 // kept on the PRState so applyApprovalDecision can say it in the PR comment.
+//
+// GH-6926: for a DecisionChangesRequested the review-fix iteration limit is
+// checked before anything is stored (approval.ErrChangesLimitReached), and a
+// request this controller does not track returns sql.ErrNoRows instead of
+// nil: no fix run can start without a tracked PR, so the decision must not
+// look recorded.
 func (c *Controller) SetApprovalDecisionWithReason(ctx context.Context, requestID string, decision string, by string, reason string) error {
-	if requestID == "" {
+	found, err := c.recordApprovalDecision(ctx, requestID, decision, by, reason)
+	if err == nil && !found {
+		return changesRequestUntracked(requestID, decision)
+	}
+	return err
+}
+
+// changesRequestUntracked is the result for a decision whose request no
+// controller tracks: nil (normal in multi-repo deployments), except for a
+// DecisionChangesRequested, which gets sql.ErrNoRows (GH-6926).
+func changesRequestUntracked(requestID, decision string) error {
+	if requestID == "" || approval.Decision(decision) != approval.DecisionChangesRequested {
 		return nil
+	}
+	return fmt.Errorf("no tracked pull request has approval request %s: %w", requestID, sql.ErrNoRows)
+}
+
+// recordApprovalDecision is the body of SetApprovalDecisionWithReason; found
+// reports whether this controller tracks the PR of requestID.
+func (c *Controller) recordApprovalDecision(ctx context.Context, requestID string, decision string, by string, reason string) (found bool, err error) {
+	if requestID == "" {
+		return false, nil
 	}
 
 	// TASK-324: collect the live pointers under c.mu, then RELEASE c.mu before taking
@@ -6118,10 +6222,30 @@ func (c *Controller) SetApprovalDecisionWithReason(ctx context.Context, requestI
 			// pr.mu hold serializes concurrent callers for this PR, so a
 			// decision already applied means an earlier caller already won.
 			pr.mu.Unlock()
-			return memory.ErrApprovalAlreadyDecided
+			return true, memory.ErrApprovalAlreadyDecided
 		}
 		prNumber := pr.PRNumber
 		issueNumber := pr.IssueNumber
+
+		if approval.Decision(decision) == approval.DecisionChangesRequested {
+			// GH-6926: the iteration limit is checked before anything is
+			// stored, so a refused decision leaves the request pending. The
+			// source-issue read is a network call: run it outside pr.mu and
+			// re-check the request afterwards.
+			pr.mu.Unlock()
+			if err := c.checkChangesLimit(ctx, prNumber, issueNumber); err != nil {
+				return true, err
+			}
+			pr.mu.Lock()
+			if pr.ApprovalRequestID != requestID {
+				pr.mu.Unlock()
+				return false, nil
+			}
+			if pr.ApprovalDecision != "" {
+				pr.mu.Unlock()
+				return true, memory.ErrApprovalAlreadyDecided
+			}
+		}
 
 		if c.memoryStore == nil {
 			// No backing store to arbitrate a race (e.g. some test wiring) —
@@ -6137,7 +6261,7 @@ func (c *Controller) SetApprovalDecisionWithReason(ctx context.Context, requestI
 			c.log.Info("approval decision applied to PR state (no memory store)",
 				"pr", prNumber, "request_id", requestID,
 				"decision", decision, "by", by)
-			return nil
+			return true, nil
 		}
 		pr.mu.Unlock()
 
@@ -6162,7 +6286,7 @@ func (c *Controller) SetApprovalDecisionWithReason(ctx context.Context, requestI
 					"pr", prNumber, "task_id", taskIDStr, "request_id", requestID,
 					"op", "SetApprovalDecision", "decision", decision, "error", merr)
 			}
-			return merr
+			return true, merr
 		}
 
 		pr.mu.Lock()
@@ -6177,10 +6301,29 @@ func (c *Controller) SetApprovalDecisionWithReason(ctx context.Context, requestI
 		c.log.Info("approval decision applied to PR state",
 			"pr", prNumber, "request_id", requestID,
 			"decision", decision, "by", by)
-		return nil
+		return true, nil
 	}
 	// requestID not found in this controller — normal in multi-repo deployments.
-	return nil
+	return false, nil
+}
+
+// checkChangesLimit refuses a DecisionChangesRequested (GH-6926) when the
+// fix run it would start passes ReviewFeedback.MaxIterations, with the
+// iteration that handleReviewRequested reads from the source issue. No limit
+// when MaxIterations is 0 or ReviewFeedback is unset, and none for a PR with
+// no source issue; a failed read lets the decision pass.
+func (c *Controller) checkChangesLimit(ctx context.Context, prNumber, issueNumber int) error {
+	if issueNumber <= 0 || c.config.ReviewFeedback == nil || c.config.ReviewFeedback.MaxIterations <= 0 {
+		return nil
+	}
+	iteration := c.sourceIssueIteration(ctx, issueNumber)
+	if iteration < c.config.ReviewFeedback.MaxIterations {
+		return nil
+	}
+	c.log.Warn("requested changes refused: review-fix iteration limit reached",
+		"pr", prNumber, "issue", issueNumber,
+		"iteration", iteration, "max", c.config.ReviewFeedback.MaxIterations)
+	return fmt.Errorf("%w (%d/%d)", approval.ErrChangesLimitReached, iteration, c.config.ReviewFeedback.MaxIterations)
 }
 
 // handleMerging merges the PR.
@@ -12388,14 +12531,17 @@ func (w *MultiControllerStateWriter) SetApprovalDecision(ctx context.Context, re
 }
 
 // SetApprovalDecisionWithReason implements approval.ReasonedPRStateWriter with
-// the same first-owner-wins semantics as SetApprovalDecision (GH-6305).
+// the same first-owner-wins semantics as SetApprovalDecision (GH-6305). A
+// DecisionChangesRequested that no controller tracks returns sql.ErrNoRows
+// (GH-6926, see Controller.SetApprovalDecisionWithReason).
 func (w *MultiControllerStateWriter) SetApprovalDecisionWithReason(ctx context.Context, requestID string, decision string, by string, reason string) error {
 	for _, c := range w.controllers {
-		if err := c.SetApprovalDecisionWithReason(ctx, requestID, decision, by, reason); err != nil {
+		found, err := c.recordApprovalDecision(ctx, requestID, decision, by, reason)
+		if err != nil || found {
 			return err
 		}
 	}
-	return nil
+	return changesRequestUntracked(requestID, decision)
 }
 
 // MultiControllerMergeRecorder fans an externally-detected merge (see

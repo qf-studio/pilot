@@ -221,7 +221,7 @@ func TestCreateReviewIssue_DedupHit_DeadOwner_MintsReplacement(t *testing.T) {
 		t.Fatalf("seed RecordSpawnedFixIssue failed: %v", err)
 	}
 
-	got, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 1)
+	got, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 1, nil)
 	if err != nil {
 		t.Fatalf("CreateReviewIssue error: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestCreateReviewIssue_DedupHit_AliveOwner_ReusesExisting(t *testing.T) {
 		t.Fatalf("seed RecordSpawnedFixIssue failed: %v", err)
 	}
 
-	got, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 1)
+	got, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 1, nil)
 	if err != nil {
 		t.Fatalf("CreateReviewIssue error: %v", err)
 	}

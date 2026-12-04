@@ -1179,7 +1179,7 @@ func TestFeedbackLoop_CreateReviewIssue_ClosesOriginal(t *testing.T) {
 
 	fl := NewFeedbackLoop(github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL), "owner", "repo", DefaultConfig())
 	prState := &PRState{PRNumber: 42, IssueNumber: 10, HeadSHA: "abc1234567890", BranchName: "pilot/GH-10"}
-	if _, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 0); err != nil {
+	if _, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 0, nil); err != nil {
 		t.Fatalf("CreateReviewIssue: %v", err)
 	}
 	if !strings.Contains(capturedBody, "\nCloses #10\n") {
@@ -1337,7 +1337,7 @@ func TestCreateReviewIssue(t *testing.T) {
 		{ID: 10, Body: "Bad code", Path: "foo.go", Line: 5, User: github.User{Login: "alice"}},
 	}
 
-	issueNum, err := fl.CreateReviewIssue(context.Background(), prState, reviews, comments, 1)
+	issueNum, err := fl.CreateReviewIssue(context.Background(), prState, reviews, comments, 1, nil)
 	if err != nil {
 		t.Fatalf("CreateReviewIssue error: %v", err)
 	}
