@@ -26,6 +26,11 @@ type QualityGateDetail struct {
 	Output string
 	// RunnerMissing is true when the gate's runner binary was not found (exit 127 or an absent make target).
 	RunnerMissing bool
+	// EnvironmentFailure is true when the gate cannot run in this environment
+	// (quality.ErrGateEnvironment, GH-6924); EnvironmentCause is the output
+	// line that showed it.
+	EnvironmentFailure bool
+	EnvironmentCause   string
 }
 
 // QualityOutcome represents the result of quality gate checks.
@@ -94,6 +99,22 @@ func gateTimeoutLimit(gateErr string) (limit string, timedOut bool) {
 	return fields[0], true
 }
 
+// gateEnvironmentMarker is the text of a gate line of qualityGateFailureSummary
+// for a gate that cannot run in this environment; isGateEnvironmentFailure
+// reads it back from the stored error text (GH-6924).
+const gateEnvironmentMarker = "cannot run in this environment"
+
+// gateEnvironmentCauseLen caps the cause quoted on a gate environment line.
+const gateEnvironmentCauseLen = 160
+
+// clipGateEnvironmentCause cuts cause to gateEnvironmentCauseLen characters.
+func clipGateEnvironmentCause(cause string) string {
+	if len(cause) > gateEnvironmentCauseLen {
+		return cause[:gateEnvironmentCauseLen]
+	}
+	return cause
+}
+
 // qualityGateFailureSummary lists each failed gate with its command and exit
 // code, one bullet per gate. Returns "" when no gate in outcome failed.
 //
@@ -101,6 +122,10 @@ func gateTimeoutLimit(gateErr string) (limit string, timedOut bool) {
 // "exited with code -1", so the issue comment and the ledger name the time
 // limit and isGateTimeoutFailure can keep it out of the identical-failure
 // streak.
+//
+// GH-6924: a gate that cannot run in this environment says "cannot run in
+// this environment (CAUSE): not a code failure", so isGateEnvironmentFailure
+// can stop the ticket at its first failure.
 func qualityGateFailureSummary(outcome *QualityOutcome) string {
 	if outcome == nil {
 		return ""
@@ -120,6 +145,10 @@ func qualityGateFailureSummary(outcome *QualityOutcome) string {
 				fmt.Fprintf(&sb, " after %s (time limit of the gate: not a code failure)", limit)
 			}
 			sb.WriteString("\n")
+			continue
+		}
+		if g.EnvironmentFailure {
+			fmt.Fprintf(&sb, "- gate `%s`: `%s` %s (%s): not a code failure\n", g.Name, cmd, gateEnvironmentMarker, clipGateEnvironmentCause(g.EnvironmentCause))
 			continue
 		}
 		fmt.Fprintf(&sb, "- gate `%s`: `%s` exited with code %d", g.Name, cmd, g.ExitCode)
@@ -178,10 +207,13 @@ func tailLines(s string, n, maxLen int) string {
 }
 
 // qualityGateFailureHeadline picks the task-failure headline. A missing runner
-// (exit 127 or an absent make target) is not retried, so it must not claim
+// (exit 127 or an absent make target) and a gate that cannot run in this
+// environment (GH-6924) are not retried, so they must not claim
 // "N auto-retries".
 func qualityGateFailureHeadline(outcome *QualityOutcome, retryAttempt, maxAutoRetries int) string {
 	switch {
+	case outcomeGateEnvironmentFailure(outcome):
+		return "quality gates could not run in this environment (not a code failure)"
 	case outcomeRunnerMissing(outcome):
 		return "quality gates failed: a gate command was not found or its make target is absent (not a code failure)"
 	case retryAttempt >= maxAutoRetries:
@@ -204,4 +236,19 @@ func formatQualityGateFailure(headline string, outcome *QualityOutcome) (plain, 
 		full = plain + "\n\n" + details
 	}
 	return plain, full
+}
+
+// outcomeGateEnvironmentFailure reports whether any failed gate in outcome
+// cannot run in this environment (GH-6924). Such an outcome is not sent back
+// to the agent: it cannot repair the host, so the execution cannot pass.
+func outcomeGateEnvironmentFailure(outcome *QualityOutcome) bool {
+	if outcome == nil {
+		return false
+	}
+	for _, g := range outcome.GateDetails {
+		if !g.Passed && g.EnvironmentFailure {
+			return true
+		}
+	}
+	return false
 }

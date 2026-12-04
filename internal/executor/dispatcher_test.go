@@ -9227,3 +9227,103 @@ func TestDispatcher_IdenticalFailureStreak_GateTimeoutIsNotCounted(t *testing.T)
 		})
 	}
 }
+
+// TestDispatcher_GateEnvironmentStopsAtFirstFailure pins GH-6924: one failed
+// row whose quality gate cannot run in this environment stops the ticket as a
+// deterministic failure at the next pick, and the reason and the issue
+// comment name the gate command, the matched line and the repair. An ordinary
+// gate failure and a gate time-limit failure (GH-6889) are picked again.
+func TestDispatcher_GateEnvironmentStopsAtFirstFailure(t *testing.T) {
+	envLine := "- gate `build`: `make build` cannot run in this environment (make: bun: Permission denied): not a code failure"
+	tests := []struct {
+		name         string
+		priorError   string
+		wantRePicked bool
+	}{
+		{
+			name: "gate cannot run in this environment",
+			priorError: "quality gates could not run in this environment (not a code failure)\n\n" + envLine +
+				"\n- gate `lint`: `make lint` exited with code 1\n\n<details>\n<summary>build gate output</summary>\n\n```\nmake: bun: Permission denied\n```\n\n</details>",
+			wantRePicked: false,
+		},
+		{
+			name:         "ordinary gate failure",
+			priorError:   "quality gates failed after 2 auto-retries\n\n- gate `test`: `make test` exited with code 2\n\n<details>\nopen /tmp/x: Permission denied\n</details>",
+			wantRePicked: true,
+		},
+		{
+			name:         "gate time limit",
+			priorError:   "quality gates failed after 2 auto-retries\n\n- gate `test`: `make test-changed` timed out after 10m0s (time limit of the gate: not a code failure)",
+			wantRePicked: true,
+		},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, cleanup := setupTestStore(t)
+			defer cleanup()
+
+			task := &Task{ID: fmt.Sprintf("GH-6924-%d", i), ProjectPath: "/project-6924", Title: "gate environment"}
+			runner := NewRunner()
+			processor := &fakeAlertProcessor{}
+			runner.SetAlertProcessor(processor)
+			dispatcher := NewDispatcher(store, runner, nil)
+
+			execID, err := NewExecutionLifecycle(store).Begin(task, ExecStatusRunning)
+			if err != nil {
+				t.Fatalf("setup Begin: %v", err)
+			}
+			if err := store.UpdateExecutionStatus(execID, "failed", tt.priorError); err != nil {
+				t.Fatalf("mark gen0 failed: %v", err)
+			}
+
+			if got := isGateEnvironmentFailure(tt.priorError); got == tt.wantRePicked {
+				t.Errorf("isGateEnvironmentFailure = %v", got)
+			}
+
+			freshTask := &Task{ID: task.ID, ProjectPath: task.ProjectPath, Title: task.Title}
+			retryExecID, err := dispatcher.beginWithGenerationRetry(freshTask, ExecStatusQueued)
+			if err != nil {
+				t.Fatalf("beginWithGenerationRetry: %v", err)
+			}
+			if tt.wantRePicked {
+				if retryExecID == "" {
+					t.Fatal("expected a re-pick with a fresh execID, got none")
+				}
+				if len(processor.events) != 0 {
+					t.Errorf("expected no alert, got %+v", processor.events)
+				}
+				return
+			}
+			if retryExecID != "" {
+				t.Fatalf("expected no re-pick, got fresh execID %q", retryExecID)
+			}
+			stalled, err := store.GetExecution(execID)
+			if err != nil {
+				t.Fatalf("GetExecution: %v", err)
+			}
+			if stalled.Status != "stalled" {
+				t.Errorf("status = %q, want stalled", stalled.Status)
+			}
+			for _, w := range []string{deterministicFailureReasonPrefix, "`make build`", "make: bun: Permission denied", gateEnvironmentRepairHint} {
+				if !strings.Contains(stalled.Error, w) {
+					t.Errorf("reason missing %q:\n%s", w, stalled.Error)
+				}
+			}
+			if strings.Contains(stalled.Error, "<details>") {
+				t.Errorf("reason should hold the gate lines, not the gate output:\n%s", stalled.Error)
+			}
+			if len(processor.events) != 1 || processor.events[0].Metadata["reason"] != "deterministic_failure_stalled" {
+				t.Errorf("alerts = %+v, want one deterministic_failure_stalled", processor.events)
+			}
+			comment := stalledIssueComment(stalled.Error, 6924)
+			for _, w := range []string{"first failure", "`make build`", "make: bun: Permission denied", gateEnvironmentRepairHint, "gh issue edit 6924"} {
+				if !strings.Contains(comment, w) {
+					t.Errorf("comment missing %q:\n%s", w, comment)
+				}
+			}
+			if strings.Contains(comment, "repick hard cap") {
+				t.Errorf("comment should not name the repick hard cap:\n%s", comment)
+			}
+		})
+	}
+}

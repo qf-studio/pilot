@@ -1997,7 +1997,12 @@ func (d *Dispatcher) priorClaimWasDeterministicFailure(taskID, projectPath strin
 	if err != nil || exec == nil {
 		return false, ""
 	}
-	if exec.Status != string(ExecStatusFailed) || !IsDeterministicFailure(exec.Error) {
+	if exec.Status != string(ExecStatusFailed) {
+		return false, ""
+	}
+	// GH-6924: a quality gate that cannot run in this environment fails the
+	// same way on every run; only a person who repairs the host can change it.
+	if !IsDeterministicFailure(exec.Error) && !isGateEnvironmentFailure(exec.Error) {
 		return false, ""
 	}
 	return true, exec.Error
@@ -2017,6 +2022,40 @@ func isGateTimeoutFailure(text string) bool {
 		}
 	}
 	return false
+}
+
+// isGateEnvironmentFailure reports whether a failure text names a quality
+// gate that cannot run in this environment: a gate line of
+// qualityGateFailureSummary ("- gate `build`: `make build` cannot run in this
+// environment (make: bun: Permission denied): not a code failure") holds
+// gateEnvironmentMarker. GH-6924: no code change repairs such a gate, so the
+// ticket stops at its first failure instead of running again.
+func isGateEnvironmentFailure(text string) bool {
+	return len(gateEnvironmentLines(text)) > 0
+}
+
+// gateEnvironmentLines returns the gate lines of text that isGateEnvironmentFailure matches.
+func gateEnvironmentLines(text string) []string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "- gate") && strings.Contains(line, gateEnvironmentMarker) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// gateEnvironmentRepairHint is the sentence of the stop reason of a gate
+// that cannot run in this environment (GH-6924).
+const gateEnvironmentRepairHint = "A person must repair the host (install the tool in a system path, or give the gate a variant with no container) and re-arm the ticket."
+
+// gateEnvironmentStopReason builds the stop reason of a failure that
+// isGateEnvironmentFailure matches: each gate line (the gate command and the
+// matched line) and gateEnvironmentRepairHint.
+func gateEnvironmentStopReason(errStr string) string {
+	return "a quality gate cannot run in this environment:\n" +
+		strings.Join(gateEnvironmentLines(errStr), "\n") + "\n\n" + gateEnvironmentRepairHint
 }
 
 // priorClaimsHadIdenticalFailureStreak reports whether the most recent
@@ -2753,8 +2792,15 @@ func parseAutoPreservedSHABranch(errStr string) (sha, branch string, ok bool) {
 // priorClaimWasEscalatedForOperatorAttention can recognize this escalation
 // on later poll ticks and stay pinned to this path instead of falling
 // through to the stall carve-out.
+//
+// GH-6924: for a quality gate that cannot run in this environment the reason
+// names the gate command, the matched line and what a person must repair
+// (gateEnvironmentStopReason) instead of the full gate output.
 func (d *Dispatcher) escalateDeterministicFailure(task *Task, gen int, errStr string) {
 	reason := deterministicFailureReasonPrefix + errStr
+	if isGateEnvironmentFailure(errStr) && !IsDeterministicFailure(errStr) {
+		reason = deterministicFailureReasonPrefix + gateEnvironmentStopReason(errStr)
+	}
 	d.escalateStalledTask(task, gen, 0, reason, map[string]string{
 		"reason":      "deterministic_failure_stalled",
 		"prior_error": errStr,
@@ -3057,12 +3103,18 @@ func stalledIssueComment(reason string, issueNum int) string {
 	if declineReason, ok := strings.CutPrefix(reason, declinedStalledReasonPrefix); ok {
 		return fmt.Sprintf("Pilot declined this issue after one run: %s. Rescope the issue body or close it; re-add the `pilot` label to re-arm.", declineReason)
 	}
+	headline := "Pilot stopped retrying (repick hard cap): " + reason
+	// GH-6924: a gate that cannot run in this environment stops at its first
+	// failure; the reason names the gate command, the matched line and the repair.
+	if envReason, ok := strings.CutPrefix(reason, deterministicFailureReasonPrefix); ok && isGateEnvironmentFailure(envReason) {
+		headline = "Pilot stopped this ticket at its first failure: " + envReason
+	}
 	comment := fmt.Sprintf(
-		"Pilot stopped retrying (repick hard cap): %s\n\n"+
+		"%s\n\n"+
 			"Labeled `pilot-blocked` so this issue stops winning scope-overlap "+
 			"dispatch priority over sibling issues that touch the same files. "+
 			"To re-arm after fixing the underlying blocker:\n```\ngh issue edit %d --remove-label pilot-blocked --remove-label pilot-failed --add-label pilot-retry-ready\n```",
-		reason, issueNum,
+		headline, issueNum,
 	)
 	if sha, branch, ok := parseAutoPreservedSHABranch(reason); ok {
 		comment += fmt.Sprintf(

@@ -346,6 +346,18 @@ func (r *Runner) runGate(ctx context.Context, gate *Gate) *Result {
 			}
 		}
 
+		// GH-6924: a gate that cannot run in this environment (exit 126, a make
+		// recipe command that could not start, a refused docker socket) fails
+		// the same way on every attempt and no code edit repairs it.
+		if cause, ok := gateEnvironmentCause(exitCode, output); ok {
+			envErr := &GateEnvironmentError{Command: command, Cause: cause}
+			result.Err = envErr
+			result.Error = envErr.Error()
+			result.Status = StatusFailed
+			r.reportProgress(gate.Name, StatusFailed, fmt.Sprintf("%s gate failed: %s", gate.Name, result.Error))
+			break
+		}
+
 		// Exit code != 0
 		result.Error = fmt.Sprintf("command exited with code %d", exitCode)
 
@@ -558,6 +570,62 @@ func missingMakeTarget(output string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var (
+	// makeRecipeCannotStartRe matches the line make prints when a recipe
+	// command could not start: "make: bun: Permission denied".
+	makeRecipeCannotStartRe = regexp.MustCompile(`^make(\[\d+\])?: \S+: (Permission denied|No such file or directory)$`)
+	// makeRecipeExit12xRe matches make's error line for a recipe line that
+	// exited 127 or 126: "make: *** [Makefile:4: build] Error 127".
+	makeRecipeExit12xRe = regexp.MustCompile(`^make(\[\d+\])?: \*\*\* \[.*\] Error 12[67]$`)
+)
+
+// gateEnvironmentCauseLen caps the cause line of a gate environment failure.
+const gateEnvironmentCauseLen = 160
+
+// gateEnvironmentCause reports whether a failed gate cannot run in this
+// environment (GH-6924) and returns the line that shows it, cut to
+// gateEnvironmentCauseLen characters. The class holds:
+//   - the gate command itself exited 126;
+//   - a make line for a recipe command that could not start ("make: NAME:
+//     Permission denied", "make: NAME: No such file or directory",
+//     "make: *** [...] Error 127" or "Error 126", also as "make[N]:");
+//   - a line that holds both "docker.sock" and "permission denied".
+//
+// A bare "Permission denied" printed by a test is not in the class.
+func gateEnvironmentCause(exitCode int, output string) (string, bool) {
+	if exitCode == 0 {
+		return "", false
+	}
+	var last string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		last = line
+		lower := strings.ToLower(line)
+		if makeRecipeCannotStartRe.MatchString(line) ||
+			makeRecipeExit12xRe.MatchString(line) ||
+			(strings.Contains(lower, "docker.sock") && strings.Contains(lower, "permission denied")) {
+			return clipCause(line), true
+		}
+	}
+	if exitCode == exitCodeCannotExecute {
+		if last == "" {
+			last = fmt.Sprintf("exit code %d: command cannot execute", exitCodeCannotExecute)
+		}
+		return clipCause(last), true
+	}
+	return "", false
+}
+
+func clipCause(line string) string {
+	if len(line) > gateEnvironmentCauseLen {
+		return line[:gateEnvironmentCauseLen]
+	}
+	return line
 }
 
 // nativeFallbackCommand returns the language-native command equivalent to a
@@ -786,6 +854,12 @@ func ShouldRetry(config *Config, results *CheckResults, attempt int) bool {
 		return false
 	}
 
+	// GH-6924: a gate that cannot run in this environment keeps the run from
+	// passing whatever Claude edits, also when another gate failed for code.
+	if EnvironmentFailed(results) {
+		return false
+	}
+
 	return attempt < config.OnFailure.MaxRetries
 }
 
@@ -807,4 +881,21 @@ func RunnerMissingOnly(config *Config, results *CheckResults) bool {
 		}
 	}
 	return runnerMissing && !fixable
+}
+
+// EnvironmentFailed reports whether any failed gate in results cannot run in
+// this environment (ErrGateEnvironment, GH-6924).
+func EnvironmentFailed(results *CheckResults) bool {
+	if results == nil {
+		return false
+	}
+	for _, res := range results.Results {
+		if res == nil || res.Status == StatusPassed {
+			continue
+		}
+		if _, ok := res.EnvironmentFailure(); ok {
+			return true
+		}
+	}
+	return false
 }
