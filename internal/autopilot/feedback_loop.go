@@ -1003,11 +1003,22 @@ func autopilotMetaFields(prState *PRState, iteration int) string {
 	return meta
 }
 
+// ApprovalChangeRequest is a "request changes" decision a person made on a
+// held pull request in the approval console (GH-6926): By names the person,
+// Text is their instruction for the fix run.
+type ApprovalChangeRequest struct {
+	By   string
+	Text string
+}
+
 // CreateReviewIssue creates a GitHub issue for review feedback (changes requested).
 // reviews are top-level review bodies, comments are line-level code annotations.
 // iteration tracks how many review-fix attempts have been chained.
+// changes, when non-nil, is a console "request changes" decision (GH-6926):
+// its whole text goes into its own section of the body, outside the
+// formatReviewFeedback cut, and it names the person who asked.
 // Returns the issue number on success.
-func (f *FeedbackLoop) CreateReviewIssue(ctx context.Context, prState *PRState, reviews []*github.PullRequestReview, comments []*github.PRReviewComment, iteration int) (int, error) {
+func (f *FeedbackLoop) CreateReviewIssue(ctx context.Context, prState *PRState, reviews []*github.PullRequestReview, comments []*github.PRReviewComment, iteration int, changes *ApprovalChangeRequest) (int, error) {
 	// GH-4852: claim the durable dedup row BEFORE creating the issue, not
 	// after (the ordering CreateFailureIssue already uses for the same
 	// reason, GH-4307). The old after-create ordering left a window where a
@@ -1114,6 +1125,16 @@ func (f *FeedbackLoop) CreateReviewIssue(ctx context.Context, prState *PRState, 
 	}
 	sb.WriteString("\n")
 
+	// GH-6926: the text of a console decision is written whole — it is the
+	// instruction of the run, so it must never go through the 4000-character
+	// cut of formatReviewFeedback.
+	if changes != nil {
+		sb.WriteString("## Requested Changes\n\n")
+		fmt.Fprintf(&sb, "Requested by **%s** in the merge approval of this PR:\n\n", changes.By)
+		sb.WriteString(changes.Text)
+		sb.WriteString("\n\n")
+	}
+
 	// Review feedback section
 	feedback := formatReviewFeedback(reviews, comments)
 	if feedback != "" {
@@ -1124,7 +1145,11 @@ func (f *FeedbackLoop) CreateReviewIssue(ctx context.Context, prState *PRState, 
 
 	// Task instructions
 	sb.WriteString("## Task\n\n")
-	sb.WriteString("A reviewer requested changes on this PR. Address the feedback in the review comments above.\n")
+	if changes != nil {
+		fmt.Fprintf(&sb, "%s held this PR for approval and requested changes instead of a merge. Make the requested changes above on the same branch.\n", changes.By)
+	} else {
+		sb.WriteString("A reviewer requested changes on this PR. Address the feedback in the review comments above.\n")
+	}
 
 	// GH-5336: no "Depends on: #<original>" here either — see the matching
 	// comment in generateBody for why that deadlocks the SDK poller against

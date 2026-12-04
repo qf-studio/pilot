@@ -277,7 +277,7 @@ func TestCreateReviewIssue_DurableClaim_PreventsDuplicateOnRetick(t *testing.T) 
 	prState := &PRState{PRNumber: 55, IssueNumber: 10, BranchName: "pilot/GH-10"}
 	reviews := []*github.PullRequestReview{{ID: 1, User: github.User{Login: "alice"}, Body: "Fix this", State: "CHANGES_REQUESTED"}}
 
-	first, err := fl.CreateReviewIssue(context.Background(), prState, reviews, nil, 1)
+	first, err := fl.CreateReviewIssue(context.Background(), prState, reviews, nil, 1, nil)
 	if err != nil {
 		t.Fatalf("first CreateReviewIssue error: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestCreateReviewIssue_DurableClaim_PreventsDuplicateOnRetick(t *testing.T) 
 		t.Fatalf("createCalls after first call = %d, want 1", createCalls)
 	}
 
-	second, err := fl.CreateReviewIssue(context.Background(), prState, reviews, nil, 1)
+	second, err := fl.CreateReviewIssue(context.Background(), prState, reviews, nil, 1, nil)
 	if err != nil {
 		t.Fatalf("second CreateReviewIssue error: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestCreateReviewIssue_ClaimWithoutRecordedIssue_NoDuplicateCreated(t *testi
 	// Deliberately no RecordSpawnedFixIssue call — simulates a crash after
 	// the claim landed but before/during CreatePilotIssue.
 
-	got, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 1)
+	got, err := fl.CreateReviewIssue(context.Background(), prState, nil, nil, 1, nil)
 	if err != nil {
 		t.Fatalf("CreateReviewIssue error: %v", err)
 	}

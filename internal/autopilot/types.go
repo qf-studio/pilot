@@ -475,7 +475,12 @@ func (cfg *PlatformBreakerConfig) PauseAdmissionEnabled() bool {
 
 // ReviewFeedbackConfig holds configuration for handling PR review change requests.
 type ReviewFeedbackConfig struct {
-	// Enabled controls whether review feedback handling is active.
+	// Enabled controls whether review feedback handling is active: the
+	// automatic reaction to GitHub "changes requested" reviews
+	// (OnReviewRequested and the polling check). It does not gate a "request
+	// changes" decision from the approval console (GH-6926) — that is a direct
+	// instruction of a person and starts its fix run even when Enabled is
+	// false. MaxIterations applies to both.
 	Enabled bool `yaml:"enabled"`
 	// MaxIterations limits how many revision issues can be chained before giving up.
 	// Prevents infinite review-fix cycles. Default: 3. Set to 0 to disable the limit.
@@ -1291,7 +1296,9 @@ type PRState struct {
 	MergeNotificationPosted bool
 	// ApprovalRequestID holds the ID of the submitted async approval request (set on first tick in StageAwaitApproval).
 	ApprovalRequestID string
-	// ApprovalDecision holds the recorded async approval decision ("approved", "rejected", "timeout").
+	// ApprovalDecision holds the recorded async approval decision ("approved",
+	// "rejected", "timeout", or "changes_requested" — a console "request
+	// changes" that starts a fix run on the same branch, GH-6926).
 	ApprovalDecision string
 	// ApprovalDecisionBy records who/what produced ApprovalDecision — TASK-459
 	// Phase 4 task 4b. For the real webhook/channel-tap path this is the "by"
@@ -1308,7 +1315,8 @@ type PRState struct {
 	// never applied with zero visibility into who/what made it.
 	ApprovalDecisionBy string
 	// ApprovalDecisionReason is the free-text reason given with a reject
-	// (GH-6305). Empty for an approve, for a timeout, and for a channel that
+	// (GH-6305), or the instruction given with a "changes_requested" decision
+	// (GH-6926). Empty for an approve, for a timeout, and for a channel that
 	// carries no reason. Persisted with ApprovalDecisionBy so the PR comment
 	// written when the decision is applied survives a restart.
 	ApprovalDecisionReason string

@@ -89,13 +89,28 @@ func approvalReason(meta map[string]interface{}) *string {
 	return &line
 }
 
+// maxChangesReasonBytes caps the instruction of a request_changes decision
+// (GH-6926). It is the text of a fix run, so it gets more room than the
+// 2 KB reject reason (maxLearningReasonBytes), which stays for approve/reject.
+const maxChangesReasonBytes = 8192
+
 // decisionRequestBody is the POST /api/v1/approvals/{requestId}/decision body.
+// Decision is "approve", "reject" or "request_changes" (GH-6926).
 type decisionRequestBody struct {
 	Decision string `json:"decision"`
 	By       string `json:"by"`
-	// Reason is optional (≤ 2 KB). On a reject a non-empty reason is written
-	// as a console-review learning for the project (GH-6011).
+	// Reason is optional for approve and reject (≤ 2 KB); on a reject a
+	// non-empty reason is written as a console-review learning for the
+	// project (GH-6011). For request_changes it is required (≤ 8 KB): it is
+	// the instruction of the fix run, and no learning is written from it.
 	Reason string `json:"reason,omitempty"`
+}
+
+// decisionErrorBody is the JSON body of a 409 that the console must tell
+// apart by code (GH-6926).
+type decisionErrorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // decisionResponseBody echoes the recorded decision.
@@ -197,8 +212,9 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// handleApprovalDecision records an approval/rejection through the DecisionRecorder
-// seam (GH-4748 / C14 pilot write leg). Delegates to Manager.RecordDecision — the
+// handleApprovalDecision records an approval, a rejection or a request for
+// changes through the DecisionRecorder seam (GH-4748 / C14 pilot write leg).
+// Delegates to Manager.RecordDecision — the
 // same call Telegram/Slack button callbacks make — so in-process waiter cleanup
 // (cancelling the goroutine blocked in SubmitApprovalRequest, if one is still
 // alive) matches a channel decision exactly; a direct store write would skip that.
@@ -218,6 +234,16 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 // (they treat this as warn-only and still resolve the request — see
 // internal/approval/telegram.go:507, slack.go:391) instead of the previous
 // 500 that left the pending row undecidable forever over HTTP.
+//
+// request_changes (GH-6926) asks for a fix run on the same branch with the
+// reason as its instruction. It needs a reason (≤ 8 KB), a request of kind
+// pr_approval and a recorder that carries the reason
+// (approval.ReasonedDecisionRecorder; else 503, nothing recorded). Unlike
+// approve/reject, an unlinked request is NOT resolved: with no tracked PR no
+// fix run can start, so the answer is 409 changes_not_possible and the
+// pending row stays. The review-fix iteration limit
+// (approval.ErrChangesLimitReached) is 409 changes_limit_reached, pending row
+// kept. No learning is written from the text.
 func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
 	requestID := r.PathValue("requestId")
 	if requestID == "" {
@@ -237,8 +263,10 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		decision = approval.DecisionApproved
 	case "reject":
 		decision = approval.DecisionRejected
+	case "request_changes":
+		decision = approval.DecisionChangesRequested
 	default:
-		http.Error(w, `decision must be "approve" or "reject"`, http.StatusBadRequest)
+		http.Error(w, `decision must be "approve", "reject" or "request_changes"`, http.StatusBadRequest)
 		return
 	}
 	if strings.TrimSpace(body.By) == "" {
@@ -246,7 +274,16 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	body.Reason = strings.TrimSpace(body.Reason)
-	if len(body.Reason) > maxLearningReasonBytes {
+	if decision == approval.DecisionChangesRequested {
+		if body.Reason == "" {
+			http.Error(w, "request_changes needs a reason", http.StatusBadRequest)
+			return
+		}
+		if len(body.Reason) > maxChangesReasonBytes {
+			http.Error(w, "reason exceeds 8192 bytes", http.StatusBadRequest)
+			return
+		}
+	} else if len(body.Reason) > maxLearningReasonBytes {
 		http.Error(w, "reason exceeds 2048 bytes", http.StatusBadRequest)
 		return
 	}
@@ -282,13 +319,27 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	changes := decision == approval.DecisionChangesRequested
+	if changes && approvalKind(pending.Metadata) != approval.KindPRApproval {
+		http.Error(w, "request_changes is valid only for a pr_approval request", http.StatusBadRequest)
+		return
+	}
+
 	now := time.Now()
 	var recErr error
-	if rr, ok := recorder.(approval.ReasonedDecisionRecorder); ok && decision == approval.DecisionRejected && body.Reason != "" {
+	rr, reasoned := recorder.(approval.ReasonedDecisionRecorder)
+	switch {
+	case changes && !reasoned:
+		// The text is the whole point of the decision: never record it
+		// without the text.
+		http.Error(w, "decision recorder cannot carry a reason", http.StatusServiceUnavailable)
+		return
+	case reasoned && (changes || (decision == approval.DecisionRejected && body.Reason != "")):
 		// GH-6305: the reject reason also goes onto the PR state so the daemon
-		// can say it in the PR comment it leaves.
+		// can say it in the PR comment it leaves. GH-6926: for request_changes
+		// it is the instruction of the fix run.
 		recErr = rr.RecordDecisionWithReason(r.Context(), requestID, decision, body.By, body.Reason)
-	} else {
+	default:
 		recErr = recorder.RecordDecision(r.Context(), requestID, decision, body.By)
 	}
 	switch {
@@ -305,6 +356,23 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 				slog.String("request_id", requestID), slog.Any("error", delErr))
 		}
 		http.Error(w, "approval already decided", http.StatusConflict)
+		return
+	case errors.Is(recErr, approval.ErrChangesLimitReached):
+		// GH-6926: nothing was stored and the request stays pending, so the
+		// person can still approve or reject it.
+		writeJSONStatus(w, http.StatusConflict, decisionErrorBody{
+			Code:    "changes_limit_reached",
+			Message: "the review-fix iteration limit is reached for this pull request; approve or reject it",
+		})
+		return
+	case changes && errors.Is(recErr, sql.ErrNoRows):
+		// GH-6926: no execution row carries this request, so no tracked PR
+		// can take a fix run. Unlike approve/reject, do not resolve it: keep
+		// the pending row so the person can still approve or reject it.
+		writeJSONStatus(w, http.StatusConflict, decisionErrorBody{
+			Code:    "changes_not_possible",
+			Message: "no tracked pull request is linked to this approval request; approve or reject it",
+		})
 		return
 	case errors.Is(recErr, sql.ErrNoRows):
 		// Unlinked request: no execution row carries this approval_request_id

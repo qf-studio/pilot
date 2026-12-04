@@ -175,7 +175,7 @@ func TestForgetBorrowedBranchOnControllerClosePaths(t *testing.T) {
 		}},
 		{"CreateReviewIssue dedup check", []*github.Issue{closedByHand, unlabeled, live}, func(t *testing.T, c *Controller) {
 			seedFixClaim(t, c, FailureReviewRequested, nil)
-			if _, err := c.feedbackLoop.CreateReviewIssue(context.Background(), &PRState{PRNumber: 5921, HeadSHA: "abc1234"}, nil, nil, 1); err != nil {
+			if _, err := c.feedbackLoop.CreateReviewIssue(context.Background(), &PRState{PRNumber: 5921, HeadSHA: "abc1234"}, nil, nil, 1, nil); err != nil {
 				t.Fatalf("CreateReviewIssue: %v", err)
 			}
 		}},
