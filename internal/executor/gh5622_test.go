@@ -225,7 +225,10 @@ func TestQualityGateFailureHeadline(t *testing.T) {
 // and one gate that failed for code, with ShouldRetry set, and counts calls.
 type gateEnvironmentChecker struct{ calls int }
 
-func (c *gateEnvironmentChecker) Check(_ context.Context) (*QualityOutcome, error) {
+func (c *gateEnvironmentChecker) Check(ctx context.Context) (*QualityOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c.calls++
 	return &QualityOutcome{
 		Passed:        false,
@@ -242,17 +245,18 @@ func (c *gateEnvironmentChecker) Check(_ context.Context) (*QualityOutcome, erro
 	}, nil
 }
 
-// gateEnvCountingBackend counts Execute calls: a second call is a retry prompt.
+// gateEnvCountingBackend records the ExecuteOptions of every Execute call: a
+// second call is a retry prompt.
 type gateEnvCountingBackend struct {
-	mu    sync.Mutex
-	calls int
+	mu   sync.Mutex
+	opts []ExecuteOptions
 }
 
 func (b *gateEnvCountingBackend) Name() string      { return "mock" }
 func (b *gateEnvCountingBackend) IsAvailable() bool { return true }
-func (b *gateEnvCountingBackend) Execute(_ context.Context, _ ExecuteOptions) (*BackendResult, error) {
+func (b *gateEnvCountingBackend) Execute(_ context.Context, opts ExecuteOptions) (*BackendResult, error) {
 	b.mu.Lock()
-	b.calls++
+	b.opts = append(b.opts, opts)
 	b.mu.Unlock()
 	return &BackendResult{Success: true, Output: "done"}, nil
 }
@@ -292,10 +296,21 @@ func TestExecute_GateEnvironmentNoRetryPrompt(t *testing.T) {
 		t.Errorf("quality checker called %d times, want 1 (no auto-retries)", checker.calls)
 	}
 	backend.mu.Lock()
-	calls := backend.calls
+	got := append([]ExecuteOptions(nil), backend.opts...)
 	backend.mu.Unlock()
-	if calls != 1 {
-		t.Errorf("backend called %d times, want 1 (no retry prompt)", calls)
+	if len(got) != 1 {
+		t.Fatalf("backend called %d times, want 1 (no retry prompt)", len(got))
+	}
+	if got[0].ProjectPath != task.ProjectPath {
+		t.Errorf("backend received ProjectPath %q, want %q", got[0].ProjectPath, task.ProjectPath)
+	}
+	if !strings.Contains(got[0].Prompt, task.Description) {
+		t.Errorf("backend prompt does not carry the task description %q:\n%s", task.Description, got[0].Prompt)
+	}
+	for _, retryText := range []string{"fix the lint findings", "x.go:1: unused", "make: bun: Permission denied"} {
+		if strings.Contains(got[0].Prompt, retryText) {
+			t.Errorf("the one backend prompt carries gate feedback %q: it is a retry prompt:\n%s", retryText, got[0].Prompt)
+		}
 	}
 	want := "- gate `build`: `make build` cannot run in this environment (make: bun: Permission denied): not a code failure"
 	if !strings.Contains(result.Error, want) {
