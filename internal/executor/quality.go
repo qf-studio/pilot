@@ -31,6 +31,9 @@ type QualityGateDetail struct {
 	// line that showed it.
 	EnvironmentFailure bool
 	EnvironmentCause   string
+	// Optional is true when the gate is not required: its failure never
+	// fails the run, so its environment failure stops nothing (GH-6929).
+	Optional bool
 }
 
 // QualityOutcome represents the result of quality gate checks.
@@ -104,17 +107,6 @@ func gateTimeoutLimit(gateErr string) (limit string, timedOut bool) {
 // reads it back from the stored error text (GH-6924).
 const gateEnvironmentMarker = "cannot run in this environment"
 
-// gateEnvironmentCauseLen caps the cause quoted on a gate environment line.
-const gateEnvironmentCauseLen = 160
-
-// clipGateEnvironmentCause cuts cause to gateEnvironmentCauseLen characters.
-func clipGateEnvironmentCause(cause string) string {
-	if len(cause) > gateEnvironmentCauseLen {
-		return cause[:gateEnvironmentCauseLen]
-	}
-	return cause
-}
-
 // qualityGateFailureSummary lists each failed gate with its command and exit
 // code, one bullet per gate. Returns "" when no gate in outcome failed.
 //
@@ -147,8 +139,10 @@ func qualityGateFailureSummary(outcome *QualityOutcome) string {
 			sb.WriteString("\n")
 			continue
 		}
-		if g.EnvironmentFailure {
-			fmt.Fprintf(&sb, "- gate `%s`: `%s` %s (%s): not a code failure\n", g.Name, cmd, gateEnvironmentMarker, clipGateEnvironmentCause(g.EnvironmentCause))
+		// GH-6929: only a required gate gets the marker; isGateEnvironmentFailure
+		// would stop the ticket on the line of an optional gate.
+		if g.EnvironmentFailure && !g.Optional {
+			fmt.Fprintf(&sb, "- gate `%s`: `%s` %s (%s): not a code failure\n", g.Name, cmd, gateEnvironmentMarker, quality.ClipGateEnvironmentCause(g.EnvironmentCause))
 			continue
 		}
 		fmt.Fprintf(&sb, "- gate `%s`: `%s` exited with code %d", g.Name, cmd, g.ExitCode)
@@ -238,15 +232,16 @@ func formatQualityGateFailure(headline string, outcome *QualityOutcome) (plain, 
 	return plain, full
 }
 
-// outcomeGateEnvironmentFailure reports whether any failed gate in outcome
-// cannot run in this environment (GH-6924). Such an outcome is not sent back
-// to the agent: it cannot repair the host, so the execution cannot pass.
+// outcomeGateEnvironmentFailure reports whether any failed required gate in
+// outcome cannot run in this environment (GH-6924). Such an outcome is not
+// sent back to the agent: it cannot repair the host, so the execution cannot
+// pass. An optional gate never fails the run, so it is skipped (GH-6929).
 func outcomeGateEnvironmentFailure(outcome *QualityOutcome) bool {
 	if outcome == nil {
 		return false
 	}
 	for _, g := range outcome.GateDetails {
-		if !g.Passed && g.EnvironmentFailure {
+		if !g.Passed && g.EnvironmentFailure && !g.Optional {
 			return true
 		}
 	}

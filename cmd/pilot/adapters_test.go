@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/qf-studio/pilot/internal/config"
 	"github.com/qf-studio/pilot/internal/quality"
@@ -177,5 +178,47 @@ func TestRunAsUserGateDetectionRefusedInFactory(t *testing.T) {
 	}
 	if len(rec.reads) == 0 {
 		t.Error("the detection read nothing with the check passing")
+	}
+}
+
+// TestQualityCheckerWrapper_MapsGateEnvironment pins GH-6929: the production
+// wrapper maps the gate environment class of each result (EnvironmentFailure,
+// EnvironmentCause) and whether the gate is optional; the runner's retry
+// guard (outcomeGateEnvironmentFailure) reads these fields.
+// mutation pin: qualityCheckerWrapper drops EnvironmentFailure and EnvironmentCause -> this test fails
+func TestQualityCheckerWrapper_MapsGateEnvironment(t *testing.T) {
+	wrapper := &qualityCheckerWrapper{executor: quality.NewExecutor(&quality.ExecutorConfig{
+		Config: &quality.Config{
+			Enabled: true,
+			Gates: []*quality.Gate{
+				{Name: "build", Type: quality.GateCustom, Command: "echo 'make: bun: Permission denied' >&2; exit 2", Required: true, Timeout: time.Minute},
+				{Name: "lint", Type: quality.GateCustom, Command: "exit 1", Required: true, Timeout: time.Minute},
+				{Name: "e2e", Type: quality.GateCustom, Command: "echo 'permission denied: /var/run/docker.sock' >&2; exit 1", Timeout: time.Minute},
+			},
+			OnFailure: quality.FailureConfig{Action: quality.ActionRetry, MaxRetries: 2},
+		},
+		ProjectPath: t.TempDir(),
+		TaskID:      "GH-6929",
+	})}
+
+	outcome, err := wrapper.Check(context.Background())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if outcome.Passed || outcome.ShouldRetry {
+		t.Errorf("Passed=%v ShouldRetry=%v, want false/false", outcome.Passed, outcome.ShouldRetry)
+	}
+	if len(outcome.GateDetails) != 3 {
+		t.Fatalf("got %d gate details, want 3", len(outcome.GateDetails))
+	}
+	build, lint, e2e := outcome.GateDetails[0], outcome.GateDetails[1], outcome.GateDetails[2]
+	if !build.EnvironmentFailure || build.EnvironmentCause != "make: bun: Permission denied" || build.Optional {
+		t.Errorf("build detail = %+v, want a required environment failure", build)
+	}
+	if lint.EnvironmentFailure || lint.EnvironmentCause != "" || lint.Optional {
+		t.Errorf("lint detail = %+v, want a required code failure", lint)
+	}
+	if !e2e.EnvironmentFailure || e2e.EnvironmentCause != "permission denied: /var/run/docker.sock" || !e2e.Optional {
+		t.Errorf("e2e detail = %+v, want an optional environment failure", e2e)
 	}
 }

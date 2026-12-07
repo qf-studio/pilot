@@ -369,6 +369,7 @@ func (w *qualityCheckerWrapper) Check(ctx context.Context) (*executor.QualityOut
 
 	// Populate gate details if results are available (GH-209)
 	if outcome.Results != nil {
+		gates := w.executor.Config().Gates
 		result.TotalDuration = outcome.Results.TotalTime
 		result.GateDetails = make([]executor.QualityGateDetail, len(outcome.Results.Results))
 		for i, r := range outcome.Results.Results {
@@ -385,6 +386,7 @@ func (w *qualityCheckerWrapper) Check(ctx context.Context) (*executor.QualityOut
 				RunnerMissing:      r.RunnerMissing(),
 				EnvironmentFailure: envFailure,
 				EnvironmentCause:   envCause,
+				Optional:           i < len(gates) && !gates[i].Required,
 			}
 		}
 	}

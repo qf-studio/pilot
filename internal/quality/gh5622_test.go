@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // GH-5622: a tenant box without `make` must not fail every gate of a repo that
@@ -552,5 +553,52 @@ func TestShouldRetry_GateEnvironment(t *testing.T) {
 				t.Errorf("ShouldRetry() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestGateEnvironmentCause_CutByRunes pins GH-6929: the cause is cut to 160
+// characters, not bytes, so a multi-byte rune at the cut stays whole.
+// mutation pin: clipCause cuts the gate environment cause by bytes -> this test fails
+func TestGateEnvironmentCause_CutByRunes(t *testing.T) {
+	line := "make: " + strings.Repeat("é", 300) + ": Permission denied"
+	cause, ok := gateEnvironmentCause(126, line)
+	if !ok {
+		t.Fatal("gateEnvironmentCause: not in the class")
+	}
+	if !utf8.ValidString(cause) {
+		t.Fatalf("cause is not valid UTF-8: %q", cause)
+	}
+	if n := utf8.RuneCountInString(cause); n != gateEnvironmentCauseLen {
+		t.Errorf("cause has %d characters, want %d", n, gateEnvironmentCauseLen)
+	}
+	if want := "make: " + strings.Repeat("é", gateEnvironmentCauseLen-6); cause != want {
+		t.Errorf("cause = %q, want %q", cause, want)
+	}
+	if got := ClipGateEnvironmentCause("short"); got != "short" {
+		t.Errorf("ClipGateEnvironmentCause(short) = %q", got)
+	}
+}
+
+// TestShouldRetry_OptionalGateEnvironment pins GH-6929: an optional gate never
+// fails the run, so its environment failure does not take the retry from a
+// required gate that failed for code.
+// mutation pin: EnvironmentFailed skips no optional gate -> this test fails
+func TestShouldRetry_OptionalGateEnvironment(t *testing.T) {
+	env := &Result{Status: StatusFailed, Err: &GateEnvironmentError{Command: "make e2e", Cause: "permission denied: docker.sock"}}
+	red := &Result{Status: StatusFailed}
+	cfg := &Config{
+		Gates:     []*Gate{{Name: "test", Required: true}, {Name: "e2e", Required: false}},
+		OnFailure: FailureConfig{Action: ActionRetry, MaxRetries: 2},
+	}
+	results := &CheckResults{Results: []*Result{red, env}}
+	if EnvironmentFailed(cfg, results) {
+		t.Error("EnvironmentFailed = true for an optional gate, want false")
+	}
+	if !ShouldRetry(cfg, results, 0) {
+		t.Error("ShouldRetry = false: the required code failure lost its retry")
+	}
+	required := &Config{Gates: []*Gate{{Name: "test", Required: true}, {Name: "e2e", Required: true}}, OnFailure: cfg.OnFailure}
+	if !EnvironmentFailed(required, results) || ShouldRetry(required, results, 0) {
+		t.Error("a required gate environment failure must end the retries")
 	}
 }

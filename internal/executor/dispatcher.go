@@ -2796,10 +2796,20 @@ func parseAutoPreservedSHABranch(errStr string) (sha, branch string, ok bool) {
 // GH-6924: for a quality gate that cannot run in this environment the reason
 // names the gate command, the matched line and what a person must repair
 // (gateEnvironmentStopReason) instead of the full gate output.
+//
+// GH-6929: also when the text is a deterministic failure too (the GH-5709
+// adoption text: an auto-preserved commit whose gates cannot run). Its first
+// paragraph stays in front, so the reason keeps the preserved sha and branch
+// that parseAutoPreservedSHABranch reads.
 func (d *Dispatcher) escalateDeterministicFailure(task *Task, gen int, errStr string) {
 	reason := deterministicFailureReasonPrefix + errStr
-	if isGateEnvironmentFailure(errStr) && !IsDeterministicFailure(errStr) {
-		reason = deterministicFailureReasonPrefix + gateEnvironmentStopReason(errStr)
+	if isGateEnvironmentFailure(errStr) {
+		envReason := gateEnvironmentStopReason(errStr)
+		if IsDeterministicFailure(errStr) {
+			head, _, _ := strings.Cut(strings.TrimSpace(errStr), "\n\n")
+			envReason = head + "\n\n" + envReason
+		}
+		reason = deterministicFailureReasonPrefix + envReason
 	}
 	d.escalateStalledTask(task, gen, 0, reason, map[string]string{
 		"reason":      "deterministic_failure_stalled",

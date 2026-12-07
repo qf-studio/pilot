@@ -9327,3 +9327,63 @@ func TestDispatcher_GateEnvironmentStopsAtFirstFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestDispatcher_GateEnvironmentAdoptionReasonHasRepair pins GH-6929: a gate
+// environment failure whose text is also a deterministic failure (the GH-5709
+// adoption text of an auto-preserved commit) gets the gate lines and the
+// repair sentence in its stop reason, and keeps the preserved sha and branch.
+// mutation pin: the stop reason drops gateEnvironmentRepairHint for a deterministic gate environment failure -> this test fails
+func TestDispatcher_GateEnvironmentAdoptionReasonHasRepair(t *testing.T) {
+	envLine := "- gate `build`: `make build` cannot run in this environment (make: bun: Permission denied): not a code failure"
+	_, gateFullErr := formatQualityGateFailure("quality gates could not run in this environment (not a code failure)",
+		&QualityOutcome{GateDetails: []QualityGateDetail{{Name: "build", Command: "make build", ExitCode: 2,
+			EnvironmentFailure: true, EnvironmentCause: "make: bun: Permission denied",
+			Output: "make: bun: Permission denied"}}})
+	adoption := &preservedAdoption{sha: "abc1234def5678", branch: "pilot/GH-6929", stage: "before no-commit retry"}
+	priorError := adoption.failureText(gateFullErr)
+	if !IsDeterministicFailure(priorError) || !isGateEnvironmentFailure(priorError) {
+		t.Fatalf("setup: deterministic=%v environment=%v", IsDeterministicFailure(priorError), isGateEnvironmentFailure(priorError))
+	}
+
+	store, cleanup := setupTestStore(t)
+	defer cleanup()
+	task := &Task{ID: "GH-6929-ADOPT", ProjectPath: "/project-6929", Title: "gate environment on adoption"}
+	runner := NewRunner()
+	processor := &fakeAlertProcessor{}
+	runner.SetAlertProcessor(processor)
+	dispatcher := NewDispatcher(store, runner, nil)
+
+	execID, err := NewExecutionLifecycle(store).Begin(task, ExecStatusRunning)
+	if err != nil {
+		t.Fatalf("setup Begin: %v", err)
+	}
+	if err := store.UpdateExecutionStatus(execID, "failed", priorError); err != nil {
+		t.Fatalf("mark gen0 failed: %v", err)
+	}
+	freshTask := &Task{ID: task.ID, ProjectPath: task.ProjectPath, Title: task.Title}
+	retryExecID, err := dispatcher.beginWithGenerationRetry(freshTask, ExecStatusQueued)
+	if err != nil {
+		t.Fatalf("beginWithGenerationRetry: %v", err)
+	}
+	if retryExecID != "" {
+		t.Fatalf("expected no re-pick, got fresh execID %q", retryExecID)
+	}
+	stalled, err := store.GetExecution(execID)
+	if err != nil {
+		t.Fatalf("GetExecution: %v", err)
+	}
+	for _, w := range []string{deterministicFailureReasonPrefix, envLine, gateEnvironmentRepairHint, "auto-preserved as abc1234 on branch pilot/GH-6929;"} {
+		if !strings.Contains(stalled.Error, w) {
+			t.Errorf("reason missing %q:\n%s", w, stalled.Error)
+		}
+	}
+	if strings.Contains(stalled.Error, "<details>") {
+		t.Errorf("reason should hold the gate lines, not the gate output:\n%s", stalled.Error)
+	}
+	comment := stalledIssueComment(stalled.Error, 6929)
+	for _, w := range []string{"first failure", gateEnvironmentRepairHint, "**Preserved work found**", "`abc1234` on branch `pilot/GH-6929`"} {
+		if !strings.Contains(comment, w) {
+			t.Errorf("comment missing %q:\n%s", w, comment)
+		}
+	}
+}
