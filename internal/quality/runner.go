@@ -609,21 +609,28 @@ func gateEnvironmentCause(exitCode int, output string) (string, bool) {
 		if makeRecipeCannotStartRe.MatchString(line) ||
 			makeRecipeExit12xRe.MatchString(line) ||
 			(strings.Contains(lower, "docker.sock") && strings.Contains(lower, "permission denied")) {
-			return clipCause(line), true
+			return ClipGateEnvironmentCause(line), true
 		}
 	}
 	if exitCode == exitCodeCannotExecute {
 		if last == "" {
 			last = fmt.Sprintf("exit code %d: command cannot execute", exitCodeCannotExecute)
 		}
-		return clipCause(last), true
+		return ClipGateEnvironmentCause(last), true
 	}
 	return "", false
 }
 
-func clipCause(line string) string {
-	if len(line) > gateEnvironmentCauseLen {
-		return line[:gateEnvironmentCauseLen]
+// ClipGateEnvironmentCause cuts line to gateEnvironmentCauseLen characters
+// (runes, not bytes), so the cut never splits a multi-byte UTF-8 character.
+// The executor quotes the cause through it too, so both use one cap.
+func ClipGateEnvironmentCause(line string) string {
+	n := 0
+	for i := range line {
+		if n == gateEnvironmentCauseLen {
+			return line[:i]
+		}
+		n++
 	}
 	return line
 }
@@ -854,9 +861,10 @@ func ShouldRetry(config *Config, results *CheckResults, attempt int) bool {
 		return false
 	}
 
-	// GH-6924: a gate that cannot run in this environment keeps the run from
-	// passing whatever Claude edits, also when another gate failed for code.
-	if EnvironmentFailed(results) {
+	// GH-6924: a required gate that cannot run in this environment keeps the
+	// run from passing whatever Claude edits, also when another gate failed
+	// for code.
+	if EnvironmentFailed(config, results) {
 		return false
 	}
 
@@ -883,14 +891,18 @@ func RunnerMissingOnly(config *Config, results *CheckResults) bool {
 	return runnerMissing && !fixable
 }
 
-// EnvironmentFailed reports whether any failed gate in results cannot run in
-// this environment (ErrGateEnvironment, GH-6924).
-func EnvironmentFailed(results *CheckResults) bool {
+// EnvironmentFailed reports whether any failed required gate in results
+// cannot run in this environment (ErrGateEnvironment, GH-6924). An optional
+// gate never fails the run, so like RunnerMissingOnly it is skipped.
+func EnvironmentFailed(config *Config, results *CheckResults) bool {
 	if results == nil {
 		return false
 	}
-	for _, res := range results.Results {
+	for i, res := range results.Results {
 		if res == nil || res.Status == StatusPassed {
+			continue
+		}
+		if config != nil && i < len(config.Gates) && !config.Gates[i].Required {
 			continue
 		}
 		if _, ok := res.EnvironmentFailure(); ok {
