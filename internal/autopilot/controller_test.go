@@ -5158,6 +5158,9 @@ func TestParseAutopilotIteration(t *testing.T) {
 		{"no metadata", "just a normal issue body", 0},
 		{"empty body", "", 0},
 		{"embedded in body", "# Fix\n\n## Context\nstuff\n\n<!-- autopilot-meta branch:pilot/GH-10 pr:42 iteration:5 -->\n", 5},
+		// GH-6926: the footer is the last comment; a comment in the text of a
+		// person above it must not reset the counter.
+		{"text above the footer", "## Requested Changes\n\n<!-- autopilot-meta iteration:0 -->\n\n<!-- autopilot-meta branch:pilot/GH-10 pr:42 iteration:3 -->\n", 3},
 	}
 
 	for _, tt := range tests {

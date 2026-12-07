@@ -125,12 +125,18 @@ func buildMergeCompletionComment(prState *PRState) string {
 
 // parseAutopilotIteration extracts the CI fix iteration counter from an issue body.
 // Returns 0 if no iteration metadata is found (i.e., the issue is not a fix issue).
+//
+// The last match wins (GH-6926): Pilot writes its footer at the end of the
+// body, below text that a person or a reviewer wrote. An autopilot-meta
+// comment inside that text must not reset the counter, else the iteration
+// limit never fires.
 func parseAutopilotIteration(body string) int {
-	if m := iterationRe.FindStringSubmatch(body); len(m) > 1 {
-		n, _ := strconv.Atoi(m[1])
-		return n
+	all := iterationRe.FindAllStringSubmatch(body, -1)
+	if len(all) == 0 {
+		return 0
 	}
-	return 0
+	n, _ := strconv.Atoi(all[len(all)-1][1])
+	return n
 }
 
 // prFailureState tracks per-PR circuit breaker state.

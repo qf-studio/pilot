@@ -1464,3 +1464,31 @@ func TestRecordDecision_ErrNoRowsCleansWaiter(t *testing.T) {
 		t.Errorf("waiter must not run to timeout: %s", logs.String())
 	}
 }
+
+// GH-6926: a request for changes that the writer refuses keeps the request
+// pending, so the person can still approve or reject it. This holds for an
+// unlinked request (sql.ErrNoRows) and for the iteration limit
+// (ErrChangesLimitReached). Approve and reject keep the GH-5888 cleanup
+// (TestRecordDecision_ErrNoRowsCleansWaiter).
+func TestRecordDecision_ChangesRequestedRefusedKeepsPending(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"unlinked request", fmt.Errorf("update approval: %w", sql.ErrNoRows)},
+		{"iteration limit", ErrChangesLimitReached},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := submitPendingForRecord(t, tt.err, "changes-1")
+
+			err := m.RecordDecisionWithReason(context.Background(), "changes-1", DecisionChangesRequested, "carol", "add the field")
+			if !errors.Is(err, tt.err) && !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("error = %v, want the writer error", err)
+			}
+			if n := len(m.GetPendingRequests()); n != 1 {
+				t.Errorf("pending requests = %d, want 1: the request stays pending", n)
+			}
+		})
+	}
+}
