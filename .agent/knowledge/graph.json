@@ -3779,7 +3779,8 @@
           "authentication"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6924"
+          "https://github.com/qf-studio/pilot/issues/6924",
+          "https://github.com/qf-studio/pilot/issues/6929"
         ]
       },
       "TASK-672": {
@@ -3800,9 +3801,9 @@
         ]
       },
       "TASK-673": {
-        "path": ".agent/tasks/TASK-673-firewall-probe-tests-no-flake.md",
+        "path": ".agent/tasks/archive/TASK-673-firewall-probe-tests-no-flake.md",
         "title": "The tests of the firewall probe do not fail by chance in CI",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "api",

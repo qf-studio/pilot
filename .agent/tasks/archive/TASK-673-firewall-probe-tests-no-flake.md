@@ -1,6 +1,6 @@
 # TASK-673: The tests of the firewall probe do not fail by chance in CI
 
-**Status**: 🚀 **The ticket is DISPATCHED 2026-12-07 11:28Z → [pilot#6930](https://github.com/qf-studio/pilot/issues/6930) (`pilot` + `no-decompose`).** It runs after the daemon's own ticket #6929 (review points of PR 6925), which changes the same folder. Planned 2026-12-07. Founder go: 12-07 ("3. yes" on the question for a ticket). One ticket.
+**Status**: ✅ **12-07 12:40Z: DONE AND ARCHIVED.** The ticket merged (#6930 → PR#6934, 12:31Z, `24c79c8de`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6934#issuecomment-7482205178): no defect; the family tests pass with the race detector; two mutations each fail only the intended test. The cause of the two CI failures stays not proven: when a test of this family fails again in CI, read the message for "(probe start error:". Not in a release yet (the train of 12-07 15:00Z). Before: 🚀 **The ticket is DISPATCHED 2026-12-07 11:28Z → [pilot#6930](https://github.com/qf-studio/pilot/issues/6930) (`pilot` + `no-decompose`).** It runs after the daemon's own ticket #6929 (review points of PR 6925), which changes the same folder. Planned 2026-12-07. Founder go: 12-07 ("3. yes" on the question for a ticket). One ticket.
 **Created**: 2026-12-07
 **Assignee**: Pilot
 
@@ -41,23 +41,23 @@ A failed `test` job on a docs pull request costs 15 to 25 minutes and a hand ste
 
 ## Acceptance Criteria
 
-- [ ] A start error of the probe process is in the failure text of the preflight.
-- [ ] The control listener of a test never gets a port number that the test reserved for a rule.
-- [ ] The mock script is ready to start before a test uses it.
-- [ ] The production behaviour of the probe has no change other than the added error text.
+- [x] A start error of the probe process is in the failure text of the preflight.
+- [x] The control listener of a test never gets a port number that the test reserved for a rule.
+- [x] The mock script is ready to start before a test uses it.
+- [x] The production behaviour of the probe has no change other than the added error text.
 
 ---
 
 ## Route
 
 ### Phase 1: The tests
-- [ ] 1. The firewall probe tests cannot fail from a reused port number or from a mock script that is not ready, and a start error shows its text (#6930)
+- [x] 1. The firewall probe tests cannot fail from a reused port number or from a mock script that is not ready, and a start error shows its text (#6930)
 
 ### Phase 2: Close
-- [ ] 2. Review the pull request after the merge and post the review comment (needs 1)
+- [x] 2. Review the pull request after the merge and post the review comment (needs 1)
 
 ### Waits for you
-- [ ] Nothing.
+- [x] Nothing.
 
 ---
 
@@ -140,7 +140,7 @@ go test -race -count=1 ./internal/executor/ -run TestRunAsFirewall
 
 ## Done
 
-- [ ] The ticket is merged and reviewed after the merge.
+- [x] The ticket is merged and reviewed after the merge.
 
 ---
 
