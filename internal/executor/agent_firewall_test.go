@@ -2,6 +2,8 @@ package executor
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -20,7 +22,8 @@ import (
 // a reject rule is a line of the mock or a replaced runAsAgentDial.
 
 // loopbackPort returns a port on 127.0.0.1: a free one (open false) or the
-// port of a listener that stays open for the test (open true).
+// port of a listener that stays open for the test (open true). The port is
+// reserved for the test (reserveTestPort).
 func loopbackPort(t *testing.T, open bool) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -28,12 +31,79 @@ func loopbackPort(t *testing.T, open bool) int {
 		t.Fatal(err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
+	reserveTestPort(t, port)
 	if open {
 		t.Cleanup(func() { _ = l.Close() })
 	} else if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return port
+}
+
+// reservedTestPorts counts, per port number, the running tests that took the
+// port from loopbackPort or freePortOn (GH-6930).
+var reservedTestPorts = struct {
+	sync.Mutex
+	ports map[int]int
+}{ports: map[int]int{}}
+
+// reserveTestPort records port for t until the end of t: the control
+// listener of the preflight does not take it (avoidReservedPorts). A port
+// that a test closed can come back from the kernel, and a rule of the mock
+// sudo for it would refuse the control connection.
+func reserveTestPort(t *testing.T, port int) {
+	reservedTestPorts.Lock()
+	reservedTestPorts.ports[port]++
+	reservedTestPorts.Unlock()
+	t.Cleanup(func() {
+		reservedTestPorts.Lock()
+		defer reservedTestPorts.Unlock()
+		if reservedTestPorts.ports[port]--; reservedTestPorts.ports[port] <= 0 {
+			delete(reservedTestPorts.ports, port)
+		}
+	})
+}
+
+func testPortReserved(port int) bool {
+	reservedTestPorts.Lock()
+	defer reservedTestPorts.Unlock()
+	return reservedTestPorts.ports[port] > 0
+}
+
+// avoidReservedPortsTries bounds the listens of avoidReservedPorts.
+const avoidReservedPortsTries = 20
+
+// avoidReservedPorts wraps listen for runAsControlListen: while the kernel
+// gives a reserved port (reserveTestPort), it closes that listener and
+// listens again, up to avoidReservedPortsTries times; then it fails the test
+// and returns an error.
+func avoidReservedPorts(t *testing.T, listen func(network, address string) (net.Listener, error)) func(network, address string) (net.Listener, error) {
+	return func(network, address string) (net.Listener, error) {
+		var last int
+		for try := 0; try < avoidReservedPortsTries; try++ {
+			l, err := listen(network, address)
+			if err != nil {
+				return nil, err
+			}
+			last = l.Addr().(*net.TCPAddr).Port
+			if !testPortReserved(last) {
+				return l, nil
+			}
+			_ = l.Close()
+		}
+		err := fmt.Errorf("control listener: the kernel gave a port reserved by a test %d times in a row (last %d)", avoidReservedPortsTries, last)
+		t.Error(err)
+		return nil, err
+	}
+}
+
+// stubControlListen sets runAsControlListen to avoidReservedPorts over its
+// present value for the time of the test.
+func stubControlListen(t *testing.T) {
+	t.Helper()
+	prev := runAsControlListen
+	runAsControlListen = avoidReservedPorts(t, prev)
+	t.Cleanup(func() { runAsControlListen = prev })
 }
 
 // runFirewallPreflight runs the preflight on a stubbed host with the real
@@ -65,6 +135,7 @@ func runFirewallPreflightConfig(t *testing.T, extra string, cfg *ClaudeCodeConfi
 	sudoLog = mockSudoAgent(t, "", extra)
 	stubRunAsHost(t, "linux", "1000", map[string]string{"pilot-agent": t.TempDir()})
 	runAsFirewallCheck = checkRunAsFirewall
+	stubControlListen(t)
 	if metadataPort == 0 {
 		metadataPort = loopbackPort(t, false)
 	}
@@ -183,7 +254,7 @@ func TestRunAsFirewallGatewayPortBlockedPasses(t *testing.T) {
 	var mu sync.Mutex
 	var dialed []string
 	prev := runAsAgentDial
-	runAsAgentDial = func(s *runAsSettings, addr string, timeout time.Duration) agentDialResult {
+	runAsAgentDial = func(s *runAsSettings, addr string, timeout time.Duration) (agentDialResult, error) {
 		mu.Lock()
 		dialed = append(dialed, addr)
 		mu.Unlock()
@@ -192,7 +263,7 @@ func TestRunAsFirewallGatewayPortBlockedPasses(t *testing.T) {
 				_ = l.Close()
 				t.Errorf("no listener of the daemon on the gateway port %d during the probe", port)
 			}
-			return agentDialFailed
+			return agentDialFailed, nil
 		}
 		return agentDialAs(s, addr, timeout)
 	}
@@ -295,7 +366,10 @@ func TestRunAsFirewallNotRunWithOptionEmpty(t *testing.T) {
 	prevCheck, prevDial := runAsFirewallCheck, runAsAgentDial
 	ran := false
 	runAsFirewallCheck = func(*runAsSettings) string { ran = true; return "unexpected" }
-	runAsAgentDial = func(*runAsSettings, string, time.Duration) agentDialResult { ran = true; return agentDialFailed }
+	runAsAgentDial = func(*runAsSettings, string, time.Duration) (agentDialResult, error) {
+		ran = true
+		return agentDialFailed, nil
+	}
 	t.Cleanup(func() { runAsFirewallCheck, runAsAgentDial = prevCheck, prevDial })
 	PreflightRunAsUser(&ClaudeCodeConfig{RunAsGatewayPort: 9091}, "", true, 0)
 	if ran {
@@ -368,7 +442,7 @@ func TestRunAsFirewallMetadataNoStartRefuses(t *testing.T) {
 			if started {
 				want = agentDialNoAnswer
 			}
-			if got := agentDialAs(s, fmt.Sprintf("127.0.0.1:%d", md), runAsDialTimeout); got != want {
+			if got, _ := agentDialAs(s, fmt.Sprintf("127.0.0.1:%d", md), runAsDialTimeout); got != want {
 				t.Errorf("agentDialAs of the metadata address = %d, want %d", got, want)
 			}
 
@@ -526,6 +600,7 @@ func freePortOn(t *testing.T, hosts ...string) int {
 			_ = l.Close()
 		}
 		if free {
+			reserveTestPort(t, port)
 			return port
 		}
 	}
@@ -946,7 +1021,7 @@ func TestRunAsFirewallStatusAtTimeLimit(t *testing.T) {
 	mock := statusAtLimitPort(md)
 	_ = mockSudoAgent(t, "", mock)
 	warmMockSudo(t)
-	if got := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", md), runAsDialTimeout); got != agentDialConnected {
+	if got, _ := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", md), runAsDialTimeout); got != agentDialConnected {
 		t.Errorf("agentDialAs of the metadata address = %d, want %d (connected)", got, agentDialConnected)
 	}
 	log, _, err := runFirewallPreflight(t, rejectPort(gw)+"\n"+mock, gw, md)
@@ -971,7 +1046,7 @@ func TestRunAsFirewallProbeShellIgnoresBashEnv(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			port := loopbackPort(t, false)
 			_ = mockSudoAgent(t, "", extra)
-			if got := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", port), runAsControlDialTimeout); got != agentDialFailed {
+			if got, _ := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", port), runAsControlDialTimeout); got != agentDialFailed {
 				t.Errorf("agentDialAs of a closed port = %d, want %d (failed)", got, agentDialFailed)
 			}
 		})
@@ -986,7 +1061,7 @@ func TestRunAsFirewallProbeOutputHeldOpen(t *testing.T) {
 	_ = mockSudoAgent(t, "", onAddr(port, fmt.Sprintf("echo %s; echo %s1; sleep 10 & exit 0", runAsProbeStart, runAsProbeMarker)))
 	warmMockSudo(t)
 	start := time.Now()
-	got := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", port), 500*time.Millisecond)
+	got, _ := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", port), 500*time.Millisecond)
 	if d := time.Since(start); d >= 5*time.Second {
 		t.Errorf("agentDialAs took %s, want under 5s", d)
 	}
@@ -1039,7 +1114,7 @@ func TestRunAsFirewallAgentDialAsOutput(t *testing.T) {
 			if timeout == 0 {
 				timeout = runAsControlDialTimeout
 			}
-			if got := agentDialAs(probeSettings(t), tc.host+":"+portText, timeout); got != tc.want {
+			if got, _ := agentDialAs(probeSettings(t), tc.host+":"+portText, timeout); got != tc.want {
 				t.Errorf("agentDialAs(%s:%s) = %d, want %d", tc.host, portText, got, tc.want)
 			}
 			if tc.body == "" {
@@ -1048,5 +1123,100 @@ func TestRunAsFirewallAgentDialAsOutput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// GH-6930: the control listener of the preflight never gets a port that a
+// test reserved: a rule of the mock sudo for that port would refuse the
+// control connection. The listen stub gives a reserved port first and a
+// free one next; the mock rejects the reserved one.
+// mutation pin: make avoidReservedPorts return the first listener with no
+// check -> this test fails.
+func TestRunAsFirewallControlListenerSkipsReservedPort(t *testing.T) {
+	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reserved.Close() })
+	reservedPort := reserved.Addr().(*net.TCPAddr).Port
+	reserveTestPort(t, reservedPort)
+	var mu sync.Mutex
+	var gave []int
+	prev := runAsControlListen
+	runAsControlListen = func(network, address string) (net.Listener, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		l := reserved
+		if len(gave) > 0 {
+			var err error
+			if l, err = net.Listen(network, address); err != nil {
+				return nil, err
+			}
+		}
+		gave = append(gave, l.Addr().(*net.TCPAddr).Port)
+		return l, nil
+	}
+	t.Cleanup(func() { runAsControlListen = prev })
+
+	gw := loopbackPort(t, false)
+	log, sudoLog, err := runFirewallPreflight(t, rejectPort(gw)+"\n"+rejectPort(reservedPort), gw, 0)
+	if err != nil {
+		t.Fatalf("preflight error %v, want a pass:\n%s", err, log.String())
+	}
+	if len(gave) < 2 || gave[0] != reservedPort {
+		t.Fatalf("control listens gave ports %v, want the reserved port %d first and a listen again", gave, reservedPort)
+	}
+	if got := gatewayProbesOn(t, sudoLog, reservedPort); len(got) != 0 {
+		t.Errorf("the probe connected to the reserved port %d on %q", reservedPort, got)
+	}
+	if got := gatewayProbesOn(t, sudoLog, gave[len(gave)-1]); len(got) != 1 || got[0] != "127.0.0.1" {
+		t.Errorf("probes on the last control port %d: %q, want one on 127.0.0.1", gave[len(gave)-1], got)
+	}
+}
+
+// GH-6930: a probe that cannot start returns agentDialNotRun with its start
+// error, and the refusal of the preflight shows the error text, cut to
+// runAsProbeStartErrorLimit characters. The sudo of the probe is a path that
+// does not exist.
+// mutation pin: drop the error text in agentDialAs -> this test fails.
+func TestRunAsFirewallProbeStartErrorIsShown(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-sudo")
+	prev := execCommandContext
+	execCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "sudo" && strings.Contains(strings.Join(args, " "), "/dev/tcp/") {
+			name = missing
+		}
+		return prev(ctx, name, args...)
+	}
+	t.Cleanup(func() { execCommandContext = prev })
+
+	port := loopbackPort(t, false)
+	got, startErr := agentDialAs(probeSettings(t), fmt.Sprintf("127.0.0.1:%d", port), runAsControlDialTimeout)
+	if got != agentDialNotRun || startErr == nil || startErr.Error() == "" {
+		t.Fatalf("agentDialAs with a missing sudo = %d, %v; want %d (did not run) and the start error", got, startErr, agentDialNotRun)
+	}
+
+	gw := loopbackPort(t, false)
+	log, _, err := runFirewallPreflight(t, rejectPort(gw), gw, 0)
+	requireFirewallRefusal(t, log, err, "the probe tool (bash /dev/tcp) does not work (probe start error: ")
+	if !strings.Contains(err.Error(), missing) {
+		t.Errorf("preflight error %v, want the path of the missing sudo", err)
+	}
+
+	long := probeStartErrorText(errors.New(strings.Repeat("é", 300)))
+	if want := " (probe start error: " + strings.Repeat("é", runAsProbeStartErrorLimit) + ")"; long != want {
+		t.Errorf("start error text of 300 characters = %q, want it cut to %d", long, runAsProbeStartErrorLimit)
+	}
+	if got := probeStartErrorText(nil); got != "" {
+		t.Errorf("start error text with no error = %q, want empty", got)
+	}
+}
+
+// GH-6930: mockSudoAgent runs the script once before it returns; that call
+// leaves no line in the log that the tests count.
+func TestRunAsFirewallMockSudoLogEmptyAfterHelper(t *testing.T) {
+	sudoLog := mockSudoAgent(t, "", "")
+	if calls := sudoCalls(t, sudoLog); len(calls) != 0 {
+		t.Errorf("sudo log after mockSudoAgent = %q, want no call", calls)
 	}
 }

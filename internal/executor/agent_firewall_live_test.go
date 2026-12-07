@@ -29,12 +29,12 @@ func stubGatewayDial(t *testing.T, gwAddr string, result agentDialResult) *[]str
 	var mu sync.Mutex
 	var dialed []string
 	prev := runAsAgentDial
-	runAsAgentDial = func(s *runAsSettings, addr string, timeout time.Duration) agentDialResult {
+	runAsAgentDial = func(s *runAsSettings, addr string, timeout time.Duration) (agentDialResult, error) {
 		if addr == gwAddr {
 			mu.Lock()
 			dialed = append(dialed, addr)
 			mu.Unlock()
-			return result
+			return result, nil
 		}
 		return agentDialAs(s, addr, timeout)
 	}
