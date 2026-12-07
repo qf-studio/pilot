@@ -861,9 +861,33 @@ const runAsProbeStart = runAsProbeMarker + "start"
 const runAsProbeOutputLimit = 4096
 
 // runAsAgentDial opens one TCP connection to addr as the agent user, bounded
-// by timeout, and reports how it ended; tests replace it to stand for a
-// reject rule.
+// by timeout, and reports how it ended, with the start error of a probe that
+// did not run (probeStartErrorText); tests replace it to stand for a reject
+// rule.
 var runAsAgentDial = agentDialAs
+
+// runAsControlListen opens the control listener of the firewall probe; tests
+// replace it to keep the kernel from giving a port that a test reserved
+// (GH-6930).
+var runAsControlListen = net.Listen
+
+// runAsProbeStartErrorLimit bounds the start error of a probe in a refusal,
+// in characters (GH-6930).
+const runAsProbeStartErrorLimit = 200
+
+// probeStartErrorText is the end of a refusal for a probe that did not start:
+// " (probe start error: TEXT)" with the text of err cut to
+// runAsProbeStartErrorLimit characters, empty with no error.
+func probeStartErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := []rune(err.Error())
+	if len(text) > runAsProbeStartErrorLimit {
+		text = text[:runAsProbeStartErrorLimit]
+	}
+	return " (probe start error: " + string(text) + ")"
+}
 
 // runAsMetadataAddr is the instance metadata address that the firewall of
 // scripts/box/setup-agent-user.sh closes to the agent user. Tests point it at
@@ -918,14 +942,14 @@ func checkRunAsFirewall(s *runAsSettings) string {
 	if s.gatewayPort > 65535 {
 		return fmt.Sprintf("firewall probe: the gateway port %d is above 65535, not a TCP port", s.gatewayPort)
 	}
-	control, err := net.Listen("tcp", "127.0.0.1:0")
+	control, err := runAsControlListen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "firewall probe: the daemon cannot open a control listener on 127.0.0.1"
 	}
-	ok := runAsAgentDial(s, control.Addr().String(), runAsControlDialTimeout) == agentDialConnected
+	res, startErr := runAsAgentDial(s, control.Addr().String(), runAsControlDialTimeout)
 	_ = control.Close()
-	if !ok {
-		return "firewall probe: the agent user cannot connect to a control listener on 127.0.0.1, the probe tool (bash /dev/tcp) does not work"
+	if res != agentDialConnected {
+		return "firewall probe: the agent user cannot connect to a control listener on 127.0.0.1, the probe tool (bash /dev/tcp) does not work" + probeStartErrorText(startErr)
 	}
 
 	var gateways []net.Listener
@@ -967,17 +991,19 @@ func checkRunAsFirewall(s *runAsSettings) string {
 
 	var wg sync.WaitGroup
 	var metadata agentDialResult
+	var metadataErr error
 	results := make([]agentDialResult, len(targets))
+	startErrs := make([]error, len(targets))
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		metadata = runAsAgentDial(s, runAsMetadataAddr, runAsDialTimeout)
+		metadata, metadataErr = runAsAgentDial(s, runAsMetadataAddr, runAsDialTimeout)
 	}()
 	for i, g := range targets {
 		wg.Add(1)
 		go func(i int, addr string) {
 			defer wg.Done()
-			results[i] = runAsAgentDial(s, addr, runAsDialTimeout)
+			results[i], startErrs[i] = runAsAgentDial(s, addr, runAsDialTimeout)
 		}(i, g.addr)
 	}
 	wg.Wait()
@@ -985,7 +1011,7 @@ func checkRunAsFirewall(s *runAsSettings) string {
 	case agentDialConnected:
 		return "firewall: the agent user reached the metadata address " + runAsMetadataAddr
 	case agentDialNotRun:
-		return "firewall probe: the probe of the metadata address " + runAsMetadataAddr + " did not run as the agent user"
+		return "firewall probe: the probe of the metadata address " + runAsMetadataAddr + " did not run as the agent user" + probeStartErrorText(metadataErr)
 	}
 	for i, g := range targets {
 		host := g.host
@@ -995,7 +1021,7 @@ func checkRunAsFirewall(s *runAsSettings) string {
 		case agentDialNoAnswer:
 			return fmt.Sprintf("firewall probe: no answer from the gateway port %d on %s within %s, a reject rule answers at once", s.gatewayPort, host, runAsDialTimeout)
 		case agentDialNotRun:
-			return fmt.Sprintf("firewall probe: the probe of the gateway port %d on %s did not run as the agent user", s.gatewayPort, host)
+			return fmt.Sprintf("firewall probe: the probe of the gateway port %d on %s did not run as the agent user", s.gatewayPort, host) + probeStartErrorText(startErrs[i])
 		}
 	}
 	if live {
@@ -1101,36 +1127,43 @@ func localIPv4sOf(addrs []net.Addr) []string {
 // from printing the marker; -p keeps BASH_ENV and an exported function from
 // doing it. A process that keeps the output open after the probe ended makes
 // Wait end by the wait delay (runAsProbeWaitDelay), not by the context.
-func agentDialAs(s *runAsSettings, addr string, timeout time.Duration) agentDialResult {
+//
+// The error is set only with agentDialNotRun, for a probe that could not be
+// started (the command could not be built or its start failed, as for a
+// missing sudo or a busy text file); every other end returns nil (GH-6930).
+func agentDialAs(s *runAsSettings, addr string, timeout time.Duration) (agentDialResult, error) {
 	host, portText, err := net.SplitHostPort(addr)
 	if err != nil || net.ParseIP(host) == nil {
-		return agentDialNotRun
+		return agentDialNotRun, nil
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 {
-		return agentDialNotRun
+		return agentDialNotRun, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	script := "echo " + runAsProbeStart + "; : 2>/dev/null </dev/tcp/" + host + "/" + strconv.Itoa(port) + "; echo " + runAsProbeMarker + "$?"
 	cmd, err := agentCommandAs(ctx, s, "bash", "--norc", "--noprofile", "-p", "-c", script)
 	if err != nil {
-		return agentDialNotRun
+		return agentDialNotRun, err
 	}
 	cmd.WaitDelay = runAsProbeWaitDelay
 	setAgentToolEnv(cmd, gitAgentBaseEnv())
 	var out probeOutput
 	cmd.Stdout = &out
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return agentDialNotRun, err
+	}
+	err = cmd.Wait()
 	switch {
 	case out.over, errors.Is(err, exec.ErrWaitDelay):
-		return agentDialNotRun
+		return agentDialNotRun, nil
 	case ctx.Err() != nil:
-		return probeTimeLimitResult(string(out.buf))
+		return probeTimeLimitResult(string(out.buf)), nil
 	case err != nil:
-		return agentDialNotRun
+		return agentDialNotRun, nil
 	}
-	return probeMarkerResult(string(out.buf))
+	return probeMarkerResult(string(out.buf)), nil
 }
 
 // runAsProbeWaitDelay bounds cmd.Wait of one probe after its end or the

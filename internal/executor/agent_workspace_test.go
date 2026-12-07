@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -29,7 +31,9 @@ import (
 // prints "?", `true` exits 0. The daemon's repository is unreadable for the
 // agent side: a command with deny in its arguments or working directory
 // fails with "permission denied", as it would for the agent user. extra is
-// shell code that runs before the command (its arguments are "$@").
+// shell code that runs before the command (its arguments are "$@"). The
+// script has run once before the helper returns (readyMockSudo), and the log
+// is empty then.
 func mockSudoAgent(t *testing.T, deny, extra string) (logPath string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -59,11 +63,41 @@ fi
 %[3]s
 exec "$@"
 `, logPath, deny, extra)
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(body), 0o755); err != nil { //nolint:gosec // mock must be executable
+	script := filepath.Join(dir, "sudo")
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil { //nolint:gosec // mock must be executable
 		t.Fatal(err)
 	}
+	readyMockSudo(t, script, logPath)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return logPath
+}
+
+// mockSudoReadyLimit bounds the wait of readyMockSudo for a busy text file.
+const mockSudoReadyLimit = 2 * time.Second
+
+// readyMockSudo starts the written mock script once with the argument true
+// (no "--": it exits 0 at once) and tries again while the start fails with
+// "text file busy": a process that another goroutine of the test binary
+// forks while the script is open for write holds the write handle until its
+// exec (GH-6930). Another error, or a busy file after mockSudoReadyLimit,
+// fails the test. The log line of this call is removed, so the tests count
+// only their own calls.
+func readyMockSudo(t *testing.T, script, logPath string) {
+	t.Helper()
+	deadline := time.Now().Add(mockSudoReadyLimit)
+	for {
+		out, err := exec.Command(script, "true").CombinedOutput()
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
+			t.Fatalf("mock sudo is not ready: %v: %s", err, out)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(logPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 }
 
 func sudoCalls(t *testing.T, logPath string) []string {
