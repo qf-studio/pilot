@@ -1,7 +1,7 @@
 # Roadmap: Plane integration — it works with a current Plane server, then it is robust, then it routes
 
 **Source plan**: `.agent/tasks/TASK-658-plane-integration-works-with-current-plane.md`
-**Owner**: founder · **Created**: 2026-11-25 · **Status**: 2026-11-30 09:24Z — milestones 1 to 3 and the two items of milestone 4 are released (Pilot v2.329.0, on the founder box); the second run after a closed pull request (PR#6780, SDK v0.39.6 pinned) and the link on a fix pull request (PR#6792) are released in v2.330.0 (11-30 15:05Z, on the founder box); open: the webhook routing for several projects (no user today), a run against a live Plane server (never made; Plane is off on the founder box)
+**Owner**: founder · **Created**: 2026-11-25 · **Status**: 2026-12-07 — **no work until the founder names a date (founder, 12-04); check date 12-08.** Each ticket of the plan is released; the one open point is a run against a live Plane server, which needs a server and an API key from the founder. Earlier: 2026-11-30 09:24Z — milestones 1 to 3 and the two items of milestone 4 are released (Pilot v2.329.0, on the founder box); the second run after a closed pull request (PR#6780, SDK v0.39.6 pinned) and the link on a fix pull request (PR#6792) are released in v2.330.0 (11-30 15:05Z, on the founder box); open: the webhook routing for several projects (no user today), a run against a live Plane server (never made; Plane is off on the founder box)
 **Why**: an outside user ran Pilot with Plane on 2026-11-18 and Pilot took no ticket. The research of 2026-11-25 found the cause and six more gaps.
 
 ## Status Legend
