@@ -67,6 +67,14 @@ const (
 	// merge approval, the PR title). Distinct from Request.Title, which is the
 	// approval's own headline (GH-5858).
 	MetaTaskTitle = "task_title"
+	// MetaRootTaskID is the task id (GH-<n>) of the first issue of a chain of
+	// fix issues, set only when the PR belongs to a fix issue that continues
+	// work that did not ship. The console joins every review of one piece of
+	// work to that ticket (GH-6933).
+	MetaRootTaskID = "root_task_id"
+	// MetaIteration (int) is the autopilot iteration of the fix issue of the
+	// PR — the depth of the chain. Set together with MetaRootTaskID (GH-6933).
+	MetaIteration = "iteration"
 )
 
 // Request kinds carried in Request.Metadata[MetaKind] and emitted as `kind` on

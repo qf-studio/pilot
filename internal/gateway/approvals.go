@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -39,6 +40,15 @@ func (s *Server) SetDecisionRecorder(r approval.DecisionRecorder) {
 // console's own fallback); Mode, Reason and Title are nullable and come off the
 // persisted request metadata (approval.MetaKind / MetaMode /
 // MetaEscalationReason / MetaTaskTitle), so no schema change is needed.
+//
+// GH-6933: RootTaskID and Iteration are optional and omitted when absent. A
+// request for the PR of a fix issue (a fix run after a request for changes,
+// a review, a CI failure before the merge or a merge conflict) carries the
+// task id of the first issue of the chain and the iteration of the fix issue
+// (approval.MetaRootTaskID / MetaIteration), so the console shows every
+// review of one piece of work on the first ticket. TaskID stays the fix
+// issue's own. A row without them has no such keys, so an older console sees
+// the same JSON as before.
 type approvalResponse struct {
 	RequestID   string    `json:"requestId"`
 	ExecutionID *string   `json:"executionId"`
@@ -52,6 +62,25 @@ type approvalResponse struct {
 	Mode        *string   `json:"mode"`
 	Reason      *string   `json:"reason"`
 	Title       *string   `json:"title"`
+	RootTaskID  string    `json:"rootTaskId,omitempty"`
+	Iteration   int       `json:"iteration,omitempty"`
+}
+
+// metaPositiveInt returns the whole number above zero at key in a persisted
+// request's metadata, or 0. Metadata read back from the store decodes as JSON,
+// so a number is a float64; an int is the shape before the store round trip.
+func metaPositiveInt(meta map[string]interface{}, key string) int {
+	switch v := meta[key].(type) {
+	case int:
+		if v > 0 {
+			return v
+		}
+	case float64:
+		if v >= 1 && v <= math.MaxInt32 && v == math.Trunc(v) {
+			return int(v)
+		}
+	}
+	return 0
 }
 
 // metaString returns the trimmed string at key in a persisted request's
@@ -127,6 +156,9 @@ type decisionResponseBody struct {
 // re-notify after a restart (internal/approval/telegram.go, .../slack.go).
 // Reused here rather than re-derived, per the task's explicit instruction not to
 // invent a new pending predicate.
+//
+// GH-6933: rootTaskId and iteration come off the row's own metadata, written
+// at submit time; the handler makes no GitHub call.
 func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	store := s.dashboardStore
@@ -168,6 +200,10 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 			Mode:        metaString(row.Metadata, approval.MetaMode),
 			Reason:      approvalReason(row.Metadata),
 			Title:       metaString(row.Metadata, approval.MetaTaskTitle),
+		}
+		if root := metaString(row.Metadata, approval.MetaRootTaskID); root != nil {
+			resp.RootTaskID = *root
+			resp.Iteration = metaPositiveInt(row.Metadata, approval.MetaIteration)
 		}
 		if row.Project != "" {
 			proj := row.Project

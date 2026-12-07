@@ -5907,6 +5907,21 @@ func (c *Controller) submitAsyncApprovalRequest(ctx context.Context, prState *PR
 		approval.MetaMode:      c.config.EnvironmentName(),
 		approval.MetaTaskTitle: prState.PRTitle,
 	}
+	// GH-6933: a PR of a fix issue names the first ticket of its chain, so
+	// the console shows every review of one piece of work on one ticket. The
+	// task id stays the fix issue's own. A lookup that fails leaves a normal
+	// request; it never blocks the submit.
+	if prState.IssueNumber > 0 {
+		chain := lookupFixChainRoot(ctx, prState.IssueNumber, ghIssueReader(c.ghClient, c.owner, c.repo))
+		switch {
+		case !chain.Known:
+			c.log.Warn("first issue of the fix chain not known — approval request goes without it",
+				"pr", prState.PRNumber, "issue", prState.IssueNumber)
+		case chain.Root != prState.IssueNumber:
+			metadata[approval.MetaRootTaskID] = fmt.Sprintf("GH-%d", chain.Root)
+			metadata[approval.MetaIteration] = chain.Iteration
+		}
+	}
 	// GH-5599: tell the approver WHY this PR is gated and, for a live-smoke
 	// hold, what approving now means — the routine pre-merge wording alone
 	// reads like the require_approval gate.
