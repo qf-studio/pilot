@@ -385,3 +385,172 @@ func TestShouldRetry_RunnerMissing(t *testing.T) {
 		})
 	}
 }
+
+// GH-6924: a gate that cannot run in this environment (exit 126, a make recipe
+// command that could not start, a refused docker socket) is its own class,
+// fails at the first attempt and is never retried. A bare "Permission denied"
+// of a test, exit 127 of the gate itself and make "Error 2" are not in it.
+func TestRunGate_GateEnvironmentClass(t *testing.T) {
+	longDocker := "Cannot connect: dial unix /var/run/docker.sock: connect: permission denied " + strings.Repeat("x", 200)
+	tests := []struct {
+		name              string
+		output            string
+		exitCode          int
+		wantEnv           bool
+		wantCause         string
+		wantRunnerMissing bool
+	}{
+		{
+			name:      "gate command exits 126",
+			output:    "sh: ./bin/tool: Permission denied",
+			exitCode:  126,
+			wantEnv:   true,
+			wantCause: "sh: ./bin/tool: Permission denied",
+		},
+		{
+			name:      "make recipe tool permission denied",
+			output:    "make: bun: Permission denied\nmake: *** [Makefile:4: build] Error 127",
+			exitCode:  2,
+			wantEnv:   true,
+			wantCause: "make: bun: Permission denied",
+		},
+		{
+			name:      "make recipe tool no such file",
+			output:    "make: bunx: No such file or directory",
+			exitCode:  2,
+			wantEnv:   true,
+			wantCause: "make: bunx: No such file or directory",
+		},
+		{
+			name:      "make recipe Error 127",
+			output:    "building\nmake: *** [Makefile:4: build] Error 127",
+			exitCode:  2,
+			wantEnv:   true,
+			wantCause: "make: *** [Makefile:4: build] Error 127",
+		},
+		{
+			name:      "sub-make recipe Error 126",
+			output:    "make[1]: *** [sub.mk:9: test] Error 126\nmake: *** [Makefile:7: test] Error 2",
+			exitCode:  2,
+			wantEnv:   true,
+			wantCause: "make[1]: *** [sub.mk:9: test] Error 126",
+		},
+		{
+			name:      "docker socket permission denied",
+			output:    "=== RUN TestDB\n    db_test.go:12: check host \"unix:///var/run/docker.sock\": docker info: permission denied\n--- FAIL: TestDB",
+			exitCode:  2,
+			wantEnv:   true,
+			wantCause: "db_test.go:12: check host \"unix:///var/run/docker.sock\": docker info: permission denied",
+		},
+		{
+			name:      "docker socket PERMISSION DENIED any case",
+			output:    "Got PERMISSION DENIED while trying to connect to the Docker daemon socket at unix:///var/run/Docker.Sock",
+			exitCode:  1,
+			wantEnv:   true,
+			wantCause: "Got PERMISSION DENIED while trying to connect to the Docker daemon socket at unix:///var/run/Docker.Sock",
+		},
+		{
+			name:      "cause cut to 160 characters",
+			output:    longDocker,
+			exitCode:  1,
+			wantEnv:   true,
+			wantCause: longDocker[:160],
+		},
+		{
+			name:     "bare Permission denied of a test is not the class",
+			output:   "--- FAIL: TestOpen\n    open_test.go:9: open /tmp/x: Permission denied\nFAIL",
+			exitCode: 1,
+		},
+		{
+			name:     "make Error 2 is not the class",
+			output:   "--- FAIL: TestX\nmake: *** [Makefile:4: build] Error 2",
+			exitCode: 2,
+		},
+		{
+			name:              "exit 127 of the gate itself stays runner missing",
+			output:            "sh: bun: command not found",
+			exitCode:          127,
+			wantRunnerMissing: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			counter := filepath.Join(dir, "count")
+			cfg := &Config{
+				Enabled: true,
+				Gates: []*Gate{{
+					Name:       "build",
+					Type:       GateCustom,
+					Command:    "echo x >> " + counter + "; printf '%s\\n' \"$MSG\" >&2; exit " + fmt.Sprint(tt.exitCode),
+					Required:   true,
+					Timeout:    time.Minute,
+					MaxRetries: 2,
+				}},
+				OnFailure: FailureConfig{Action: ActionRetry, MaxRetries: 2},
+			}
+			t.Setenv("MSG", tt.output)
+			r, _ := newTestRunnerWithLog(cfg, dir, true)
+
+			res := r.runGate(context.Background(), cfg.Gates[0])
+			if res.Status != StatusFailed {
+				t.Fatalf("status = %s, want failed", res.Status)
+			}
+			cause, env := res.EnvironmentFailure()
+			if env != tt.wantEnv {
+				t.Fatalf("EnvironmentFailure = %v (Err = %v), want %v", env, res.Err, tt.wantEnv)
+			}
+			if env != errors.Is(res.Err, ErrGateEnvironment) {
+				t.Errorf("errors.Is(Err, ErrGateEnvironment) = %v, want %v", !env, env)
+			}
+			if cause != tt.wantCause {
+				t.Errorf("cause = %q, want %q", cause, tt.wantCause)
+			}
+			if res.RunnerMissing() != tt.wantRunnerMissing {
+				t.Errorf("RunnerMissing = %v, want %v", res.RunnerMissing(), tt.wantRunnerMissing)
+			}
+			if !tt.wantEnv {
+				return
+			}
+			if res.Command != cfg.Gates[0].Command || !strings.Contains(res.Error, "cannot run in this environment") {
+				t.Errorf("Command = %q, Error = %q: want the gate command and the class", res.Command, res.Error)
+			}
+			if res.RetryCount != 0 {
+				t.Errorf("RetryCount = %d, want 0", res.RetryCount)
+			}
+			data, err := os.ReadFile(counter)
+			if err != nil {
+				t.Fatalf("read counter: %v", err)
+			}
+			if n := strings.Count(string(data), "x"); n != 1 {
+				t.Errorf("command ran %d times, want 1", n)
+			}
+		})
+	}
+}
+
+func TestShouldRetry_GateEnvironment(t *testing.T) {
+	env := &Result{Status: StatusFailed, Err: &GateEnvironmentError{Command: "make build", Cause: "make: bun: Permission denied"}}
+	red := &Result{Status: StatusFailed}
+	passed := &Result{Status: StatusPassed}
+	cfg := &Config{
+		Gates:     []*Gate{{Name: "build", Required: true}, {Name: "test", Required: true}},
+		OnFailure: FailureConfig{Action: ActionRetry, MaxRetries: 2},
+	}
+	tests := []struct {
+		name    string
+		results []*Result
+		want    bool
+	}{
+		{"environment only: no retry", []*Result{env, passed}, false},
+		{"environment plus red test: no retry", []*Result{env, red}, false},
+		{"red test: retry", []*Result{passed, red}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ShouldRetry(cfg, &CheckResults{Results: tt.results}, 0); got != tt.want {
+				t.Errorf("ShouldRetry() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

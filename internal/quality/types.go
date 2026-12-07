@@ -26,10 +26,33 @@ var (
 	// define ("No rule to make target"). Like a missing runner it is a config
 	// problem, not a code failure, so re-invoking Claude on it only corrupts the Makefile.
 	ErrGateTargetMissing = errors.New("quality gate make target missing")
+	// ErrGateEnvironment means the gate cannot run in this environment: the
+	// gate command exited 126, a make recipe command could not start, or the
+	// docker socket refused the gate's user (GH-6924). The host must change,
+	// so neither a retry nor an edit of the code by the agent can pass it.
+	ErrGateEnvironment = errors.New("quality gate cannot run in this environment")
 )
+
+// GateEnvironmentError is the Err of a gate in the ErrGateEnvironment class.
+// Cause is the output line that showed the class, cut to
+// gateEnvironmentCauseLen characters.
+type GateEnvironmentError struct {
+	Command string
+	Cause   string
+}
+
+func (e *GateEnvironmentError) Error() string {
+	return fmt.Sprintf("%s: %q (%s)", ErrGateEnvironment, e.Command, e.Cause)
+}
+
+func (e *GateEnvironmentError) Unwrap() error { return ErrGateEnvironment }
 
 // exitCodeCommandNotFound is the POSIX shell exit status for "command not found".
 const exitCodeCommandNotFound = 127
+
+// exitCodeCannotExecute is the POSIX shell exit status for a command that was
+// found but could not be executed (no execute or read permission).
+const exitCodeCannotExecute = 126
 
 // exitCodeMakeError is the exit status make uses for any error, including a missing target.
 const exitCodeMakeError = 2
@@ -109,7 +132,8 @@ type Result struct {
 	StartedAt   time.Time     `json:"started_at"`
 	CompletedAt time.Time     `json:"completed_at"`
 	// Err describes the last attempt: it wraps ErrGateRunnerMissing (exit 127),
-	// ErrGateTargetMissing (absent make target) or ErrGateTimeout, or is the raw
+	// ErrGateTargetMissing (absent make target), ErrGateEnvironment (the gate
+	// cannot run in this environment) or ErrGateTimeout, or is the raw
 	// execution error; nil when the command ran to an exit code.
 	Err error `json:"-"`
 }
@@ -119,6 +143,16 @@ type Result struct {
 // code is wrong.
 func (r *Result) RunnerMissing() bool {
 	return errors.Is(r.Err, ErrGateRunnerMissing) || errors.Is(r.Err, ErrGateTargetMissing)
+}
+
+// EnvironmentFailure reports whether the gate failed because it cannot run in
+// this environment (ErrGateEnvironment) and returns the line that showed it.
+func (r *Result) EnvironmentFailure() (cause string, ok bool) {
+	var envErr *GateEnvironmentError
+	if errors.As(r.Err, &envErr) {
+		return envErr.Cause, true
+	}
+	return "", false
 }
 
 // Passed returns true if the gate passed

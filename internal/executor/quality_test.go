@@ -182,3 +182,58 @@ func TestQualityGateTimeoutSummarySaysTimedOut(t *testing.T) {
 		})
 	}
 }
+
+// TestGateEnvironmentSummaryAndHeadline pins GH-6924: a gate that cannot run in
+// this environment says "cannot run in this environment (CAUSE): not a code
+// failure" with the cause cut to 160 characters, and the headline names no
+// count of auto-retries, also beside a gate that failed for code.
+func TestGateEnvironmentSummaryAndHeadline(t *testing.T) {
+	long := strings.Repeat("d", 200)
+	tests := []struct {
+		name  string
+		gates []QualityGateDetail
+		want  string
+	}{
+		{
+			name: "make tool permission denied",
+			gates: []QualityGateDetail{{Name: "build", Command: "make build", ExitCode: 2,
+				EnvironmentFailure: true, EnvironmentCause: "make: bun: Permission denied"}},
+			want: "- gate `build`: `make build` cannot run in this environment (make: bun: Permission denied): not a code failure",
+		},
+		{
+			name: "cause cut to 160 characters",
+			gates: []QualityGateDetail{{Name: "test", Command: "make test", ExitCode: 2,
+				EnvironmentFailure: true, EnvironmentCause: long}},
+			want: "- gate `test`: `make test` cannot run in this environment (" + long[:160] + "): not a code failure",
+		},
+		{
+			name: "beside a code failure",
+			gates: []QualityGateDetail{
+				{Name: "test", Command: "make test", ExitCode: 2, EnvironmentFailure: true,
+					EnvironmentCause: `check host "unix:///var/run/docker.sock": docker info: permission denied`},
+				{Name: "lint", Command: "make lint", ExitCode: 1},
+			},
+			want: "- gate `test`: `make test` cannot run in this environment (check host \"unix:///var/run/docker.sock\": docker info: permission denied): not a code failure\n" +
+				"- gate `lint`: `make lint` exited with code 1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outcome := &QualityOutcome{GateDetails: tt.gates}
+			if got := qualityGateFailureSummary(outcome); got != tt.want {
+				t.Errorf("summary = %q, want %q", got, tt.want)
+			}
+			headline := qualityGateFailureHeadline(outcome, 0, 2)
+			if !strings.Contains(headline, "could not run in this environment") || strings.Contains(headline, "auto-retries") {
+				t.Errorf("headline = %q", headline)
+			}
+			if !outcomeGateEnvironmentFailure(outcome) {
+				t.Error("outcomeGateEnvironmentFailure = false, want true")
+			}
+		})
+	}
+	ordinary := &QualityOutcome{GateDetails: []QualityGateDetail{{Name: "test", Command: "go test ./...", ExitCode: 1}}}
+	if outcomeGateEnvironmentFailure(ordinary) {
+		t.Error("an ordinary test failure must not be an environment failure")
+	}
+}

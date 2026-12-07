@@ -971,6 +971,10 @@ type QualityGateResult struct {
 	Output string
 	// RunnerMissing is true when the gate's runner binary was not found (exit 127 or an absent make target)
 	RunnerMissing bool
+	// EnvironmentFailure is true when the gate cannot run in this environment (GH-6924)
+	EnvironmentFailure bool
+	// EnvironmentCause is the output line that showed the environment failure
+	EnvironmentCause string
 }
 
 // QualityGatesResult represents the aggregate quality gate results.
@@ -6846,7 +6850,10 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 					// false above — the deadline already passed, so falling through here
 					// must skip straight to the unconditional "no more retries" fail
 					// block below rather than looping.
-					if !taskCtxWasDone && outcome.ShouldRetry && retryAttempt < maxAutoRetries {
+					// GH-6924: a gate that cannot run in this environment is never
+					// sent back to the agent, also when another gate failed for code:
+					// the agent cannot repair the host, so no retry can pass.
+					if !taskCtxWasDone && outcome.ShouldRetry && !outcomeGateEnvironmentFailure(outcome) && retryAttempt < maxAutoRetries {
 						totalQualityRetries++ // Track total retries across all gates (GH-209)
 						r.recordRetryAttemptEvent(task.LogExecutionID(), "quality_gate_retry", totalQualityRetries)
 						r.reportProgress(task.ID, "Quality Retry", 92,
@@ -9545,7 +9552,7 @@ func (c *simpleQualityChecker) Check(ctx context.Context) (*QualityOutcome, erro
 	// Convert to QualityOutcome
 	outcome := &QualityOutcome{
 		Passed:        results.AllPassed,
-		ShouldRetry:   !results.AllPassed && c.config.OnFailure.Action == quality.ActionRetry && !quality.RunnerMissingOnly(c.config, results),
+		ShouldRetry:   !results.AllPassed && c.config.OnFailure.Action == quality.ActionRetry && !quality.RunnerMissingOnly(c.config, results) && !quality.EnvironmentFailed(results),
 		TotalDuration: results.TotalTime,
 		GateDetails:   make([]QualityGateDetail, 0, len(results.Results)),
 	}
@@ -9556,16 +9563,19 @@ func (c *simpleQualityChecker) Check(ctx context.Context) (*QualityOutcome, erro
 	}
 
 	for _, r := range results.Results {
+		envCause, envFailure := r.EnvironmentFailure()
 		outcome.GateDetails = append(outcome.GateDetails, QualityGateDetail{
-			Name:          r.GateName,
-			Passed:        r.Status == quality.StatusPassed,
-			Duration:      r.Duration,
-			RetryCount:    r.RetryCount,
-			Error:         r.Error,
-			Command:       r.Command,
-			ExitCode:      r.ExitCode,
-			Output:        r.Output,
-			RunnerMissing: r.RunnerMissing(),
+			Name:               r.GateName,
+			Passed:             r.Status == quality.StatusPassed,
+			Duration:           r.Duration,
+			RetryCount:         r.RetryCount,
+			Error:              r.Error,
+			Command:            r.Command,
+			ExitCode:           r.ExitCode,
+			Output:             r.Output,
+			RunnerMissing:      r.RunnerMissing(),
+			EnvironmentFailure: envFailure,
+			EnvironmentCause:   envCause,
 		})
 	}
 

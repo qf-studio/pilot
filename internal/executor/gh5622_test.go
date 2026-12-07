@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -217,5 +218,132 @@ func TestQualityGateFailureHeadline(t *testing.T) {
 	}
 	if got := qualityGateFailureHeadline(failed, 0, 2); got != "quality gates failed, max retries exhausted" {
 		t.Errorf("default headline = %q", got)
+	}
+}
+
+// gateEnvironmentChecker reports one gate that cannot run in this environment
+// and one gate that failed for code, with ShouldRetry set, and counts calls.
+type gateEnvironmentChecker struct{ calls int }
+
+func (c *gateEnvironmentChecker) Check(ctx context.Context) (*QualityOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c.calls++
+	return &QualityOutcome{
+		Passed:        false,
+		ShouldRetry:   true,
+		RetryFeedback: "fix the lint findings",
+		GateDetails: []QualityGateDetail{
+			{
+				Name: "build", Command: "make build", ExitCode: 2,
+				EnvironmentFailure: true, EnvironmentCause: "make: bun: Permission denied",
+				Output: "make: bun: Permission denied\nmake: *** [Makefile:4: build] Error 127",
+			},
+			{Name: "lint", Command: "make lint", ExitCode: 1, Output: "x.go:1: unused"},
+		},
+	}, nil
+}
+
+// gateEnvCountingBackend records the ExecuteOptions of every Execute call: a
+// second call is a retry prompt.
+type gateEnvCountingBackend struct {
+	mu   sync.Mutex
+	opts []ExecuteOptions
+}
+
+func (b *gateEnvCountingBackend) Name() string      { return "mock" }
+func (b *gateEnvCountingBackend) IsAvailable() bool { return true }
+func (b *gateEnvCountingBackend) Execute(_ context.Context, opts ExecuteOptions) (*BackendResult, error) {
+	b.mu.Lock()
+	b.opts = append(b.opts, opts)
+	b.mu.Unlock()
+	return &BackendResult{Success: true, Output: "done"}, nil
+}
+
+// TestExecute_GateEnvironmentNoRetryPrompt pins GH-6924: inside one execution
+// a gate that cannot run in this environment is not sent back to the agent,
+// also when another gate failed for code; the error has its summary line.
+func TestExecute_GateEnvironmentNoRetryPrompt(t *testing.T) {
+	backend := &gateEnvCountingBackend{}
+	runner := NewRunnerWithBackend(backend)
+	runner.config = &BackendConfig{}
+	runner.SetRecordingEnabled(false)
+	runner.skipPreflightChecks = true
+
+	checker := &gateEnvironmentChecker{}
+	runner.SetQualityCheckerFactory(func(_, _, _ string) QualityChecker { return checker })
+
+	task := &Task{
+		ID:          "GH-6924-GATE-ENV",
+		Title:       "gate cannot run",
+		Description: "the agent user cannot read the tool",
+		ProjectPath: t.TempDir(),
+		LocalMode:   true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	result, err := runner.Execute(ctx, task)
+	if err != nil {
+		t.Fatalf("Execute() error: %v", err)
+	}
+	if result.Success {
+		t.Fatal("expected failure")
+	}
+	if checker.calls != 1 {
+		t.Errorf("quality checker called %d times, want 1 (no auto-retries)", checker.calls)
+	}
+	backend.mu.Lock()
+	got := append([]ExecuteOptions(nil), backend.opts...)
+	backend.mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("backend called %d times, want 1 (no retry prompt)", len(got))
+	}
+	if got[0].ProjectPath != task.ProjectPath {
+		t.Errorf("backend received ProjectPath %q, want %q", got[0].ProjectPath, task.ProjectPath)
+	}
+	if !strings.Contains(got[0].Prompt, task.Description) {
+		t.Errorf("backend prompt does not carry the task description %q:\n%s", task.Description, got[0].Prompt)
+	}
+	for _, retryText := range []string{"fix the lint findings", "x.go:1: unused", "make: bun: Permission denied"} {
+		if strings.Contains(got[0].Prompt, retryText) {
+			t.Errorf("the one backend prompt carries gate feedback %q: it is a retry prompt:\n%s", retryText, got[0].Prompt)
+		}
+	}
+	want := "- gate `build`: `make build` cannot run in this environment (make: bun: Permission denied): not a code failure"
+	if !strings.Contains(result.Error, want) {
+		t.Errorf("result.Error missing %q:\n%s", want, result.Error)
+	}
+	if strings.Contains(result.Error, "auto-retries") {
+		t.Errorf("a non-retried failure must not claim auto-retries:\n%s", result.Error)
+	}
+	if !isGateEnvironmentFailure(result.Error) {
+		t.Errorf("isGateEnvironmentFailure(result.Error) = false:\n%s", result.Error)
+	}
+}
+
+func TestSimpleQualityChecker_GateEnvironmentNotRetried(t *testing.T) {
+	cfg := &quality.Config{
+		Enabled: true,
+		Gates: []*quality.Gate{{
+			Name: "build", Type: quality.GateCustom, Command: "echo 'make: bun: Permission denied' >&2; exit 2",
+			Required: true, Timeout: time.Minute,
+		}},
+		OnFailure: quality.FailureConfig{Action: quality.ActionRetry, MaxRetries: 2},
+	}
+	c := &simpleQualityChecker{config: cfg, projectPath: t.TempDir(), taskID: "GH-6924"}
+
+	outcome, err := c.Check(context.Background())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if outcome.Passed || outcome.ShouldRetry {
+		t.Errorf("Passed=%v ShouldRetry=%v, want false/false", outcome.Passed, outcome.ShouldRetry)
+	}
+	g := outcome.GateDetails[0]
+	if !g.EnvironmentFailure || g.EnvironmentCause != "make: bun: Permission denied" || g.RunnerMissing {
+		t.Errorf("gate detail = %+v", g)
 	}
 }
