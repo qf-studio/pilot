@@ -1,6 +1,7 @@
 package autopilot
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestGenerateBody_FailingTestsFromFullLog(t *testing.T) {
 
 	fl := &FeedbackLoop{}
 	prState := &PRState{PRNumber: 7, IssueNumber: 5, BranchName: "pilot/GH-5", HeadSHA: "abcdef1234567890"}
-	body := fl.generateBody(prState, FailureCIPreMerge, []string{"test"}, logs, 1, nil)
+	body := fl.generateBody(context.Background(), prState, FailureCIPreMerge, []string{"test"}, logs, 1, nil)
 
 	_, list, ok := strings.Cut(body, "## Failing tests")
 	if !ok {
@@ -59,7 +60,7 @@ func TestGenerateBody_FailingTestsFromFullLog(t *testing.T) {
 
 func TestGenerateBody_FailingTestsPostMerge(t *testing.T) {
 	logs := failBlock("TestPost", "post_test.go:1: boom")
-	body := (&FeedbackLoop{}).generateBody(&PRState{PRNumber: 9}, FailureCIPostMerge, nil, logs, 1, nil)
+	body := (&FeedbackLoop{}).generateBody(context.Background(), &PRState{PRNumber: 9}, FailureCIPostMerge, nil, logs, 1, nil)
 	if !strings.Contains(body, "## Failing tests") || !strings.Contains(body, "`TestPost`") {
 		t.Errorf("post-merge body lacks failing tests:\n%s", body)
 	}
@@ -70,7 +71,7 @@ func TestGenerateBody_FailingTestsPostMerge(t *testing.T) {
 
 func TestGenerateBody_NoFailingTestsSectionForOtherFailures(t *testing.T) {
 	logs := failBlock("TestX", "x_test.go:1: boom")
-	body := (&FeedbackLoop{}).generateBody(&PRState{PRNumber: 9}, FailureMerge, nil, logs, 1, nil)
+	body := (&FeedbackLoop{}).generateBody(context.Background(), &PRState{PRNumber: 9}, FailureMerge, nil, logs, 1, nil)
 	if strings.Contains(body, "## Failing tests") {
 		t.Errorf("merge-conflict body must not list failing tests:\n%s", body)
 	}
@@ -82,7 +83,7 @@ func TestGenerateBody_FailingTestsFromExcerptBundle(t *testing.T) {
 		{Name: "TestTwo"},
 	}
 	bundle := ciExcerptSentinel + encodeFailingTestsBlock(tests) + "=== test ===\nexcerpt tail\n"
-	body := (&FeedbackLoop{}).generateBody(&PRState{PRNumber: 3}, FailureCIPreMerge, []string{"test"}, bundle, 1, nil)
+	body := (&FeedbackLoop{}).generateBody(context.Background(), &PRState{PRNumber: 3}, FailureCIPreMerge, []string{"test"}, bundle, 1, nil)
 
 	for _, want := range []string{"`TestOne`", "`TestTwo`", "=== test ===\nexcerpt tail"} {
 		if !strings.Contains(body, want) {
@@ -107,7 +108,7 @@ func TestGenerateBody_ReplayPR6165(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := (&FeedbackLoop{}).generateBody(&PRState{PRNumber: 6165}, FailureCIPreMerge, []string{"test"}, string(data), 1, nil)
+	body := (&FeedbackLoop{}).generateBody(context.Background(), &PRState{PRNumber: 6165}, FailureCIPreMerge, []string{"test"}, string(data), 1, nil)
 	for _, name := range []string{"TestQualityGatesHappyPath", "TestQualityGatesRetrySuccess", "TestQualityGatesRetryFeedbackPropagation"} {
 		if !strings.Contains(body, "- `"+name+"`") {
 			t.Errorf("replay body does not list %s:\n%s", name, body)

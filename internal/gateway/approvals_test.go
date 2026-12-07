@@ -1278,3 +1278,142 @@ func TestHandleApprovalDecision_RequestChangesUntrackedPR409(t *testing.T) {
 		t.Error("untracked request is no longer pending after the refused request_changes")
 	}
 }
+
+// --- GH-6933: the first ticket of a chain of fix issues ---------------------
+
+func TestHandleApprovals_FixChainRootFields(t *testing.T) {
+	created := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	expires := time.Now().Add(time.Hour)
+	store := &mockDashboardStore{
+		pendingApprovals: []*memory.PendingApproval{
+			{
+				ID: "pr-43-1", TaskID: "GH-20", CreatedAt: created, ExpiresAt: expires,
+				Metadata: map[string]interface{}{
+					approval.MetaKind:       approval.KindPRApproval,
+					approval.MetaTaskTitle:  "fix(review): address review feedback on PR #42",
+					approval.MetaRootTaskID: "GH-12",
+					approval.MetaIteration:  1,
+				},
+			},
+			{
+				// The shape after a restart: the store decodes the number as float64.
+				ID: "pr-44-1", TaskID: "GH-30", CreatedAt: created.Add(time.Minute), ExpiresAt: expires,
+				Metadata: map[string]interface{}{
+					approval.MetaRootTaskID: "GH-12",
+					approval.MetaIteration:  float64(2),
+				},
+			},
+			{
+				ID: "pr-45-1", TaskID: "GH-12", CreatedAt: created.Add(2 * time.Minute), ExpiresAt: expires,
+				Metadata: map[string]interface{}{
+					approval.MetaKind:      approval.KindPRApproval,
+					approval.MetaTaskTitle: "feat: widget",
+				},
+			},
+		},
+	}
+	body := string(getApprovalsBody(t, store))
+
+	want := `[` +
+		`{"requestId":"pr-43-1","executionId":null,"taskId":"GH-20","projectPath":null,"project":null,` +
+		`"prNumber":null,"prUrl":null,"requestedAt":"2026-12-07T09:00:00Z",` +
+		`"kind":"pr_approval","mode":null,"reason":null,"title":"fix(review): address review feedback on PR #42",` +
+		`"rootTaskId":"GH-12","iteration":1},` +
+		`{"requestId":"pr-44-1","executionId":null,"taskId":"GH-30","projectPath":null,"project":null,` +
+		`"prNumber":null,"prUrl":null,"requestedAt":"2026-12-07T09:01:00Z",` +
+		`"kind":"pr_approval","mode":null,"reason":null,"title":null,` +
+		`"rootTaskId":"GH-12","iteration":2},` +
+		`{"requestId":"pr-45-1","executionId":null,"taskId":"GH-12","projectPath":null,"project":null,` +
+		`"prNumber":null,"prUrl":null,"requestedAt":"2026-12-07T09:02:00Z",` +
+		`"kind":"pr_approval","mode":null,"reason":null,"title":"feat: widget"}` +
+		`]`
+	if got := strings.TrimSpace(body); got != want {
+		t.Errorf("approvals JSON mismatch\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestHandleApprovals_NoChainMetadata_NoKeys(t *testing.T) {
+	body := string(getApprovalsBody(t, approvalsContractStore()))
+	for _, key := range []string{`"rootTaskId"`, `"iteration"`} {
+		if strings.Contains(body, key) {
+			t.Errorf("raw body has %s for rows without chain metadata:\n%s", key, body)
+		}
+	}
+}
+
+func TestMetaPositiveInt(t *testing.T) {
+	tests := []struct {
+		name string
+		v    interface{}
+		want int
+	}{
+		{"int", 3, 3},
+		{"whole float64", float64(3), 3},
+		{"fraction", 1.5, 0},
+		{"zero", float64(0), 0},
+		{"negative", float64(-2), 0},
+		{"negative int", -2, 0},
+		{"string", "3", 0},
+		{"nil", nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			meta := map[string]interface{}{approval.MetaIteration: tt.v}
+			if got := metaPositiveInt(meta, approval.MetaIteration); got != tt.want {
+				t.Errorf("metaPositiveInt(%v) = %d, want %d", tt.v, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestHandleApprovals_FixChainRoot_IterationNotWholeOmitted: a stored
+// iteration that is no whole number above zero is left out, the root stays.
+func TestHandleApprovals_FixChainRoot_IterationNotWholeOmitted(t *testing.T) {
+	body := string(getApprovalsBody(t, pendingStore("pr-46-1", map[string]interface{}{
+		approval.MetaRootTaskID: "GH-12",
+		approval.MetaIteration:  1.5,
+	})))
+	if !strings.Contains(body, `"rootTaskId":"GH-12"`) {
+		t.Errorf("raw body lacks rootTaskId:\n%s", body)
+	}
+	if strings.Contains(body, `"iteration"`) {
+		t.Errorf("raw body has iteration for a value that is no whole number:\n%s", body)
+	}
+}
+
+// TestConsoleApproval_FixChainRootSurvivesStore submits a request with the
+// metadata the controller writes (an int iteration) through a real store and
+// lists it: the store round trip turns the number into a float64, and the
+// answer carries the same values.
+func TestConsoleApproval_FixChainRootSurvivesStore(t *testing.T) {
+	f := newConsoleApprovalFixture(t)
+	if _, err := f.mgr.SubmitApprovalRequest(context.Background(), &approval.Request{
+		ID:               "req-chain-1",
+		TaskID:           "GH-20",
+		Stage:            approval.StagePreMerge,
+		Title:            "Merge PR 43",
+		PreferredChannel: "console",
+		Project:          consoleFixtureProject,
+		CreatedAt:        time.Now(),
+		Metadata: map[string]interface{}{
+			approval.MetaRootTaskID: "GH-12",
+			approval.MetaIteration:  3,
+		},
+	}); err != nil {
+		t.Fatalf("SubmitApprovalRequest: %v", err)
+	}
+	rows, err := f.store.LoadPendingApprovals()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("LoadPendingApprovals = %d rows, err %v", len(rows), err)
+	}
+	if _, ok := rows[0].Metadata[approval.MetaIteration].(float64); !ok {
+		t.Fatalf("stored iteration is %T, want float64 (the shape after a restart)", rows[0].Metadata[approval.MetaIteration])
+	}
+
+	w := newTestResponseRecorder()
+	f.server.handleApprovals(w, httpTestRequest(t, http.MethodGet, "/api/v1/approvals", nil))
+	body := w.body.String()
+	if !strings.Contains(body, `"rootTaskId":"GH-12","iteration":3`) {
+		t.Errorf("raw body lacks the chain fields:\n%s", body)
+	}
+}

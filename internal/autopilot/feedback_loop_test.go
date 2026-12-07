@@ -1105,7 +1105,7 @@ func TestFeedbackLoop_GenerateBody_WithPatterns(t *testing.T) {
 		{Title: "Test timeout", Description: "Increase timeout for integration tests", Confidence: 0.92},
 	}
 
-	body := fl.generateBody(prState, FailureCIPreMerge, []string{"build"}, "Error: build failed", 0, patterns)
+	body := fl.generateBody(context.Background(), prState, FailureCIPreMerge, []string{"build"}, "Error: build failed", 0, patterns)
 
 	if !strings.Contains(body, "Known Patterns") {
 		t.Error("body should contain Known Patterns section when patterns provided")
@@ -1145,7 +1145,7 @@ func TestFeedbackLoop_GenerateBody_ClosesOriginal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body := fl.generateBody(prState, tt.typ, []string{"lint"}, "", 0, nil)
+			body := fl.generateBody(context.Background(), prState, tt.typ, []string{"lint"}, "", 0, nil)
 			if got := strings.Contains(body, "\nCloses #10\n"); got != tt.want {
 				t.Errorf("body has bare 'Closes #10' line = %v, want %v\n%s", got, tt.want, body)
 			}
@@ -1153,7 +1153,7 @@ func TestFeedbackLoop_GenerateBody_ClosesOriginal(t *testing.T) {
 	}
 
 	t.Run("no source issue", func(t *testing.T) {
-		body := fl.generateBody(&PRState{PRNumber: 42, HeadSHA: "abc1234567890"}, FailureCIPreMerge, nil, "", 0, nil)
+		body := fl.generateBody(context.Background(), &PRState{PRNumber: 42, HeadSHA: "abc1234567890"}, FailureCIPreMerge, nil, "", 0, nil)
 		if strings.Contains(body, "Closes #") {
 			t.Errorf("body must not carry a Closes line without a source issue:\n%s", body)
 		}
@@ -1198,7 +1198,7 @@ func TestFeedbackLoop_GenerateBody_NoPatterns(t *testing.T) {
 	}
 
 	// Empty patterns slice — no Known Patterns section
-	body := fl.generateBody(prState, FailureCIPreMerge, []string{"build"}, "", 0, nil)
+	body := fl.generateBody(context.Background(), prState, FailureCIPreMerge, []string{"build"}, "", 0, nil)
 
 	if strings.Contains(body, "Known Patterns") {
 		t.Error("body should NOT contain Known Patterns section when no patterns")
