@@ -1394,6 +1394,38 @@ func TestRecordDecision_AlreadyDecidedRemovesPendingAndLogsRaceLost(t *testing.T
 	}
 }
 
+// TestRecordDecision_ChangesRequestedErrNoRowsStaysPending is the GH-6926 pin:
+// a "request changes" for an unlinked request (sql.ErrNoRows) is refused and
+// the request stays pending — the entry is kept and the waiter is not
+// cancelled, so the card is still armed for an approve or a reject.
+func TestRecordDecision_ChangesRequestedErrNoRowsStaysPending(t *testing.T) {
+	m, logs := submitPendingForRecord(t, fmt.Errorf("update approval: %w", sql.ErrNoRows), "unlinked-rc-1")
+	handler := m.handlers[DefaultChannelName].(*mockHandler)
+
+	err := m.RecordDecisionWithReason(context.Background(), "unlinked-rc-1", DecisionChangesRequested, "carol", "rename the flag")
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected wrapped sql.ErrNoRows, got %v", err)
+	}
+	if n := len(m.GetPendingRequests()); n != 1 {
+		t.Fatalf("the request must stay pending after a refused request changes, got %d pending", n)
+	}
+
+	// The waiter must not be cancelled: give a wrong CancelFn time to show.
+	time.Sleep(200 * time.Millisecond)
+	handler.mu.Lock()
+	cancels := len(handler.cancelCalls)
+	handler.mu.Unlock()
+	if cancels != 0 {
+		t.Errorf("handler.CancelRequest called %d times, want 0: the card must stay armed", cancels)
+	}
+	if !strings.Contains(logs.String(), "keeping the request pending") {
+		t.Errorf("expected the keep-pending log line, got: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "waiter cleaned up") {
+		t.Errorf("the waiter must not be cleaned up, got: %s", logs.String())
+	}
+}
+
 // TestRecordDecision_ErrNoRowsCleansWaiter is the GH-5888 pin: sql.ErrNoRows
 // (an unlinked request: SetApprovalRequestID never landed) cleans the pending
 // entry and cancels the waiter like a lost race, instead of leaving it armed
