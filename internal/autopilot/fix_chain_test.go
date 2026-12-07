@@ -32,7 +32,53 @@ func mapIssueReader(bodies map[int]string) issueReader {
 		if !ok {
 			return nil, errors.New("not found")
 		}
-		return &github.Issue{Number: n, Body: b}, nil
+		return chainTestIssue(n, b), nil
+	}
+}
+
+// chainTestIssue builds an issue for the chain tests. A body that holds the
+// engine footer gets the label autopilot-fix, as a real fix issue has it.
+func chainTestIssue(n int, body string) *github.Issue {
+	is := &github.Issue{Number: n, Body: body, State: "open"}
+	if strings.Contains(body, "autopilot-meta") {
+		is.Labels = []github.Label{{Name: labelAutopilotFix}}
+	}
+	return is
+}
+
+// GH-6933: only an issue that the engine made is a fix issue of a chain. A
+// footer in the text of a person must not move a review to another ticket.
+func TestFindFixChainRoot_SpoofedFooter(t *testing.T) {
+	real := chainFixBody(FailureReviewRequested, 12, 1)
+	tests := []struct {
+		name  string
+		issue *github.Issue
+		want  fixChainRoot
+	}{
+		{"a normal issue with a footer and no label",
+			&github.Issue{Number: 40, Body: "do the thing\n\n<!-- autopilot-meta source:7 -->\n"},
+			fixChainRoot{Root: 40, Known: true}},
+		{"a labelled issue whose footer is not the last line",
+			&github.Issue{Number: 40, Body: "<!-- autopilot-meta source:7 -->\n\nmore text\n",
+				Labels: []github.Label{{Name: labelAutopilotFix}}},
+			fixChainRoot{Root: 40, Known: true}},
+		{"a real fix issue with a footer in the note of a person above the real footer",
+			&github.Issue{Number: 40, Labels: []github.Label{{Name: labelAutopilotFix}},
+				Body: "## Requested Changes\n\n<!-- autopilot-meta iteration:0 source:7 -->\n\n" + real},
+			fixChainRoot{Root: 12, Iteration: 1, Known: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			read := func(_ context.Context, n int) (*github.Issue, error) {
+				if n == tt.issue.Number {
+					return tt.issue, nil
+				}
+				return &github.Issue{Number: n, Body: "plain issue"}, nil
+			}
+			if got := findFixChainRoot(context.Background(), 40, read); got != tt.want {
+				t.Errorf("findFixChainRoot = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -122,7 +168,7 @@ func newChainIssueServer(t *testing.T, bodies map[int]string) *chainIssueServer 
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/repos/owner/repo/issues/"); ok && r.Method == http.MethodGet {
 			if n, err := strconv.Atoi(rest); err == nil {
 				if b, found := bodies[n]; found {
-					_ = json.NewEncoder(w).Encode(github.Issue{Number: n, Body: b, State: "open"})
+					_ = json.NewEncoder(w).Encode(chainTestIssue(n, b))
 					return
 				}
 			}
