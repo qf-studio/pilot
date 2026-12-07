@@ -3798,6 +3798,22 @@
           "https://github.com/qf-studio/pilot/issues/6909",
           "https://github.com/qf-studio/pilot/issues/6914"
         ]
+      },
+      "TASK-673": {
+        "path": ".agent/tasks/TASK-673-firewall-probe-tests-no-flake.md",
+        "title": "The tests of the firewall probe do not fail by chance in CI",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "api",
+          "knowledge",
+          "testing",
+          "workflow",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6930"
+        ]
       }
     },
     "memories": {
@@ -15231,6 +15247,36 @@
       "from": "TASK-672",
       "to": "markers",
       "type": "implements"
+    },
+    {
+      "from": "TASK-673",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-673",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-673",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-673",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-673",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-673",
+      "to": "knowledge",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15432,7 +15478,8 @@
       "TASK-661",
       "TASK-662",
       "TASK-663",
-      "TASK-672"
+      "TASK-672",
+      "TASK-673"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15887,7 +15934,8 @@
       "TASK-669",
       "TASK-670",
       "TASK-671",
-      "TASK-672"
+      "TASK-672",
+      "TASK-673"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16223,7 +16271,8 @@
       "TASK-669",
       "TASK-670",
       "TASK-671",
-      "TASK-672"
+      "TASK-672",
+      "TASK-673"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16772,7 +16821,8 @@
       "TASK-663",
       "TASK-664",
       "TASK-666",
-      "TASK-670"
+      "TASK-670",
+      "TASK-673"
     ],
     "labels": [
       "mem-100",
@@ -17395,7 +17445,8 @@
       "TASK-669",
       "TASK-670",
       "TASK-671",
-      "TASK-672"
+      "TASK-672",
+      "TASK-673"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17562,7 +17613,8 @@
       "TASK-657",
       "TASK-661",
       "TASK-666",
-      "TASK-672"
+      "TASK-672",
+      "TASK-673"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18192,10 +18244,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-04T11:11:44.531710+00:00",
+  "last_updated": "2026-12-07T11:28:30.939850+00:00",
   "stats": {
-    "total_nodes": 886,
-    "total_edges": 966,
+    "total_nodes": 887,
+    "total_edges": 972,
     "memory_count": 491
   },
   "metadata": {
