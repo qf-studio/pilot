@@ -306,7 +306,7 @@ func TestPlaneLink_SpawnSeamsRecordLink(t *testing.T) {
 				reviews := []*github.PullRequestReview{
 					{ID: 1, User: github.User{Login: "alice"}, Body: "Fix this", State: "CHANGES_REQUESTED"},
 				}
-				return c.spawnReviewIssue(context.Background(), pr, reviews, nil, 0)
+				return c.spawnReviewIssue(context.Background(), pr, reviews, nil, 0, nil)
 			},
 		},
 	}

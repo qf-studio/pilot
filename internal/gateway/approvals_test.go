@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1047,5 +1048,233 @@ func TestHandleApprovalDecision_RejectReasonReachesPRState(t *testing.T) {
 	}
 	if pr.ApprovalDecisionReason != "touches the billing path" {
 		t.Errorf("ApprovalDecisionReason = %q, want the reason from the POST body", pr.ApprovalDecisionReason)
+	}
+}
+
+// --- request_changes (GH-6926) ---------------------------------------------
+
+// fakeReasonedRecorder is fakeDecisionRecorder plus the reasoned entry point
+// the handler needs for request_changes.
+type fakeReasonedRecorder struct {
+	fakeDecisionRecorder
+	reasons []string
+}
+
+func (f *fakeReasonedRecorder) RecordDecisionWithReason(ctx context.Context, requestID string, decision approval.Decision, by string, reason string) error {
+	f.reasons = append(f.reasons, reason)
+	return f.RecordDecision(ctx, requestID, decision, by)
+}
+
+func pendingStore(reqID string, meta map[string]interface{}) *mockDashboardStore {
+	now := time.Now()
+	return &mockDashboardStore{
+		pendingApprovals: []*memory.PendingApproval{
+			{ID: reqID, TaskID: "GH-" + reqID, CreatedAt: now, ExpiresAt: now.Add(time.Hour), Metadata: meta},
+		},
+	}
+}
+
+func postDecision(t *testing.T, s *Server, reqID string, body []byte) *testResponseRecorder {
+	t.Helper()
+	req := httpTestRequestWithPathValue(t, http.MethodPost, "/api/v1/approvals/"+reqID+"/decision",
+		bytes.NewBuffer(body), "requestId", reqID)
+	w := newTestResponseRecorder()
+	s.handleApprovalDecision(w, req)
+	return w
+}
+
+func decisionJSON(t *testing.T, decision, by, reason string) []byte {
+	t.Helper()
+	b, err := json.Marshal(decisionRequestBody{Decision: decision, By: by, Reason: reason})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return b
+}
+
+func TestHandleApprovalDecision_RequestChanges_RecordsReasonAndDeletesPending(t *testing.T) {
+	store := pendingStore("req-rc", nil)
+	rec := &fakeReasonedRecorder{}
+	s := decisionServer(store, rec)
+
+	w := postDecision(t, s, "req-rc", decisionJSON(t, "request_changes", "alice", "  rename the flag to --dry-run  "))
+	if w.status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", w.status, w.body.String())
+	}
+	if len(rec.calls) != 1 || rec.calls[0].decision != approval.DecisionChangesRequested || rec.calls[0].by != "alice" {
+		t.Fatalf("recorder calls = %+v, want one changes_requested by alice", rec.calls)
+	}
+	if len(rec.reasons) != 1 || rec.reasons[0] != "rename the flag to --dry-run" {
+		t.Errorf("reasons = %q, want the trimmed reason through RecordDecisionWithReason", rec.reasons)
+	}
+	if len(store.deletedApprovalIDs) != 1 || store.deletedApprovalIDs[0] != "req-rc" {
+		t.Errorf("DeletePendingApproval calls = %v, want [req-rc]", store.deletedApprovalIDs)
+	}
+	var resp decisionResponseBody
+	if err := json.Unmarshal(w.body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Decision != "request_changes" || resp.By != "alice" || resp.RequestID != "req-rc" {
+		t.Errorf("response = %+v, want request_changes echoed", resp)
+	}
+}
+
+func TestHandleApprovalDecision_ReasonLimits(t *testing.T) {
+	tests := []struct {
+		name     string
+		decision string
+		reason   string
+		want     int
+	}{
+		{"request_changes without reason", "request_changes", "", http.StatusBadRequest},
+		{"request_changes with blank reason", "request_changes", "   \n\t ", http.StatusBadRequest},
+		{"request_changes 8000 bytes", "request_changes", strings.Repeat("a", 8000), http.StatusOK},
+		{"request_changes 8192 bytes", "request_changes", strings.Repeat("a", 8192), http.StatusOK},
+		{"request_changes 8193 bytes", "request_changes", strings.Repeat("a", 8193), http.StatusBadRequest},
+		{"approve 2049 bytes", "approve", strings.Repeat("a", 2049), http.StatusBadRequest},
+		{"reject 2049 bytes", "reject", strings.Repeat("a", 2049), http.StatusBadRequest},
+		{"reject 2048 bytes", "reject", strings.Repeat("a", 2048), http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := pendingStore("req-len", nil)
+			rec := &fakeReasonedRecorder{}
+			s := decisionServer(store, rec)
+
+			w := postDecision(t, s, "req-len", decisionJSON(t, tt.decision, "alice", tt.reason))
+			if w.status != tt.want {
+				t.Fatalf("status = %d, want %d (body=%s)", w.status, tt.want, w.body.String())
+			}
+			if tt.want != http.StatusOK && len(rec.calls) != 0 {
+				t.Errorf("recorder called on a refused body: %+v", rec.calls)
+			}
+		})
+	}
+}
+
+func TestHandleApprovalDecision_UnknownDecisionNamesThreeValues(t *testing.T) {
+	s := decisionServer(pendingStore("req-x", nil), &fakeReasonedRecorder{})
+	w := postDecision(t, s, "req-x", decisionJSON(t, "maybe", "alice", ""))
+	if w.status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.status)
+	}
+	for _, v := range []string{`"approve"`, `"reject"`, `"request_changes"`} {
+		if !strings.Contains(w.body.String(), v) {
+			t.Errorf("400 text %q does not name %s", w.body.String(), v)
+		}
+	}
+}
+
+func TestHandleApprovalDecision_RequestChanges_DecisionKind400(t *testing.T) {
+	store := pendingStore("req-kind", map[string]interface{}{approval.MetaKind: approval.KindDecision})
+	rec := &fakeReasonedRecorder{}
+	s := decisionServer(store, rec)
+
+	w := postDecision(t, s, "req-kind", decisionJSON(t, "request_changes", "alice", "do it differently"))
+	if w.status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body=%s)", w.status, w.body.String())
+	}
+	if len(rec.calls) != 0 || len(store.deletedApprovalIDs) != 0 {
+		t.Errorf("calls=%+v deleted=%v, want nothing recorded or deleted", rec.calls, store.deletedApprovalIDs)
+	}
+}
+
+func TestHandleApprovalDecision_RequestChanges_RecorderWithoutReason503(t *testing.T) {
+	store := pendingStore("req-plain", nil)
+	rec := &fakeDecisionRecorder{}
+	s := decisionServer(store, rec)
+
+	w := postDecision(t, s, "req-plain", decisionJSON(t, "request_changes", "alice", "add a test"))
+	if w.status != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body=%s)", w.status, w.body.String())
+	}
+	if len(rec.calls) != 0 || len(store.deletedApprovalIDs) != 0 {
+		t.Errorf("calls=%+v deleted=%v, want nothing recorded or deleted", rec.calls, store.deletedApprovalIDs)
+	}
+}
+
+func TestHandleApprovalDecision_RequestChanges_Conflicts(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		wantCode string
+	}{
+		{"iteration limit", fmt.Errorf("record decision: %w", approval.ErrChangesLimitReached), "changes_limit_reached"},
+		{"no execution row", fmt.Errorf("record decision: %w", sql.ErrNoRows), "changes_not_possible"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := pendingStore("req-409", nil)
+			rec := &fakeReasonedRecorder{fakeDecisionRecorder: fakeDecisionRecorder{err: tt.err}}
+			s := decisionServer(store, rec)
+
+			w := postDecision(t, s, "req-409", decisionJSON(t, "request_changes", "alice", "split the migration"))
+			if w.status != http.StatusConflict {
+				t.Fatalf("status = %d, want 409 (body=%s)", w.status, w.body.String())
+			}
+			var body decisionErrorBody
+			if err := json.Unmarshal(w.body.Bytes(), &body); err != nil {
+				t.Fatalf("409 body is not JSON: %v (%s)", err, w.body.String())
+			}
+			if body.Code != tt.wantCode || body.Message == "" {
+				t.Errorf("409 body = %+v, want code %s with a message", body, tt.wantCode)
+			}
+			if len(store.deletedApprovalIDs) != 0 {
+				t.Errorf("DeletePendingApproval calls = %v, want none: the request stays pending", store.deletedApprovalIDs)
+			}
+		})
+	}
+}
+
+// The whole route (handler → Manager → MultiControllerStateWriter →
+// Controller): the text lands on the PR state, the pending row goes, and no
+// learning is written from it.
+func TestHandleApprovalDecision_RequestChangesReachesPRStateWithoutLearning(t *testing.T) {
+	f, c := newReasonRoutingFixture(t, "req-rc-route")
+	pr, ok := c.GetPRState(91)
+	if !ok {
+		t.Fatal("PR 91 is not tracked by the controller")
+	}
+	pr.BranchName = "pilot/GH-90"
+
+	w := f.decide(t, "req-rc-route", `{"decision":"request_changes","by":"bob","reason":"keep the old flag as an alias"}`)
+	if w.status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", w.status, w.body.String())
+	}
+	if pr.ApprovalDecision != string(approval.DecisionChangesRequested) || pr.ApprovalDecisionBy != "bob" ||
+		pr.ApprovalDecisionReason != "keep the old flag as an alias" {
+		t.Errorf("PR state = %q/%q/%q, want changes_requested/bob/the text",
+			pr.ApprovalDecision, pr.ApprovalDecisionBy, pr.ApprovalDecisionReason)
+	}
+	if got := f.listed(t); len(got) != 0 {
+		t.Errorf("listed after decision = %+v, want none", got)
+	}
+	learnings, err := f.ks.QueryBySource(memory.MemoryTypeLearning, memory.SourceConsoleReview, "console-proj", 10)
+	if err != nil {
+		t.Fatalf("QueryBySource: %v", err)
+	}
+	if len(learnings) != 0 {
+		t.Errorf("learnings = %d, want none from a request_changes text", len(learnings))
+	}
+}
+
+// A request that no controller tracks cannot take a fix run: 409
+// changes_not_possible, and the request stays listed.
+func TestHandleApprovalDecision_RequestChangesUntrackedPR409(t *testing.T) {
+	f, _ := newReasonRoutingFixture(t, "req-rc-tracked")
+	f.submit(t, "req-rc-untracked")
+
+	w := f.decide(t, "req-rc-untracked", `{"decision":"request_changes","by":"bob","reason":"anything"}`)
+	if w.status != http.StatusConflict || !strings.Contains(w.body.String(), "changes_not_possible") {
+		t.Fatalf("status = %d body=%s, want 409 changes_not_possible", w.status, w.body.String())
+	}
+	listed := false
+	for _, a := range f.listed(t) {
+		if a.RequestID == "req-rc-untracked" {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Error("untracked request is no longer pending after the refused request_changes")
 	}
 }

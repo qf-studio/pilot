@@ -642,6 +642,18 @@ func (m *Manager) RecordDecisionWithReason(ctx context.Context, requestID string
 	// an unlinked request (no row to update) means the waiter can be dropped.
 	// Any other writer error is a persistence failure — keep the pending entry
 	// (and its waiter) so the decision can be retried.
+	//
+	// GH-6926: a "request changes" with no row is refused, not resolved: the
+	// pull request is not tracked, so no fix run can start. The request stays
+	// pending (entry, waiter and card), so a person can still approve or
+	// reject it.
+	if writerErr != nil && errors.Is(writerErr, sql.ErrNoRows) && decision == DecisionChangesRequested {
+		m.log.Warn("request changes refused for an unlinked request — keeping the request pending",
+			slog.String("request_id", requestID),
+			slog.String("by", by),
+			slog.Any("error", writerErr))
+		return writerErr
+	}
 	if writerErr != nil &&
 		!errors.Is(writerErr, memory.ErrApprovalAlreadyDecided) &&
 		!errors.Is(writerErr, sql.ErrNoRows) {
