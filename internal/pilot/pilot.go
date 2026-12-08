@@ -1501,7 +1501,6 @@ func (p *Pilot) handleAsanaTask(ctx context.Context, task *asana.Task) error {
 	return p.orchestrator.ProcessAsanaTicket(ctx, taskInfo, projectPath)
 }
 
-// handlePlaneWorkItem handles a new Plane work item (GH-2044)
 // planeLabelResolver returns a label resolver backed by the SDK Plane client
 // (the same client the poller uses for the label list), or nil when the
 // adapter has no API key. Label names match case-insensitively, as in the poller.
@@ -1525,14 +1524,60 @@ func planeLabelResolver(cfg *plane.Config) plane.LabelResolver {
 	}
 }
 
+// handlePlaneWorkItem handles a new Plane work item (GH-2044)
 func (p *Pilot) handlePlaneWorkItem(ctx context.Context, item *plane.WebhookWorkItemData) error {
 	logging.WithComponent("pilot").Info("Received Plane work item",
 		slog.String("id", item.ID),
 		slog.String("name", item.Name))
 
-	projectPath := p.defaultProjectPath()
+	projectPath := planeWorkItemProjectPath(p.config, item)
 
 	return p.orchestrator.ProcessPlaneTicket(ctx, item, projectPath)
+}
+
+// planeWorkItemProjectPath returns the path of the project entry whose
+// plane.project_id is the Plane project of the webhook work item, else the
+// path of the first project (GH-6945). The rule and the log lines are those
+// of resolvePlaneProjectPath on the poll path.
+func planeWorkItemProjectPath(cfg *config.Config, item *plane.WebhookWorkItemData) string {
+	if cfg == nil || item == nil {
+		return ""
+	}
+	log := logging.WithComponent("plane")
+
+	if proj := cfg.GetProjectByPlaneID(item.ProjectID); proj != nil && proj.Path != "" {
+		log.Info("Plane work item routed to project",
+			slog.String("work_item", item.ID),
+			slog.String("plane_project_id", item.ProjectID),
+			slog.String("project", proj.Name),
+		)
+		return proj.Path
+	}
+
+	defaultPath, projectName := "", ""
+	hasPairing := false
+	for i, proj := range cfg.Projects {
+		if proj == nil {
+			continue
+		}
+		if i == 0 {
+			defaultPath, projectName = proj.Path, proj.Name
+		}
+		if proj.Plane != nil {
+			hasPairing = true
+		}
+	}
+	attrs := []any{
+		slog.String("work_item", item.ID),
+		slog.String("plane_project_id", item.ProjectID),
+		slog.String("project", projectName),
+	}
+	if hasPairing {
+		log.Warn("No project entry has this plane.project_id; using the default project", attrs...)
+		return defaultPath
+	}
+	log.Info("Plane work item routed to the default project", attrs...)
+	return defaultPath
 }
 
 // defaultProjectPath returns the first configured project path
