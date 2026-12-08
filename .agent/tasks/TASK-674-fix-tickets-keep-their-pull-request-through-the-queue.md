@@ -1,6 +1,6 @@
 # TASK-674: A fix ticket keeps its pull request through the queue — and a push that fails the same way three times stops
 
-**Status**: 🚀 **12-08 17:30Z: four tickets dispatched: the row stores the two fix fields ([#6959](https://github.com/qf-studio/pilot/issues/6959)), the queue keeps them ([#6960](https://github.com/qf-studio/pilot/issues/6960), after the first), three identical `infra` failures stop a ticket ([#6961](https://github.com/qf-studio/pilot/issues/6961)), the firewall probe tests ([#6962](https://github.com/qf-studio/pilot/issues/6962)).** Written after two failures of the day (see Context).
+**Status**: 🚀 **12-08 18:12Z: the storage ticket has its pull request (#6959 → PR#6965, open, CI); the queue ticket #6960 STARTED BESIDE IT at 18:09Z although its text names #6959 as needed first (the two change different directories, and the run of #6959 had ended) — read its pull request with care: it must not add the columns a second time. The six kept workspaces of ticket 6954 are removed (18:10Z, founder word "remove").** Before: 12-08 17:30Z: four tickets dispatched: the row stores the two fix fields ([#6959](https://github.com/qf-studio/pilot/issues/6959)), the queue keeps them ([#6960](https://github.com/qf-studio/pilot/issues/6960), after the first), three identical `infra` failures stop a ticket ([#6961](https://github.com/qf-studio/pilot/issues/6961)), the firewall probe tests ([#6962](https://github.com/qf-studio/pilot/issues/6962)).** Written after two failures of the day (see Context).
 **Created**: 2026-12-08
 **Assignee**: Navigator session (research and box reads), then Pilot
 
@@ -48,10 +48,11 @@
 - [ ] 4. The firewall probe tests warm the mock sudo script and use a limit that a loaded runner can meet (#6962)
 
 ### Side tracks
-- [ ] The kept agent workspaces of ticket 6954 on the box (five or six; each holds two commits that were not pushed; ticket 6958 replaces the work): removal on the founder's word (operator)
+- [x] The kept agent workspaces of ticket 6954 on the box — six removed 12-08 18:10Z on the founder's word (exact names, no live process, no active run of the ticket)
+- [ ] A ticket that names an open pull request of a different directory as needed first still starts beside it (seen 12-08 18:09Z, #6960 beside PR#6965): read the dependency rule of the poller, then decide on a ticket
 
 ### Waits for you
-- [ ] The word to remove the kept workspaces of ticket 6954
+- [x] The word to remove the kept workspaces of ticket 6954 (given 12-08: "remove")
 
 ---
 
