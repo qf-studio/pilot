@@ -135,3 +135,80 @@ func TestExecutionFixFrom_LegacyDatabase(t *testing.T) {
 		}
 	}
 }
+
+// mutation pin: the from_pr / fix_from_sha ALTER TABLE lines are forward-only and a re-open skips them on "duplicate column" -> this test fails
+// TestExecutionFixFrom_ReopenKeepsColumns pins GH-6967: the GH-6959 migration
+// has no down path, so a second open of the same database runs both ALTER
+// lines again; that must not fail, and the stored values must survive it.
+func TestExecutionFixFrom_ReopenKeepsColumns(t *testing.T) {
+	dir := t.TempDir()
+
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	exec := &Execution{ID: "x-1", TaskID: "GH-6954", ProjectPath: "/p", Status: "queued",
+		CreatedAt: time.Now(), FromPR: 6953, FixFromSHA: fixFromSHA}
+	if err := store.SaveExecution(exec); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore on migrated db: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+
+	got, err := reopened.GetExecution(exec.ID)
+	if err != nil {
+		t.Fatalf("GetExecution(%s): %v", exec.ID, err)
+	}
+	if got.FromPR != 6953 || got.FixFromSHA != fixFromSHA {
+		t.Errorf("(FromPR %d, FixFromSHA %q), want (6953, %q)", got.FromPR, got.FixFromSHA, fixFromSHA)
+	}
+}
+
+// mutation pin: GetQueuedTasks reads from_pr and fix_from_sha -> this test fails
+// TestGetQueuedTasks_FixFrom pins GH-6967: GetQueuedTasks fills an Execution,
+// so it reads both columns like the other readers; a plain task reads 0 and "".
+func TestGetQueuedTasks_FixFrom(t *testing.T) {
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+
+	want := map[string]struct {
+		fromPR     int
+		fixFromSHA string
+	}{
+		"fix-1":   {6953, fixFromSHA},
+		"plain-1": {0, ""},
+	}
+	base := time.Now()
+	for i, id := range []string{"fix-1", "plain-1"} {
+		w := want[id]
+		exec := &Execution{ID: id, TaskID: "GH-" + id, ProjectPath: "/p", Status: "queued",
+			CreatedAt: base.Add(time.Duration(i) * time.Second), FromPR: w.fromPR, FixFromSHA: w.fixFromSHA}
+		if err := store.SaveExecution(exec); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", id, err)
+		}
+	}
+
+	got, err := store.GetQueuedTasks(10)
+	if err != nil {
+		t.Fatalf("GetQueuedTasks: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("GetQueuedTasks: got %d rows, want %d", len(got), len(want))
+	}
+	for _, e := range got {
+		w, ok := want[e.ID]
+		if !ok {
+			t.Fatalf("GetQueuedTasks: unexpected row %s", e.ID)
+		}
+		if e.FromPR != w.fromPR || e.FixFromSHA != w.fixFromSHA {
+			t.Errorf("%s: (FromPR %d, FixFromSHA %q), want (%d, %q)", e.ID, e.FromPR, e.FixFromSHA, w.fromPR, w.fixFromSHA)
+		}
+	}
+}

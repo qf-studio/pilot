@@ -220,6 +220,9 @@ func (s *Store) migrate() error {
 		// GH-6959: the pull request and its head commit an autopilot fix ticket
 		// names in its footer. The worker rebuilds its Task from this row, so the
 		// handler-set Task.FromPR and Task.FixFromSHA have to ride on it.
+		// Forward-only like continue_branch_sha above (GH-6233): there is no
+		// down path, a re-open skips both lines on "duplicate column" below and
+		// keeps the stored values, and an older binary ignores the two columns.
 		`ALTER TABLE executions ADD COLUMN from_pr INTEGER`,
 		`ALTER TABLE executions ADD COLUMN fix_from_sha TEXT`,
 		`CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status)`,
@@ -3086,9 +3089,11 @@ type BriefMetricsData struct {
 
 // GetQueuedTasks returns tasks with status "queued" or "pending" waiting to be executed.
 // Results are ordered by creation time ascending (oldest first) up to the specified limit.
+// GH-6967: like every select that fills an Execution, it reads from_pr and fix_from_sha.
 func (s *Store) GetQueuedTasks(limit int) ([]*Execution, error) {
 	rows, err := s.db.Query(`
-		SELECT id, task_id, project_path, status, output, error, duration_ms, pr_url, commit_sha, created_at, completed_at
+		SELECT id, task_id, project_path, status, output, error, duration_ms, pr_url, commit_sha, created_at, completed_at,
+			COALESCE(from_pr, 0), COALESCE(fix_from_sha, '')
 		FROM executions
 		WHERE status = 'queued' OR status = 'pending'
 		ORDER BY created_at ASC
@@ -3103,7 +3108,8 @@ func (s *Store) GetQueuedTasks(limit int) ([]*Execution, error) {
 	for rows.Next() {
 		var exec Execution
 		var completedAt sql.NullTime
-		if err := rows.Scan(&exec.ID, &exec.TaskID, &exec.ProjectPath, &exec.Status, &exec.Output, &exec.Error, &exec.DurationMs, &exec.PRUrl, &exec.CommitSHA, &exec.CreatedAt, &completedAt); err != nil {
+		if err := rows.Scan(&exec.ID, &exec.TaskID, &exec.ProjectPath, &exec.Status, &exec.Output, &exec.Error, &exec.DurationMs, &exec.PRUrl, &exec.CommitSHA, &exec.CreatedAt, &completedAt,
+			&exec.FromPR, &exec.FixFromSHA); err != nil {
 			return nil, err
 		}
 		if completedAt.Valid {
