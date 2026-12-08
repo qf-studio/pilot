@@ -3858,6 +3858,21 @@
           "https://github.com/qf-studio/pilot/issues/6972",
           "https://github.com/qf-studio/pilot/issues/6973"
         ]
+      },
+      "TASK-676": {
+        "path": ".agent/tasks/TASK-676-size-floor-leaves-out-test-files-of-other-languages.md",
+        "title": "The size floor gate leaves out test files of other languages \u2014 spec files, test files and the directory `__tests__` count as tests, as Go test files do",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "testing",
+          "frontend",
+          "deployment",
+          "api"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6975"
+        ]
       }
     },
     "memories": {
@@ -15376,6 +15391,31 @@
       "from": "TASK-675",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-676",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-676",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-676",
+      "to": "frontend",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-676",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-676",
+      "to": "deployment",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15580,7 +15620,8 @@
       "TASK-672",
       "TASK-673",
       "TASK-674",
-      "TASK-675"
+      "TASK-675",
+      "TASK-676"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16038,7 +16079,8 @@
       "TASK-672",
       "TASK-673",
       "TASK-674",
-      "TASK-675"
+      "TASK-675",
+      "TASK-676"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16378,7 +16420,8 @@
       "TASK-672",
       "TASK-673",
       "TASK-674",
-      "TASK-675"
+      "TASK-675",
+      "TASK-676"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16646,7 +16689,8 @@
       "TASK-643",
       "TASK-647",
       "TASK-649",
-      "TASK-651"
+      "TASK-651",
+      "TASK-676"
     ],
     "gateway": [
       "TASK-01",
@@ -17556,7 +17600,8 @@
       "TASK-672",
       "TASK-673",
       "TASK-674",
-      "TASK-675"
+      "TASK-675",
+      "TASK-676"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18354,10 +18399,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-08T23:06:44.847796+00:00",
+  "last_updated": "2026-12-08T23:14:01.968325+00:00",
   "stats": {
-    "total_nodes": 889,
-    "total_edges": 983,
+    "total_nodes": 890,
+    "total_edges": 988,
     "memory_count": 491
   },
   "metadata": {
