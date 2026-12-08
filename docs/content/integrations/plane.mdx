@@ -122,11 +122,10 @@ projects:
       project_id: "project-uuid-2"
 ```
 
-- For each work item, the poller takes the project entry whose `plane.project_id` is the Plane project of the work item. The branch, the base branch and the pull request follow that project.
+- For each work item, Pilot takes the project entry whose `plane.project_id` is the Plane project of the work item. The poll path and the webhook path pick the project by the same rule. The branch, the base branch and the pull request follow that project.
 - A work item whose Plane project matches no entry goes to the default project. When at least one entry has a `plane` block, the log line for that task is a warning.
 - Two entries with the same `plane.project_id`, or a `plane` block with an empty `project_id`, make the config fail to load; the error names the entries.
 - Each Plane project still has to be listed in `adapters.plane.project_ids` to be polled.
-- Only the polling path routes by Plane project. The webhook path sends every work item to the default project.
 
 ## Webhook Mode
 
