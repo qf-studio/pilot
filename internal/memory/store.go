@@ -217,6 +217,11 @@ func (s *Store) migrate() error {
 		// worktree is cut from it. The worker rebuilds its Task from this row, so
 		// the dispatcher-set Task.ContinueBranchSHA has to ride on it.
 		`ALTER TABLE executions ADD COLUMN continue_branch_sha TEXT`,
+		// GH-6959: the pull request and its head commit an autopilot fix ticket
+		// names in its footer. The worker rebuilds its Task from this row, so the
+		// handler-set Task.FromPR and Task.FixFromSHA have to ride on it.
+		`ALTER TABLE executions ADD COLUMN from_pr INTEGER`,
+		`ALTER TABLE executions ADD COLUMN fix_from_sha TEXT`,
 		`CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_patterns_project ON patterns(project_path)`,
 		// Cross-project pattern indexes
@@ -782,10 +787,17 @@ type Execution struct {
 	// the dispatcher admits the re-armed issue so the worker's rebuilt task
 	// continues that branch. Empty for every other task. GH-6233.
 	ContinueBranchSHA string
-	FilesChanged      int
-	LinesAdded        int
-	LinesRemoved      int
-	ModelName         string
+	// FromPR is the pull request an autopilot fix ticket names in its footer,
+	// so the worker's rebuilt task fixes that pull request. 0 for every other
+	// task. GH-6959.
+	FromPR int
+	// FixFromSHA is the head commit of FromPR the fix ticket names, so the
+	// worker's rebuilt task starts from it. Empty for every other task. GH-6959.
+	FixFromSHA   string
+	FilesChanged int
+	LinesAdded   int
+	LinesRemoved int
+	ModelName    string
 	// GH-2807: effort and complexity for cost-by-tier observability
 	EffortLevel     string `json:"effort_level,omitempty"`
 	ComplexityLevel string `json:"complexity_level,omitempty"`
@@ -860,15 +872,17 @@ func (s *Store) SaveExecution(exec *Execution) error {
 				task_title, task_description, task_branch, task_base_branch, task_create_pr, task_verbose,
 				task_source_adapter, task_source_issue_id, task_labels,
 				approval_request_id, effort_level, complexity_level, is_canary,
-				key_source, reported_cost_usd, billing_mode, continue_branch_sha)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				key_source, reported_cost_usd, billing_mode, continue_branch_sha,
+				from_pr, fix_from_sha)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, exec.ID, exec.TaskID, exec.ProjectPath, exec.Status, output, execError, exec.DurationMs, exec.PRUrl, exec.CommitSHA, createdAt, completedAt,
 			exec.TokensInput, exec.TokensOutput, exec.TokensTotal, exec.TokensCacheRead, exec.TokensCacheWrite,
 			exec.EstimatedCostUSD, exec.FilesChanged, exec.LinesAdded, exec.LinesRemoved, exec.ModelName,
 			exec.TaskTitle, exec.TaskDescription, exec.TaskBranch, exec.TaskBaseBranch, exec.TaskCreatePR, exec.TaskVerbose,
 			exec.TaskSourceAdapter, exec.TaskSourceIssueID, labelsJSON,
 			exec.ApprovalRequestID, exec.EffortLevel, exec.ComplexityLevel, exec.IsCanary,
-			NormalizeKeySource(exec.KeySource), exec.ReportedCostUSD, NormalizeBillingMode(exec.BillingMode), exec.ContinueBranchSHA)
+			NormalizeKeySource(exec.KeySource), exec.ReportedCostUSD, NormalizeBillingMode(exec.BillingMode), exec.ContinueBranchSHA,
+			exec.FromPR, exec.FixFromSHA)
 		return err
 	})
 }
@@ -919,7 +933,8 @@ const executionDetailColumns = `
 	COALESCE(is_canary, 0),
 	COALESCE(NULLIF(key_source, ''), 'unknown'), reported_cost_usd, branch_pushed,
 	COALESCE(inherited_head, ''), COALESCE(NULLIF(billing_mode, ''), 'unknown'),
-	COALESCE(continue_branch_sha, '')`
+	COALESCE(continue_branch_sha, ''),
+	COALESCE(from_pr, 0), COALESCE(fix_from_sha, '')`
 
 // rowScanner abstracts *sql.Row and *sql.Rows so scanExecutionDetail serves both
 // a single QueryRow result and a Query loop (used by ListExecutionsForTask).
@@ -943,7 +958,8 @@ func scanExecutionDetail(row rowScanner) (*Execution, error) {
 		&exec.TaskSourceAdapter, &exec.TaskSourceIssueID, &labelsJSON,
 		&exec.ApprovalRequestID, &exec.ApprovalDecision, &approvalDecisionAt, &exec.ApprovalDecisionBy,
 		&exec.EffortLevel, &exec.ComplexityLevel, &exec.IsCanary,
-		&exec.KeySource, &reportedCost, &branchPushed, &exec.InheritedHead, &exec.BillingMode, &exec.ContinueBranchSHA)
+		&exec.KeySource, &reportedCost, &branchPushed, &exec.InheritedHead, &exec.BillingMode, &exec.ContinueBranchSHA,
+		&exec.FromPR, &exec.FixFromSHA)
 	if err != nil {
 		return nil, err
 	}
@@ -3107,6 +3123,7 @@ func (s *Store) GetQueuedTasks(limit int) ([]*Execution, error) {
 // so every column that Begin persists for the runner must be selected here.
 // continue_branch_sha and inherited_head were missing, so a task that waited in
 // the queue lost its pre-PR hold continuation and was cut from the default branch.
+// GH-6959: from_pr and fix_from_sha of a fix ticket ride the same way.
 func (s *Store) GetQueuedTasksForProject(projectPath string, limit int) ([]*Execution, error) {
 	rows, err := s.db.Query(`
 		SELECT id, task_id, project_path, status, output, error, duration_ms, pr_url, commit_sha, created_at, completed_at,
@@ -3114,7 +3131,8 @@ func (s *Store) GetQueuedTasksForProject(projectPath string, limit int) ([]*Exec
 			COALESCE(task_base_branch, ''), COALESCE(task_create_pr, 0), COALESCE(task_verbose, 0),
 			COALESCE(task_source_adapter, ''), COALESCE(task_source_issue_id, ''),
 			COALESCE(task_labels, ''), COALESCE(is_canary, 0),
-			COALESCE(inherited_head, ''), COALESCE(continue_branch_sha, '')
+			COALESCE(inherited_head, ''), COALESCE(continue_branch_sha, ''),
+			COALESCE(from_pr, 0), COALESCE(fix_from_sha, '')
 		FROM executions
 		WHERE (status = 'queued' OR status = 'pending') AND project_path = ?
 		ORDER BY created_at ASC
@@ -3133,7 +3151,8 @@ func (s *Store) GetQueuedTasksForProject(projectPath string, limit int) ([]*Exec
 		if err := rows.Scan(&exec.ID, &exec.TaskID, &exec.ProjectPath, &exec.Status, &exec.Output, &exec.Error, &exec.DurationMs, &exec.PRUrl, &exec.CommitSHA, &exec.CreatedAt, &completedAt,
 			&exec.TaskTitle, &exec.TaskDescription, &exec.TaskBranch, &exec.TaskBaseBranch, &exec.TaskCreatePR, &exec.TaskVerbose,
 			&exec.TaskSourceAdapter, &exec.TaskSourceIssueID, &labelsJSON, &exec.IsCanary,
-			&exec.InheritedHead, &exec.ContinueBranchSHA); err != nil {
+			&exec.InheritedHead, &exec.ContinueBranchSHA,
+			&exec.FromPR, &exec.FixFromSHA); err != nil {
 			return nil, err
 		}
 		if completedAt.Valid {
