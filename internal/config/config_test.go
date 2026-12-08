@@ -86,8 +86,8 @@ func TestDefaultConfig(t *testing.T) {
 		if config.Orchestrator.Model != "claude-sonnet-5-5" {
 			t.Errorf("Orchestrator.Model = %q, want %q", config.Orchestrator.Model, "claude-sonnet-5-5")
 		}
-		if config.Orchestrator.MaxConcurrent != 2 {
-			t.Errorf("Orchestrator.MaxConcurrent = %d, want %d", config.Orchestrator.MaxConcurrent, 2)
+		if config.Orchestrator.MaxConcurrent != 3 {
+			t.Errorf("Orchestrator.MaxConcurrent = %d, want %d", config.Orchestrator.MaxConcurrent, 3)
 		}
 		if config.Orchestrator.DailyBrief == nil {
 			t.Fatal("Orchestrator.DailyBrief is nil")
