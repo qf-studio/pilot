@@ -382,7 +382,7 @@ type ProjectConfig struct {
 	Navigator     bool   `yaml:"navigator"`
 	DefaultBranch string `yaml:"default_branch"`
 	// MaxConcurrentRuns is the number of runs of this project at the same
-	// time (GH-6806). 0 means unset, which is 1; at most 2 — see
+	// time (GH-6806). 0 means unset, which is 1; at most 3 — see
 	// EffectiveMaxConcurrentRuns. Not the same as orchestrator.max_concurrent:
 	// that sizes the poller semaphore across all projects, this limits the
 	// runs of one project.
@@ -581,11 +581,12 @@ func (c *Config) validateProjectPlane() error {
 }
 
 // maxProjectConcurrentRuns is the upper bound of projects[].max_concurrent_runs
-// (GH-6806).
-const maxProjectConcurrentRuns = 2
+// (GH-6806). 3 since 2026-12-08 (GH-6941): the founder's call after a week
+// on a production host with 2 and no conflicting PR.
+const maxProjectConcurrentRuns = 3
 
 // validateProjectMaxConcurrentRuns checks every projects[].max_concurrent_runs
-// (GH-6806): 0 (unset), 1 and 2 pass; any other value is an error.
+// (GH-6806): 0 (unset), 1, 2 and 3 pass; any other value is an error.
 func (c *Config) validateProjectMaxConcurrentRuns() error {
 	for i, p := range c.Projects {
 		if p == nil {
@@ -598,7 +599,7 @@ func (c *Config) validateProjectMaxConcurrentRuns() error {
 		if name == "" {
 			name = fmt.Sprintf("#%d", i)
 		}
-		return fmt.Errorf("projects[%d] (%s): max_concurrent_runs must be 0 (unset), 1 or 2, got %d", i, name, p.MaxConcurrentRuns)
+		return fmt.Errorf("projects[%d] (%s): max_concurrent_runs must be 0 (unset), 1, 2 or 3, got %d", i, name, p.MaxConcurrentRuns)
 	}
 	return nil
 }
@@ -653,7 +654,7 @@ func (c *Config) FindProjectByPath(path string) *ProjectConfig {
 // EffectiveMaxConcurrentRuns returns the number of runs at the same time of
 // the project at projectPath (GH-6806): its max_concurrent_runs, or 1 when the
 // value is unset, the path matches no project, or the config is nil. A value
-// above 2 (a config that was not validated) gives 2 (GH-6824).
+// above 3 (a config that was not validated) gives 3 (GH-6824, GH-6941).
 func (c *Config) EffectiveMaxConcurrentRuns(projectPath string) int {
 	if c == nil {
 		return 1

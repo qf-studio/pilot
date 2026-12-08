@@ -8,7 +8,8 @@ import (
 )
 
 // TestConfig_Validate_ProjectMaxConcurrentRuns covers the GH-6806 range
-// check: 0 (unset), 1 and 2 pass; every other value names the project.
+// check: 0 (unset), 1, 2 and 3 pass (3 since GH-6941); every other value
+// names the project.
 func TestConfig_Validate_ProjectMaxConcurrentRuns(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -18,9 +19,10 @@ func TestConfig_Validate_ProjectMaxConcurrentRuns(t *testing.T) {
 		{name: "unset", runs: 0},
 		{name: "one", runs: 1},
 		{name: "two", runs: 2},
-		{name: "negative", runs: -1, errContains: []string{"projects[1] (api)", "max_concurrent_runs", "0 (unset), 1 or 2", "got -1"}},
-		{name: "three", runs: 3, errContains: []string{"projects[1] (api)", "max_concurrent_runs", "0 (unset), 1 or 2", "got 3"}},
-		{name: "five", runs: 5, errContains: []string{"projects[1] (api)", "max_concurrent_runs", "0 (unset), 1 or 2", "got 5"}},
+		{name: "three", runs: 3},
+		{name: "negative", runs: -1, errContains: []string{"projects[1] (api)", "max_concurrent_runs", "0 (unset), 1, 2 or 3", "got -1"}},
+		{name: "four", runs: 4, errContains: []string{"projects[1] (api)", "max_concurrent_runs", "0 (unset), 1, 2 or 3", "got 4"}},
+		{name: "five", runs: 5, errContains: []string{"projects[1] (api)", "max_concurrent_runs", "0 (unset), 1, 2 or 3", "got 5"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,12 +82,20 @@ func TestEffectiveMaxConcurrentRuns_Set(t *testing.T) {
 	}
 }
 
+// TestEffectiveMaxConcurrentRuns_Three pins GH-6941: the value 3 is used as is.
+func TestEffectiveMaxConcurrentRuns_Three(t *testing.T) {
+	cfg := planeProjectCfg(&ProjectConfig{Name: "api", Path: "/srv/api", MaxConcurrentRuns: 3})
+	if got := cfg.EffectiveMaxConcurrentRuns("/srv/api"); got != 3 {
+		t.Errorf("EffectiveMaxConcurrentRuns(3) = %d, want 3", got)
+	}
+}
+
 // TestEffectiveMaxConcurrentRuns_AboveMax covers a config that was not
-// validated (GH-6824): a value above 2 gives 2.
+// validated (GH-6824): a value above 3 gives 3 (GH-6941).
 func TestEffectiveMaxConcurrentRuns_AboveMax(t *testing.T) {
 	cfg := planeProjectCfg(&ProjectConfig{Name: "api", Path: "/srv/api", MaxConcurrentRuns: 7})
-	if got := cfg.EffectiveMaxConcurrentRuns("/srv/api"); got != 2 {
-		t.Errorf("EffectiveMaxConcurrentRuns(7) = %d, want 2", got)
+	if got := cfg.EffectiveMaxConcurrentRuns("/srv/api"); got != 3 {
+		t.Errorf("EffectiveMaxConcurrentRuns(7) = %d, want 3", got)
 	}
 }
 
