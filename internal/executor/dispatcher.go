@@ -3742,14 +3742,14 @@ type WorkerStatus struct {
 	// RunningTaskIDs holds the tasks the worker runs now, oldest first.
 	RunningTaskIDs []string
 	QueuedCount    int
-	// MaxRuns is the run limit of the worker, 1 or 2 (GH-6824).
+	// MaxRuns is the run limit of the worker, 1 to 3 (GH-6824, GH-6941).
 	MaxRuns int
 }
 
 // maxWorkerRuns is the upper bound of the run limit of a ProjectWorker; it
 // matches the bound config validation puts on projects[].max_concurrent_runs
-// (GH-6806, GH-6824).
-const maxWorkerRuns = 2
+// (GH-6806, GH-6824, GH-6941).
+const maxWorkerRuns = 3
 
 // clampRunLimit bounds n to 1..maxWorkerRuns, whatever the source returned.
 func clampRunLimit(n int) int {
@@ -3812,8 +3812,8 @@ func (s *runningSet) len() int {
 }
 
 // ProjectWorker processes tasks for a single project. With the run limit 1
-// (the default) one task runs at a time; with 2 a second task runs beside the
-// first when conflictsWithRunning allows it (GH-6835).
+// (the default) one task runs at a time; with 2 or 3 more tasks run beside
+// the first when conflictsWithRunning allows it (GH-6835, GH-6941).
 type ProjectWorker struct {
 	projectPath string
 	store       *memory.Store
@@ -3859,10 +3859,10 @@ type ProjectWorker struct {
 	// treating 0 as "escalate immediately."
 	basePresenceHoldMaxCycles int
 
-	// maxRuns is the number of runs of this project at the same time, 1 or 2
-	// (GH-6824, TASK-664). NewProjectWorker sets 1; ensureWorker sets the
-	// value of Dispatcher.maxRunsFn. Read through runLimit; processQueue
-	// starts a second run beside the first only with 2 (GH-6835).
+	// maxRuns is the number of runs of this project at the same time, 1 to 3
+	// (GH-6824, TASK-664, GH-6941). NewProjectWorker sets 1; ensureWorker sets
+	// the value of Dispatcher.maxRunsFn. Read through runLimit; processQueue
+	// starts runs beside the first only with a limit above 1 (GH-6835).
 	maxRuns int
 
 	// panickedRuns holds the execution IDs of runs startRun recovered from a
@@ -3969,8 +3969,8 @@ func (w *ProjectWorker) resolvedBasePresenceHoldMaxCycles() int {
 	return DefaultDispatcherConfig().BasePresenceHoldMaxCycles
 }
 
-// runLimit returns the number of runs of this project at the same time, 1 or
-// 2 (GH-6824).
+// runLimit returns the number of runs of this project at the same time, 1 to
+// 3 (GH-6824, GH-6941).
 func (w *ProjectWorker) runLimit() int {
 	return w.maxRuns
 }
@@ -4025,7 +4025,7 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 	// re-pick it at once with no backoff; the next poll retries it instead.
 	transitionFailed := make(map[string]struct{})
 
-	// GH-6835 (TASK-664): with the run limit 2, each run goes to its own
+	// GH-6835 (TASK-664): with a run limit above 1, each run goes to its own
 	// goroutine and reports its end over runEnds. inFlight (execution ID ->
 	// row) holds those runs; conflicted holds the rows left queued in this
 	// pass because they conflict with a run in flight. Only this goroutine
@@ -4536,12 +4536,19 @@ func (w *ProjectWorker) processQueue(ctx context.Context) {
 		// Emit progress callback for task started
 		w.runner.EmitProgress(exec.TaskID, "Running", 2, fmt.Sprintf("Worker started: %s", truncateForLog(exec.TaskTitle, 40)))
 
-		// GH-6835: with the limit 2 the run goes to its own goroutine and
+		// GH-6835: with a limit above 1 the run goes to its own goroutine and
 		// this loop goes on to the next pick.
 		if runLimit > 1 {
-			if len(inFlight) > 0 {
+			switch n := len(inFlight); {
+			case n == 1:
 				w.log.Info("Starting a second run beside a run in flight",
 					slog.String("task_id", exec.TaskID),
+					slog.Any("running_task_ids", inFlightTaskIDs(inFlight)))
+			case n > 1:
+				// GH-6941: the third run (limit 3).
+				w.log.Info("Starting a run beside runs in flight",
+					slog.String("task_id", exec.TaskID),
+					slog.Int("runs_in_flight", n),
 					slog.Any("running_task_ids", inFlightTaskIDs(inFlight)))
 			}
 			inFlight[exec.ID] = exec

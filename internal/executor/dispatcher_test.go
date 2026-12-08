@@ -8295,11 +8295,31 @@ func TestDispatcher_MaxRunsFromFn(t *testing.T) {
 
 func TestDispatcher_MaxRunsIsClamped(t *testing.T) {
 	values := map[string]int{"/tmp/gh6824-zero": 0, "/tmp/gh6824-neg": -3, "/tmp/gh6824-seven": 7}
-	want := map[string]int{"/tmp/gh6824-zero": 1, "/tmp/gh6824-neg": 1, "/tmp/gh6824-seven": 2}
+	want := map[string]int{"/tmp/gh6824-zero": 1, "/tmp/gh6824-neg": 1, "/tmp/gh6824-seven": 3}
 	got := maxRunsOf(t, func(p string) int { return values[p] }, "/tmp/gh6824-zero", "/tmp/gh6824-neg", "/tmp/gh6824-seven")
 	for p, w := range want {
 		if got[p] != w {
 			t.Errorf("runLimit(%s) with fn = %d: got %d, want %d", p, values[p], got[p], w)
+		}
+	}
+}
+
+// TestClampRunLimit pins the bounds of a run limit: 1..3 since GH-6941.
+func TestClampRunLimit(t *testing.T) {
+	tests := []struct {
+		in, want int
+	}{
+		{in: -3, want: 1},
+		{in: 0, want: 1},
+		{in: 1, want: 1},
+		{in: 2, want: 2},
+		{in: 3, want: 3},
+		{in: 4, want: 3},
+		{in: 7, want: 3},
+	}
+	for _, tt := range tests {
+		if got := clampRunLimit(tt.in); got != tt.want {
+			t.Errorf("clampRunLimit(%d) = %d, want %d", tt.in, got, tt.want)
 		}
 	}
 }
@@ -8391,8 +8411,9 @@ func (b *gatedBackend) noStart(t *testing.T, why string) {
 }
 
 // parallelQueue seeds one queued row per entry of rows (oldest first) and
-// returns a worker for their project with the given run limit (GH-6835).
-// Each row gets the execution ID "exec-<task ID>".
+// returns a worker for their project with the given run limit (GH-6835),
+// bounded by clampRunLimit as ensureWorker bounds it (GH-6941). Each row gets
+// the execution ID "exec-<task ID>".
 func parallelQueue(t *testing.T, limit int, backend Backend, rows ...*memory.Execution) (*ProjectWorker, *memory.Store) {
 	t.Helper()
 	store, cleanup := setupTestStore(t)
@@ -8421,7 +8442,7 @@ func parallelQueue(t *testing.T, limit int, backend Backend, rows ...*memory.Exe
 	runner.skipPreflightChecks = true
 	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
 	worker := NewProjectWorker(projectPath, store, runner, slog.Default())
-	worker.maxRuns = limit
+	worker.maxRuns = clampRunLimit(limit)
 	return worker, store
 }
 
@@ -8782,6 +8803,119 @@ func TestProcessQueue_TwoSlots_FreeRowBehindAConflictStarts(t *testing.T) {
 				assertExecStatus(t, store, "exec-"+id, "completed")
 			}
 		})
+	}
+}
+
+// TestProcessQueue_ThreeSlots_RunsThreeAtTheSameTime pins GH-6941: with the
+// limit 3 three rows that can run together are in progress at the same time.
+func TestProcessQueue_ThreeSlots_RunsThreeAtTheSameTime(t *testing.T) {
+	const a, b, c = "GH-9911", "GH-9912", "GH-9913"
+	backend := newGatedBackend(a, b, c)
+	worker, store := parallelQueue(t, 3, backend,
+		safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"), safeRunRow(c, "internal/gamma"))
+
+	done := startProcessQueue(worker)
+	got := []string{backend.waitStart(t), backend.waitStart(t), backend.waitStart(t)}
+	slices.Sort(got)
+	if want := []string{a, b, c}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls in progress = %v, want %v", got, want)
+	}
+	if running := worker.running.snapshot(); len(running) != 3 {
+		t.Errorf("running set = %v, want three IDs", running)
+	}
+	backend.open(a)
+	backend.open(b)
+	backend.open(c)
+	waitReturn(t, done)
+
+	if _, _, maxInFlight := backend.snapshot(); maxInFlight != 3 {
+		t.Errorf("max calls in progress = %d, want 3", maxInFlight)
+	}
+	for _, id := range []string{a, b, c} {
+		assertExecStatus(t, store, "exec-"+id, "completed")
+	}
+	if running := worker.running.snapshot(); len(running) != 0 {
+		t.Errorf("running set = %v after processQueue, want empty", running)
+	}
+}
+
+// TestProcessQueue_ThreeSlots_FourthRowWaitsForAFreeSlot pins GH-6941: four
+// rows that can run together never have more than three calls in progress,
+// the fourth starts when a slot is free, and each runs once.
+func TestProcessQueue_ThreeSlots_FourthRowWaitsForAFreeSlot(t *testing.T) {
+	const a, b, c, d = "GH-9921", "GH-9922", "GH-9923", "GH-9924"
+	backend := newGatedBackend(a, b, c, d)
+	worker, store := parallelQueue(t, 3, backend,
+		safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"),
+		safeRunRow(c, "internal/gamma"), safeRunRow(d, "internal/delta"))
+
+	done := startProcessQueue(worker)
+	first := []string{backend.waitStart(t), backend.waitStart(t), backend.waitStart(t)}
+	slices.Sort(first)
+	if want := []string{a, b, c}; !reflect.DeepEqual(first, want) {
+		t.Fatalf("first three calls = %v, want %v", first, want)
+	}
+	backend.noStart(t, "all three slots are taken")
+	assertExecStatus(t, store, "exec-"+d, "queued")
+
+	backend.open(a)
+	if got := backend.waitStart(t); got != d {
+		t.Fatalf("fourth call = %s, want %s", got, d)
+	}
+	backend.open(b)
+	backend.open(c)
+	backend.open(d)
+	waitReturn(t, done)
+
+	starts, _, maxInFlight := backend.snapshot()
+	if maxInFlight != 3 {
+		t.Errorf("max calls in progress = %d, want 3", maxInFlight)
+	}
+	slices.Sort(starts)
+	if want := []string{a, b, c, d}; !reflect.DeepEqual(starts, want) {
+		t.Errorf("starts = %v, want each of %v once", starts, want)
+	}
+	for _, id := range []string{a, b, c, d} {
+		assertExecStatus(t, store, "exec-"+id, "completed")
+	}
+}
+
+// TestProcessQueue_ThreeSlots_RowThatConflictsWithOneOfTwoRunsWaits pins
+// GH-6941: with two runs in flight and a free slot, a row that shares a
+// directory with the second run stays queued; it starts once that run ended.
+func TestProcessQueue_ThreeSlots_RowThatConflictsWithOneOfTwoRunsWaits(t *testing.T) {
+	const a, b, c = "GH-9931", "GH-9932", "GH-9933"
+	backend := newGatedBackend(a, b, c)
+	// C names internal/beta, as B: a scope conflict with the second run only.
+	worker, store := parallelQueue(t, 3, backend,
+		safeRunRow(a, "internal/alpha"), safeRunRow(b, "internal/beta"), safeRunRow(c, "internal/beta"))
+
+	done := startProcessQueue(worker)
+	first, second := backend.waitStart(t), backend.waitStart(t)
+	if got := []string{first, second}; !slices.Contains(got, a) || !slices.Contains(got, b) {
+		t.Fatalf("first two calls = %v, want %s and %s", got, a, b)
+	}
+	backend.noStart(t, "the third row conflicts with the second run in flight")
+	assertExecStatus(t, store, "exec-"+c, "queued")
+
+	backend.open(b)
+	if got := backend.waitStart(t); got != c {
+		t.Fatalf("third call = %s, want %s", got, c)
+	}
+	backend.open(a)
+	backend.open(c)
+	waitReturn(t, done)
+
+	starts, _, maxInFlight := backend.snapshot()
+	if maxInFlight != 2 {
+		t.Errorf("max calls in progress = %d, want 2", maxInFlight)
+	}
+	slices.Sort(starts)
+	if want := []string{a, b, c}; !reflect.DeepEqual(starts, want) {
+		t.Errorf("starts = %v, want each of %v once", starts, want)
+	}
+	for _, id := range []string{a, b, c} {
+		assertExecStatus(t, store, "exec-"+id, "completed")
 	}
 }
 

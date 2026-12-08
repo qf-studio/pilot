@@ -100,6 +100,19 @@ Dispatch: A and C run in parallel
   Auto mode is the default since v2.25.0. It gives you parallel throughput for independent tasks while preventing merge conflicts between related ones.
 </Callout>
 
+## Runs of One Project at the Same Time
+
+`max_concurrent` limits the tasks across all projects. `projects[].max_concurrent_runs` limits the runs of one project: unset means 1, the maximum is 3.
+
+```yaml
+projects:
+  - name: my-app
+    path: ~/code/my-app
+    max_concurrent_runs: 3
+```
+
+With a value above 1, a queued ticket starts beside the runs in flight only when it conflicts with none of them: a ticket that shares a directory with a running ticket, depends on it, or names no file or directory waits for a free run.
+
 ## Configuration Reference
 
 ```yaml
