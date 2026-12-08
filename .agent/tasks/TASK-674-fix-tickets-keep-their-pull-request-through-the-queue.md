@@ -1,6 +1,6 @@
 # TASK-674: A fix ticket keeps its pull request through the queue — and a push that fails the same way three times stops
 
-**Status**: 🚀 **12-08 18:12Z: the storage ticket has its pull request (#6959 → PR#6965, open, CI); the queue ticket #6960 STARTED BESIDE IT at 18:09Z although its text names #6959 as needed first (the two change different directories, and the run of #6959 had ended) — read its pull request with care: it must not add the columns a second time. The six kept workspaces of ticket 6954 are removed (18:10Z, founder word "remove").** Before: 12-08 17:30Z: four tickets dispatched: the row stores the two fix fields ([#6959](https://github.com/qf-studio/pilot/issues/6959)), the queue keeps them ([#6960](https://github.com/qf-studio/pilot/issues/6960), after the first), three identical `infra` failures stop a ticket ([#6961](https://github.com/qf-studio/pilot/issues/6961)), the firewall probe tests ([#6962](https://github.com/qf-studio/pilot/issues/6962)).** Written after two failures of the day (see Context).
+**Status**: ✅ **12-08 20:46Z: the four tickets are merged and reviewed, no defect (PR 6965, 6968, 6970, 6971). Open: the release of 12-09 and the proof on the box with the next fix ticket.** Before: 🚀 **12-08 18:12Z: the storage ticket has its pull request (#6959 → PR#6965, open, CI); the queue ticket #6960 STARTED BESIDE IT at 18:09Z although its text names #6959 as needed first (the two change different directories, and the run of #6959 had ended) — read its pull request with care: it must not add the columns a second time. The six kept workspaces of ticket 6954 are removed (18:10Z, founder word "remove").** Before: 12-08 17:30Z: four tickets dispatched: the row stores the two fix fields ([#6959](https://github.com/qf-studio/pilot/issues/6959)), the queue keeps them ([#6960](https://github.com/qf-studio/pilot/issues/6960), after the first), three identical `infra` failures stop a ticket ([#6961](https://github.com/qf-studio/pilot/issues/6961)), the firewall probe tests ([#6962](https://github.com/qf-studio/pilot/issues/6962)).** Written after two failures of the day (see Context).
 **Created**: 2026-12-08
 **Assignee**: Navigator session (research and box reads), then Pilot
 
@@ -38,14 +38,14 @@
 ## Route
 
 ### Phase 1: The fix ticket keeps its pull request
-- [ ] 1. The execution row stores the pull request number and the commit of a fix ticket (two new columns) (#6959)
-- [ ] 2. The queue copies both values into the row and gives them back to the task (#6960, needs 1)
+- [x] 1. The execution row stores the pull request number and the commit of a fix ticket (two new columns) (#6959)
+- [x] 2. The queue copies both values into the row and gives them back to the task (#6960, needs 1)
 
 ### Phase 2: No endless repeat
-- [ ] 3. Three runs that end as `infra` with the same error text stop the ticket and ask for a person (#6961)
+- [x] 3. Three runs that end as `infra` with the same error text stop the ticket and ask for a person (#6961)
 
 ### Phase 3: The test that fails by chance
-- [ ] 4. The firewall probe tests warm the mock sudo script and use a limit that a loaded runner can meet (#6962)
+- [x] 4. The firewall probe tests warm the mock sudo script and use a limit that a loaded runner can meet (#6962)
 
 ### Side tracks
 - [x] The kept agent workspaces of ticket 6954 on the box — six removed 12-08 18:10Z on the founder's word (exact names, no live process, no active run of the ticket)
@@ -256,7 +256,7 @@ go test -race -count=20 ./internal/executor/ -run 'TestRunAsFirewall'
 
 ## Done
 
-- [ ] The four tickets are merged and reviewed
+- [x] The four tickets are merged and reviewed
 - [ ] A release holds them and the box runs it
 - [ ] The next fix ticket of a failed pull request on the box logs "Resolved autopilot-fix worktree base" and pushes
 

@@ -3842,6 +3842,22 @@
           "https://github.com/qf-studio/pilot/issues/6961",
           "https://github.com/qf-studio/pilot/issues/6962"
         ]
+      },
+      "TASK-675": {
+        "path": ".agent/tasks/TASK-675-docs-tree-title-and-docs-search.md",
+        "title": "Docs read API for the console Docs page \u2014 a title on each entry of the docs tree, and a text search over the documents",
+        "status": "dispatched",
+        "concepts": [
+          "deployment",
+          "knowledge",
+          "testing",
+          "api",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6972",
+          "https://github.com/qf-studio/pilot/issues/6973"
+        ]
       }
     },
     "memories": {
@@ -15335,6 +15351,31 @@
       "from": "TASK-674",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-675",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-675",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-675",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-675",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-675",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15538,7 +15579,8 @@
       "TASK-663",
       "TASK-672",
       "TASK-673",
-      "TASK-674"
+      "TASK-674",
+      "TASK-675"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15995,7 +16037,8 @@
       "TASK-671",
       "TASK-672",
       "TASK-673",
-      "TASK-674"
+      "TASK-674",
+      "TASK-675"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16334,7 +16377,8 @@
       "TASK-671",
       "TASK-672",
       "TASK-673",
-      "TASK-674"
+      "TASK-674",
+      "TASK-675"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16885,7 +16929,8 @@
       "TASK-666",
       "TASK-670",
       "TASK-673",
-      "TASK-674"
+      "TASK-674",
+      "TASK-675"
     ],
     "labels": [
       "mem-100",
@@ -17510,7 +17555,8 @@
       "TASK-671",
       "TASK-672",
       "TASK-673",
-      "TASK-674"
+      "TASK-674",
+      "TASK-675"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18308,10 +18354,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-08T17:31:27.747596+00:00",
+  "last_updated": "2026-12-08T23:06:44.847796+00:00",
   "stats": {
-    "total_nodes": 888,
-    "total_edges": 978,
+    "total_nodes": 889,
+    "total_edges": 983,
     "memory_count": 491
   },
   "metadata": {
