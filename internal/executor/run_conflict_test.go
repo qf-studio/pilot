@@ -136,6 +136,20 @@ func TestConflictsWithRunning(t *testing.T) {
 			reason:    runConflictContinuesBranch,
 		},
 		{
+			name:      "candidate is a fix ticket of a pull request",
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.FromPR = 6953 }),
+			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},
+			want:      true,
+			reason:    runConflictContinuesBranch,
+		},
+		{
+			name:      "running row has the commit of a fix ticket",
+			candidate: branchedRunRow("GH-1", "internal/alpha"),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.FixFromSHA = "abc123" })},
+			want:      true,
+			reason:    runConflictContinuesBranch,
+		},
+		{
 			name:      "candidate has an inherited head",
 			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.InheritedHead = "def456" }),
 			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta")},

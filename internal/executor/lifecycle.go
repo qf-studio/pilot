@@ -237,6 +237,8 @@ func (l *ExecutionLifecycle) Begin(task *Task, initial Status, generation ...int
 		BillingMode:       task.billingMode,   // GH-6016
 
 		ContinueBranchSHA: task.ContinueBranchSHA, // GH-6233
+		FromPR:            task.FromPR,            // GH-6960
+		FixFromSHA:        task.FixFromSHA,        // GH-6960
 	}
 	if err := l.store.SaveExecution(exec); err != nil {
 		return execID, fmt.Errorf("failed to save execution: %w", err)
