@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/qf-studio/pilot/internal/memory"
 )
@@ -71,9 +73,12 @@ func docsError(w http.ResponseWriter, status int, msg string) {
 	writeJSONStatus(w, status, docsErrorBody{Error: msg})
 }
 
-// docsTreeEntry is one file in the GET /api/v1/docs/tree response.
+// docsTreeEntry is one file in the GET /api/v1/docs/tree response. Title is
+// filled by handleDocsTree after the limit cut (docsFirstH1), never by
+// walkDocsTree, and is never empty.
 type docsTreeEntry struct {
 	Path       string    `json:"path"`
+	Title      string    `json:"title"`
 	Type       string    `json:"type"`
 	Kind       *string   `json:"kind"`
 	SizeBytes  int64     `json:"sizeBytes"`
@@ -175,6 +180,12 @@ func (s *Server) handleDocsTree(w http.ResponseWriter, r *http.Request) {
 
 	if limit >= 0 && limit < len(entries) {
 		entries = entries[:limit]
+	}
+
+	// Decision: titles are read after the limit cut so a small ?limit= reads
+	// few files; walkDocsTree (shared with docs/summary) stays content-free.
+	for i := range entries {
+		entries[i].Title = docsFirstH1(agentRoot, entries[i].Path)
 	}
 
 	writeJSON(w, docsTreeResponse{
@@ -286,6 +297,100 @@ func resolveDocsFilePath(agentRoot, relPath string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// docsTitleReadBytes bounds how much of a file docsFirstH1 reads: a title
+// lives near the top of a doc, and the tree route must not read whole files
+// (GH-6972: at most the first 4096 bytes).
+const docsTitleReadBytes = 4096
+
+// docsTitleMaxRunes caps a title's length in runes (GH-6972).
+const docsTitleMaxRunes = 200
+
+// docsFirstH1 returns the title of the doc at relPath (relative to
+// agentRoot): the text of its first level-1 ATX heading ("# Title") within
+// the first docsTitleReadBytes, skipping a leading "---" front matter block
+// and fenced code blocks. Falls back to the base name without ".md" when the
+// path fails resolveDocsFilePath (e.g. a symlink escaping .agent/), the file
+// cannot be read, the front matter does not end inside the read bytes, or no
+// heading is found.
+func docsFirstH1(agentRoot, relPath string) string {
+	base := filepath.Base(filepath.FromSlash(relPath))
+	fallback := strings.TrimSuffix(base, ".md")
+	if fallback == "" {
+		fallback = base // a file named exactly ".md": the title is never empty
+	}
+
+	resolved, ok := resolveDocsFilePath(agentRoot, filepath.FromSlash(relPath))
+	if !ok {
+		return fallback
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return fallback
+	}
+	defer func() { _ = f.Close() }()
+
+	buf := make([]byte, docsTitleReadBytes)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return fallback
+	}
+	buf = buf[:n]
+	if n == docsTitleReadBytes {
+		// The byte limit may have cut the last rune in the middle: drop it.
+		for i := 0; i < utf8.UTFMax-1 && len(buf) > 0; i++ {
+			r, size := utf8.DecodeLastRune(buf)
+			if r != utf8.RuneError || size != 1 {
+				break
+			}
+			buf = buf[:len(buf)-1]
+		}
+	}
+
+	lines := strings.Split(string(buf), "\n")
+	start := 0
+	if len(lines) > 0 && strings.TrimSuffix(lines[0], "\r") == "---" {
+		end := -1
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSuffix(lines[i], "\r") == "---" {
+				end = i
+				break
+			}
+		}
+		if end < 0 {
+			return fallback
+		}
+		start = end + 1
+	}
+
+	inFence := false
+	for _, line := range lines[start:] {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence || !strings.HasPrefix(line, "# ") {
+			continue
+		}
+		title := strings.TrimSpace(line[2:])
+		// A closing hash sequence counts only when it is the whole text or
+		// follows a space ("# C#" keeps its hash, "# Title ##" loses them).
+		if trimmed := strings.TrimRight(title, "#"); trimmed != title &&
+			(trimmed == "" || strings.HasSuffix(trimmed, " ") || strings.HasSuffix(trimmed, "\t")) {
+			title = strings.TrimSpace(trimmed)
+		}
+		title = strings.ToValidUTF8(title, "")
+		if title == "" {
+			continue
+		}
+		if utf8.RuneCountInString(title) > docsTitleMaxRunes {
+			title = string([]rune(title)[:docsTitleMaxRunes])
+		}
+		return title
+	}
+	return fallback
 }
 
 // walkDocsTree walks the four Navigator subtrees plus the top-level README
