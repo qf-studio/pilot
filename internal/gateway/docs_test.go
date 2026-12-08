@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -539,6 +542,327 @@ func TestHandleDocsFile_MissingAgentDir_404DistinguishableBody(t *testing.T) {
 	}
 	if body.Error != "no .agent directory" {
 		t.Errorf("Error = %q, want %q", body.Error, "no .agent directory")
+	}
+}
+
+// --- handleDocsSearch ------------------------------------------------------
+
+// docsSearchCase is one GET /api/v1/docs/search request against a fresh
+// .agent/ tree built from files (paths relative to .agent/).
+type docsSearchCase struct {
+	name          string
+	files         map[string]string
+	noAgent       bool   // project root without .agent/
+	outsideLink   string // when set, system/<outsideLink> links to a file outside .agent/
+	method        string // "" means GET
+	query         string
+	wantStatus    int
+	wantErr       string
+	wantPaths     []string // checked when wantStatus is 200
+	wantTruncated bool
+	check         func(t *testing.T, got docsSearchResponse)
+}
+
+func runDocsSearchCases(t *testing.T, tests []docsSearchCase) {
+	t.Helper()
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			agent := filepath.Join(root, ".agent")
+			if !tc.noAgent {
+				if err := os.MkdirAll(agent, 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+			}
+			for rel, content := range tc.files {
+				docsWriteFile(t, filepath.Join(agent, filepath.FromSlash(rel)), content)
+			}
+			if tc.outsideLink != "" {
+				outsideFile := filepath.Join(t.TempDir(), "outside.md")
+				docsWriteFile(t, outsideFile, "# Outside\nthe zebra secret\n")
+				link := filepath.Join(agent, "system", tc.outsideLink)
+				if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				if err := os.Symlink(outsideFile, link); err != nil {
+					t.Skipf("symlinks not supported on this system: %v", err)
+				}
+			}
+
+			s := newTestServerWithDocsProject(root)
+			method := tc.method
+			if method == "" {
+				method = http.MethodGet
+			}
+			req := httpTestRequest(t, method, "/api/v1/docs/search"+tc.query, nil)
+			w := newTestResponseRecorder()
+			s.handleDocsSearch(w, req)
+
+			if w.status != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", w.status, tc.wantStatus, w.body.String())
+			}
+			if tc.wantStatus != http.StatusOK {
+				var body docsErrorBody
+				if err := json.Unmarshal(w.body.Bytes(), &body); err != nil {
+					t.Fatalf("unmarshal: %v (body=%s)", err, w.body.String())
+				}
+				if body.Error != tc.wantErr {
+					t.Errorf("Error = %q, want %q", body.Error, tc.wantErr)
+				}
+				return
+			}
+
+			if strings.Contains(w.body.String(), `"entries":null`) {
+				t.Errorf("entries is null, want a list: %s", w.body.String())
+			}
+			var got docsSearchResponse
+			if err := json.Unmarshal(w.body.Bytes(), &got); err != nil {
+				t.Fatalf("unmarshal: %v (body=%s)", err, w.body.String())
+			}
+			gotPaths := make([]string, 0, len(got.Entries))
+			seen := make(map[string]bool, len(got.Entries))
+			for _, e := range got.Entries {
+				if seen[e.Path] {
+					t.Errorf("path %q appears twice", e.Path)
+				}
+				seen[e.Path] = true
+				gotPaths = append(gotPaths, e.Path)
+			}
+			if strings.Join(gotPaths, ",") != strings.Join(tc.wantPaths, ",") {
+				t.Errorf("paths = %v, want %v", gotPaths, tc.wantPaths)
+			}
+			if got.Truncated != tc.wantTruncated {
+				t.Errorf("Truncated = %v, want %v", got.Truncated, tc.wantTruncated)
+			}
+			if tc.check != nil {
+				tc.check(t, got)
+			}
+		})
+	}
+}
+
+func TestHandleDocsSearch_Matches(t *testing.T) {
+	base := map[string]string{
+		"DEVELOPMENT-README.md":                "# Readme\nnothing here\n",
+		"system/arch.md":                       "# Architecture\nthe daemon\n",
+		"knowledge/memories/pitfalls/zebra.md": "---\nkind: pitfall\n---\n# Zebra Pitfall\n\n   A zebra crossed the road.  \n",
+		"knowledge/memories/patterns/plain.md": "# Plain\nno animals\n",
+		"tasks/TASK-1-foo.md":                  "# Task one\n",
+	}
+	with := func(extra map[string]string) map[string]string {
+		files := make(map[string]string, len(base)+len(extra))
+		for k, v := range base {
+			files[k] = v
+		}
+		for k, v := range extra {
+			files[k] = v
+		}
+		return files
+	}
+
+	many := make(map[string]string, 55)
+	for i := 0; i < 55; i++ {
+		many[fmt.Sprintf("tasks/many-%02d.md", i)] = "# Many\nmarker text\n"
+	}
+	wantMany := make([]string, 0, 50)
+	for i := 0; i < 50; i++ {
+		wantMany = append(wantMany, fmt.Sprintf("tasks/many-%02d.md", i))
+	}
+
+	longLine := strings.Repeat("é", 250) + " needle " + strings.Repeat("x", 242)
+	bigFile := "# Big\nhuge needle here\n" + strings.Repeat("x", docsMaxFileBytes)
+
+	tests := []docsSearchCase{
+		{
+			name:       "match in one document",
+			files:      base,
+			query:      "?q=zebra",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"knowledge/memories/pitfalls/zebra.md"},
+			check: func(t *testing.T, got docsSearchResponse) {
+				if got.Query != "zebra" {
+					t.Errorf("Query = %q, want zebra", got.Query)
+				}
+				e := got.Entries[0]
+				if e.Type != "knowledge" {
+					t.Errorf("Type = %q, want knowledge", e.Type)
+				}
+				if e.Kind == nil || *e.Kind != "pitfall" {
+					t.Errorf("Kind = %v, want pitfall", e.Kind)
+				}
+				if e.Title != "Zebra Pitfall" {
+					t.Errorf("Title = %q, want %q", e.Title, "Zebra Pitfall")
+				}
+				// The heading also holds "Zebra": it is the first matched line.
+				if e.Snippet != "# Zebra Pitfall" {
+					t.Errorf("Snippet = %q, want %q", e.Snippet, "# Zebra Pitfall")
+				}
+			},
+		},
+		{
+			name:       "match in a system doc has kind null",
+			files:      base,
+			query:      "?q=++the+daemon++",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"system/arch.md"},
+			check: func(t *testing.T, got docsSearchResponse) {
+				if got.Query != "the daemon" {
+					t.Errorf("Query = %q, want the trimmed q", got.Query)
+				}
+				e := got.Entries[0]
+				if e.Type != "system" || e.Kind != nil || e.Title != "Architecture" || e.Snippet != "the daemon" {
+					t.Errorf("entry = %+v, want system/nil/Architecture/the daemon", e)
+				}
+			},
+		},
+		{
+			name:       "query in capital letters finds small letters",
+			files:      base,
+			query:      "?q=CROSSED+THE",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"knowledge/memories/pitfalls/zebra.md"},
+			check: func(t *testing.T, got docsSearchResponse) {
+				if want := "A zebra crossed the road."; got.Entries[0].Snippet != want {
+					t.Errorf("Snippet = %q, want %q", got.Entries[0].Snippet, want)
+				}
+			},
+		},
+		{
+			name:       "query is plain text, not a pattern",
+			files:      with(map[string]string{"system/re.md": "# Re\nprice is $5.00 (net)\n"}),
+			query:      "?q=" + url.QueryEscape("$5.00 (net"),
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"system/re.md"},
+		},
+		{
+			name:       "no match gives an empty list",
+			files:      base,
+			query:      "?q=giraffe",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{},
+		},
+		{
+			name: "three matches with limit 2 are truncated",
+			files: with(map[string]string{
+				"system/a.md": "marker\n", "system/b.md": "marker\n", "system/c.md": "marker\n",
+			}),
+			query:         "?q=marker&limit=2",
+			wantStatus:    http.StatusOK,
+			wantPaths:     []string{"system/a.md", "system/b.md"},
+			wantTruncated: true,
+		},
+		{
+			name:       "two matches with limit 2 are not truncated",
+			files:      with(map[string]string{"system/a.md": "marker\n", "system/b.md": "marker\n"}),
+			query:      "?q=marker&limit=2",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"system/a.md", "system/b.md"},
+		},
+		{
+			name:          "limit 500 works as 50",
+			files:         many,
+			query:         "?q=marker&limit=500",
+			wantStatus:    http.StatusOK,
+			wantPaths:     wantMany,
+			wantTruncated: true,
+		},
+		{
+			name:          "no limit means 20",
+			files:         many,
+			query:         "?q=marker",
+			wantStatus:    http.StatusOK,
+			wantPaths:     wantMany[:20],
+			wantTruncated: true,
+		},
+		{
+			name:       "text on three lines gives one entry with the first line",
+			files:      with(map[string]string{"system/three.md": "# Three\nfirst needle\nsecond needle\nthird needle\n"}),
+			query:      "?q=needle",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"system/three.md"},
+			check: func(t *testing.T, got docsSearchResponse) {
+				if got.Entries[0].Snippet != "first needle" {
+					t.Errorf("Snippet = %q, want %q", got.Entries[0].Snippet, "first needle")
+				}
+			},
+		},
+		{
+			name:       "line of 500 characters gives a snippet of 200",
+			files:      with(map[string]string{"system/long.md": "# Long\n" + longLine + "\n"}),
+			query:      "?q=needle",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"system/long.md"},
+			check: func(t *testing.T, got docsSearchResponse) {
+				if want := strings.Repeat("é", 200); got.Entries[0].Snippet != want {
+					t.Errorf("Snippet has %d runes, want the first 200 runes of the line", utf8.RuneCountInString(got.Entries[0].Snippet))
+				}
+			},
+		},
+		{
+			name:       "file over 512 KB is not searched",
+			files:      with(map[string]string{"system/big.md": bigFile, "system/small.md": "small needle\n"}),
+			query:      "?q=needle",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{"system/small.md"},
+		},
+		{
+			name:       "text only in graph.json gives no entry",
+			files:      with(map[string]string{"knowledge/graph.json": `{"nodes":{"okapi":{}}}`}),
+			query:      "?q=okapi",
+			wantStatus: http.StatusOK,
+			wantPaths:  []string{},
+		},
+		{
+			name:        "symlink to a file outside .agent gives no entry",
+			files:       base,
+			outsideLink: "escape.md",
+			query:       "?q=zebra+secret",
+			wantStatus:  http.StatusOK,
+			wantPaths:   []string{},
+		},
+	}
+	runDocsSearchCases(t, tests)
+}
+
+func TestHandleDocsSearch_Errors(t *testing.T) {
+	files := map[string]string{"system/a.md": "# A\nmarker\n"}
+	tests := []docsSearchCase{
+		{name: "query of one character", files: files, query: "?q=m", wantStatus: http.StatusBadRequest, wantErr: "query must have 2 to 200 characters"},
+		{name: "query of one character after trim", files: files, query: "?q=++m++", wantStatus: http.StatusBadRequest, wantErr: "query must have 2 to 200 characters"},
+		{name: "query of 201 characters", files: files, query: "?q=" + url.QueryEscape(strings.Repeat("é", 201)), wantStatus: http.StatusBadRequest, wantErr: "query must have 2 to 200 characters"},
+		{name: "missing q", files: files, query: "", wantStatus: http.StatusBadRequest, wantErr: "query must have 2 to 200 characters"},
+		{name: "limit 0", files: files, query: "?q=marker&limit=0", wantStatus: http.StatusBadRequest, wantErr: "malformed limit"},
+		{name: "limit x", files: files, query: "?q=marker&limit=x", wantStatus: http.StatusBadRequest, wantErr: "malformed limit"},
+		{name: "unknown project", files: files, query: "?q=marker&project=/nonexistent/other-project", wantStatus: http.StatusNotFound, wantErr: docsNotFoundMsg},
+		{name: "no .agent directory", noAgent: true, query: "?q=marker", wantStatus: http.StatusNotFound, wantErr: "no .agent directory"},
+		{name: "method POST", files: files, method: http.MethodPost, query: "?q=marker", wantStatus: http.StatusMethodNotAllowed, wantErr: "method not allowed"},
+	}
+	runDocsSearchCases(t, tests)
+}
+
+func TestHandleDocsSearch_QueryOf200CharactersIsAccepted(t *testing.T) {
+	q := strings.Repeat("é", 200)
+	runDocsSearchCases(t, []docsSearchCase{{
+		name:       "200 runes",
+		files:      map[string]string{"system/a.md": "# A\n" + q + "\n"},
+		query:      "?q=" + url.QueryEscape(q),
+		wantStatus: http.StatusOK,
+		wantPaths:  []string{"system/a.md"},
+	}})
+}
+
+func TestHandleDocsSearch_CancelledContext(t *testing.T) {
+	root := buildDocsFixture(t)
+	s := newTestServerWithDocsProject(root)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httpTestRequest(t, http.MethodGet, "/api/v1/docs/search?q=pattern", nil).WithContext(ctx)
+	w := newTestResponseRecorder()
+	s.handleDocsSearch(w, req) // must return, with no panic
+
+	if strings.Contains(w.body.String(), "knowledge/memories") {
+		t.Errorf("a cancelled request still searched the documents: %s", w.body.String())
 	}
 }
 
