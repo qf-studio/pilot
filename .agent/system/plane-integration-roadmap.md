@@ -1,7 +1,7 @@
 # Roadmap: Plane integration — it works with a current Plane server, then it is robust, then it routes
 
 **Source plan**: `.agent/tasks/TASK-658-plane-integration-works-with-current-plane.md`
-**Owner**: founder · **Created**: 2026-11-25 · **Status**: 2026-12-07 — **no work until the founder names a date (founder, 12-04); check date 12-08.** Each ticket of the plan is released; the one open point is a run against a live Plane server, which needs a server and an API key from the founder. Earlier: 2026-11-30 09:24Z — milestones 1 to 3 and the two items of milestone 4 are released (Pilot v2.329.0, on the founder box); the second run after a closed pull request (PR#6780, SDK v0.39.6 pinned) and the link on a fix pull request (PR#6792) are released in v2.330.0 (11-30 15:05Z, on the founder box); open: the webhook routing for several projects (no user today), a run against a live Plane server (never made; Plane is off on the founder box)
+**Owner**: founder · **Created**: 2026-11-25 · **Status**: 2026-12-08 — **the founder decided to repair the webhook path now; two tickets are dispatched (rows 2.3 and 3.2), one needs a design (row 2.4).** The poll path is complete. Before: 2026-12-07 — **no work until the founder names a date (founder, 12-04); check date 12-08.** Each ticket of the plan is released; the one open point is a run against a live Plane server, which needs a server and an API key from the founder. Earlier: 2026-11-30 09:24Z — milestones 1 to 3 and the two items of milestone 4 are released (Pilot v2.329.0, on the founder box); the second run after a closed pull request (PR#6780, SDK v0.39.6 pinned) and the link on a fix pull request (PR#6792) are released in v2.330.0 (11-30 15:05Z, on the founder box); open: the webhook routing for several projects (no user today), a run against a live Plane server (never made; Plane is off on the founder box)
 **Why**: an outside user ran Pilot with Plane on 2026-11-18 and Pilot took no ticket. The research of 2026-11-25 found the cause and six more gaps.
 
 ## Status Legend
@@ -36,6 +36,8 @@ A user with a current Plane server sets an API key, a workspace, the project IDs
 |---|------|--------|-------|--------|
 | 2.1 | The webhook accepts the Pilot label by its name (today it compares the name with label IDs and never matches) | ✅ merged 11-26 15:40Z (PR#6714) | pilot | [#6705](https://github.com/qf-studio/pilot/issues/6705) |
 | 2.2 | The Plane documentation page matches the code (task ID, webhook events, the label precondition) | ✅ merged 11-26 16:02Z (PR#6715; follow-up #6716, PR#6718) | pilot | [#6706](https://github.com/qf-studio/pilot/issues/6706) |
+| 2.3 | A work item from the webhook carries its description and its priority into the plan (today only the title) | 🚀 dispatched 12-08 13:53Z | pilot | [#6946](https://github.com/qf-studio/pilot/issues/6946) |
+| 2.4 | The webhook does not start a work item again that was already processed (an edit of the item; polling and webhooks together) | 📋 design first: the webhook path cannot read the record of processed work items | pilot | — |
 | 2.3 | The unused internal Plane client, poller and notifier are removed | ✅ merged 11-26 17:14Z (PR#6721) | pilot | [#6719](https://github.com/qf-studio/pilot/issues/6719) |
 
 **Exit**: a webhook event with the default config starts a task in a test; the page is correct.
@@ -45,7 +47,7 @@ A user with a current Plane server sets an API key, a workspace, the project IDs
 | # | Item | Status | Where | Ticket |
 |---|------|--------|-------|--------|
 | 3.1 | A project entry of the config can name its Plane project ID; the poller routes each ticket to that repository | ✅ merged 11-26 16:34Z (PR#6717); on the poll path it needs a label lookup for each project in the SDK poller ([studio-sdk#169](https://github.com/qf-studio/studio-sdk/issues/169), merged 11-26 17:04Z; follow-up [studio-sdk#171](https://github.com/qf-studio/studio-sdk/issues/171) merged 17:16Z; both in the SDK release v0.39.2) | pilot | [#6707](https://github.com/qf-studio/pilot/issues/6707) |
-| 3.2 | The same routing for the webhook path | 📋 after 2.1 and 3.1 | pilot | — |
+| 3.2 | The same routing for the webhook path | 🚀 dispatched 12-08 13:53Z | pilot | [#6945](https://github.com/qf-studio/pilot/issues/6945) |
 
 ## Milestone 4 — Behaviour that needs a founder decision first
 

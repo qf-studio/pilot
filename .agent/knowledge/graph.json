@@ -3475,7 +3475,8 @@
           "testing"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/6889"
+          "https://github.com/qf-studio/pilot/issues/6889",
+          "https://github.com/qf-studio/pilot/issues/6943"
         ]
       },
       "TASK-657": {
@@ -3533,7 +3534,9 @@
           "https://github.com/qf-studio/pilot/pull/6780",
           "https://github.com/qf-studio/pilot/issues/6783",
           "https://github.com/qf-studio/pilot/issues/6791",
-          "https://github.com/qf-studio/pilot/pull/6792"
+          "https://github.com/qf-studio/pilot/pull/6792",
+          "https://github.com/qf-studio/pilot/issues/6945",
+          "https://github.com/qf-studio/pilot/issues/6946"
         ]
       },
       "TASK-659": {
@@ -3677,7 +3680,9 @@
           "https://github.com/qf-studio/pilot/pull/6846",
           "https://github.com/qf-studio/pilot/pull/6848",
           "https://github.com/qf-studio/pilot/issues/6852",
-          " https://github.com/qf-studio/pilot/issues/6854 https://github.com/qf-studio/pilot/issues/6855"
+          " https://github.com/qf-studio/pilot/issues/6854 https://github.com/qf-studio/pilot/issues/6855",
+          "https://github.com/qf-studio/pilot/issues/6941",
+          "https://github.com/qf-studio/pilot/issues/6942"
         ]
       },
       "TASK-665": {
@@ -3780,7 +3785,8 @@
         ],
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6924",
-          "https://github.com/qf-studio/pilot/issues/6929"
+          "https://github.com/qf-studio/pilot/issues/6929",
+          "https://github.com/qf-studio/pilot/issues/6944"
         ]
       },
       "TASK-672": {
