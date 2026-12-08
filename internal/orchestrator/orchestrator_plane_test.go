@@ -6,6 +6,7 @@ import (
 
 	sdkcore "github.com/qf-studio/studio-sdk/sdk/core"
 
+	"github.com/qf-studio/pilot/internal/adapters/plane"
 	"github.com/qf-studio/pilot/internal/adapters/sdkshim"
 )
 
@@ -131,5 +132,65 @@ func TestProcessPlaneIssueEvent_TicketFields(t *testing.T) {
 	}
 	if len(ticket.Labels) != 2 {
 		t.Errorf("Labels len = %d, want 2", len(ticket.Labels))
+	}
+}
+
+// GH-6946: a webhook work item gives the plan its description and the same
+// priority number as a poll event with the same word.
+func TestPlaneWebhookTicket_DescriptionAndPriority(t *testing.T) {
+	pollUrgent := sdkshim.PriorityFromSDK(sdkcore.IssueEvent{Priority: "urgent"}.Priority)
+
+	tests := []struct {
+		name         string
+		item         plane.WebhookWorkItemData
+		wantDesc     string
+		wantPriority int
+	}{
+		{
+			name: "description and urgent",
+			item: plane.WebhookWorkItemData{
+				ID: "wi-1", Name: "Fix login", SequenceID: 42,
+				DescriptionStripped: "Login fails on Safari", Priority: "urgent",
+			},
+			wantDesc:     "Login fails on Safari",
+			wantPriority: pollUrgent,
+		},
+		{
+			name:         "case and spaces do not matter",
+			item:         plane.WebhookWorkItemData{ID: "wi-2", Name: "x", SequenceID: 1, Priority: "  High "},
+			wantPriority: sdkshim.PilotPriorityHigh,
+		},
+		{
+			name:         "banana gives no priority",
+			item:         plane.WebhookWorkItemData{ID: "wi-3", Name: "x", SequenceID: 2, Priority: "banana"},
+			wantPriority: sdkshim.PilotPriorityNone,
+		},
+		{
+			name:         "no priority",
+			item:         plane.WebhookWorkItemData{ID: "wi-4", Name: "x", SequenceID: 3},
+			wantPriority: sdkshim.PilotPriorityNone,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ticket := planeWebhookTicket(&tt.item)
+			if ticket.Title != tt.item.Name {
+				t.Errorf("Title = %q, want %q", ticket.Title, tt.item.Name)
+			}
+			if ticket.Description != tt.wantDesc {
+				t.Errorf("Description = %q, want %q", ticket.Description, tt.wantDesc)
+			}
+			if ticket.Priority != tt.wantPriority {
+				t.Errorf("Priority = %d, want %d", ticket.Priority, tt.wantPriority)
+			}
+		})
+	}
+
+	if pollUrgent != sdkshim.PilotPriorityUrgent {
+		t.Errorf("poll path urgent = %d, want %d", pollUrgent, sdkshim.PilotPriorityUrgent)
+	}
+	if got := planeWebhookTicket(&plane.WebhookWorkItemData{SequenceID: 42}).Identifier; got != "PLANE-42" {
+		t.Errorf("Identifier = %q, want PLANE-42", got)
 	}
 }

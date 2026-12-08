@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 
 	sdkcore "github.com/qf-studio/studio-sdk/sdk/core"
@@ -638,12 +639,8 @@ func (o *Orchestrator) ProcessAsanaIssueEvent(ctx context.Context, ev sdkcore.Is
 
 // ProcessPlaneTicket processes a new ticket from Plane (GH-2044)
 func (o *Orchestrator) ProcessPlaneTicket(ctx context.Context, item *plane.WebhookWorkItemData, projectPath string) error {
-	seqStr := "PLANE-" + strconv.Itoa(item.SequenceID)
-	ticket := &TicketData{
-		ID:         item.ID,
-		Identifier: seqStr,
-		Title:      item.Name,
-	}
+	ticket := planeWebhookTicket(item)
+	seqStr := ticket.Identifier
 
 	doc, err := o.bridge.PlanTicket(ctx, ticket)
 	if err != nil {
@@ -659,11 +656,33 @@ func (o *Orchestrator) ProcessPlaneTicket(ctx context.Context, item *plane.Webho
 		Document:    doc,
 		ProjectPath: projectPath,
 		Branch:      "pilot/" + seqStr,
+		Priority:    float64(ticket.Priority),
 	}
 
 	o.QueueTask(internalTask)
 
 	return nil
+}
+
+// planeWebhookTicket builds the ticket of a Plane webhook work item: the
+// title, the description and the priority, as the poll path does.
+func planeWebhookTicket(item *plane.WebhookWorkItemData) *TicketData {
+	return &TicketData{
+		ID:          item.ID,
+		Identifier:  "PLANE-" + strconv.Itoa(item.SequenceID),
+		Title:       item.Name,
+		Description: item.DescriptionStripped,
+		Priority:    planePriority(string(item.Priority)),
+	}
+}
+
+// planePriority maps the text priority of a Plane webhook work item to the
+// Pilot priority. Plane uses the same five words as the SDK (urgent, high,
+// medium, low, none), so the poll path's table in sdkshim.PriorityFromSDK
+// gives the same number for the same word. Case and spaces do not matter; any
+// other text gives no priority.
+func planePriority(p string) int {
+	return sdkshim.PriorityFromSDK(strings.ToLower(strings.TrimSpace(p)))
 }
 
 // ProcessPlaneIssueEvent processes a normalized SDK IssueEvent from the Plane polling path.

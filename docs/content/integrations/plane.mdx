@@ -100,7 +100,7 @@ A project with no label of the name of `pilot_label` is skipped: the log says `P
 
 ### Priority
 
-Plane sends the priority as text: `none`, `urgent`, `high`, `medium` or `low`. The poll path maps the text priority to the task priority (`none` gives no priority). The webhook path does not read the priority.
+Plane sends the priority as text: `none`, `urgent`, `high`, `medium` or `low`. The poll path maps the text priority to the task priority (`none` gives no priority). The webhook path maps the same five words to the same task priority; case and spaces do not matter, and any other value gives no priority.
 
 ### Crash-Safe Deduplication
 
@@ -132,7 +132,7 @@ projects:
 
 For real-time issue detection, configure Plane webhooks to notify Pilot when issues are created or updated.
 
-A work item from a webhook goes to the task queue only. Pilot does not set the status labels, does not change the state and does not write a comment for it, and it does not record the work item as processed. The webhook path does not read the priority.
+A work item from a webhook goes to the task queue only. Pilot does not set the status labels, does not change the state and does not write a comment for it, and it does not record the work item as processed. The plan gets the title, the plain-text description (`description_stripped`) and the priority of the work item.
 
 ### Endpoint
 

@@ -621,3 +621,88 @@ func TestWebhookPayload_Unmarshal(t *testing.T) {
 		t.Errorf("data.LabelIDs length = %d, want 2", len(data.LabelIDs))
 	}
 }
+
+// GH-6946: the webhook carries the description and the text priority of a work
+// item to the callback. Both are optional; a priority that is not a string
+// decodes to "" with no error.
+func TestHandle_DescriptionAndPriority(t *testing.T) {
+	tests := []struct {
+		name         string
+		extra        string // JSON fields added to the work item data
+		wantDesc     string
+		wantPriority PriorityText
+		wantWarn     bool
+	}{
+		{
+			name:         "description and priority high",
+			extra:        `,"description_stripped":"Login fails on Safari","priority":"high"`,
+			wantDesc:     "Login fails on Safari",
+			wantPriority: "high",
+		},
+		{
+			name:  "neither field",
+			extra: ``,
+		},
+		{
+			name:  "null description and priority",
+			extra: `,"description_stripped":null,"priority":null`,
+		},
+		{
+			name:     "priority is a number",
+			extra:    `,"description_stripped":"Steps","priority":2`,
+			wantDesc: "Steps",
+		},
+		{
+			name:  "priority is an object",
+			extra: `,"priority":{}`,
+		},
+		{
+			name:         "invisible character in the description is removed",
+			extra:        `,"description_stripped":"Do\u200bthe thing","priority":"low"`,
+			wantDesc:     "Dothe thing",
+			wantPriority: "low",
+			wantWarn:     true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := "test-secret"
+			h := NewWebhookHandler(secret, "pilot-label-uuid", nil)
+			var buf bytes.Buffer
+			h.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+			var received *WebhookWorkItemData
+			h.OnWorkItem(func(_ context.Context, data *WebhookWorkItemData) error {
+				received = data
+				return nil
+			})
+
+			payload := []byte(`{"event":"issue","action":"created","webhook_id":"wh-1","workspace_id":"ws-1","data":{` +
+				`"id":"wi-1","name":"Fix login bug","state":"state-1","labels":["pilot-label-uuid"],"project":"proj-1","sequence_id":7` +
+				tt.extra + `}}`)
+			if err := h.Handle(context.Background(), payload, computeSignature(secret, payload)); err != nil {
+				t.Fatalf("Handle failed: %v", err)
+			}
+			if received == nil {
+				t.Fatal("callback was not called")
+			}
+			if received.Name != "Fix login bug" {
+				t.Errorf("Name = %q, want %q", received.Name, "Fix login bug")
+			}
+			if received.DescriptionStripped != tt.wantDesc {
+				t.Errorf("DescriptionStripped = %q, want %q", received.DescriptionStripped, tt.wantDesc)
+			}
+			if received.Priority != tt.wantPriority {
+				t.Errorf("Priority = %q, want %q", received.Priority, tt.wantPriority)
+			}
+			warned := strings.Contains(buf.String(), "invisible_unicode_stripped")
+			if warned != tt.wantWarn {
+				t.Errorf("warn line logged = %v, want %v:\n%s", warned, tt.wantWarn, buf.String())
+			}
+			if tt.wantWarn && !strings.Contains(buf.String(), "description_stripped=1") {
+				t.Errorf("warn line does not count the removed description characters:\n%s", buf.String())
+			}
+		})
+	}
+}
