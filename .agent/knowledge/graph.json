@@ -3536,7 +3536,8 @@
           "https://github.com/qf-studio/pilot/issues/6791",
           "https://github.com/qf-studio/pilot/pull/6792",
           "https://github.com/qf-studio/pilot/issues/6945",
-          "https://github.com/qf-studio/pilot/issues/6946"
+          "https://github.com/qf-studio/pilot/issues/6946",
+          "https://github.com/qf-studio/pilot/issues/6951"
         ]
       },
       "TASK-659": {
@@ -3682,7 +3683,8 @@
           "https://github.com/qf-studio/pilot/issues/6852",
           " https://github.com/qf-studio/pilot/issues/6854 https://github.com/qf-studio/pilot/issues/6855",
           "https://github.com/qf-studio/pilot/issues/6941",
-          "https://github.com/qf-studio/pilot/issues/6942"
+          "https://github.com/qf-studio/pilot/issues/6942",
+          "https://github.com/qf-studio/pilot/issues/6958"
         ]
       },
       "TASK-665": {
@@ -3820,6 +3822,25 @@
         ],
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6930"
+        ]
+      },
+      "TASK-674": {
+        "path": ".agent/tasks/TASK-674-fix-tickets-keep-their-pull-request-through-the-queue.md",
+        "title": "A fix ticket keeps its pull request through the queue \u2014 and a push that fails the same way three times stops",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "api",
+          "knowledge",
+          "deployment",
+          "database",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6959",
+          "https://github.com/qf-studio/pilot/issues/6960",
+          "https://github.com/qf-studio/pilot/issues/6961",
+          "https://github.com/qf-studio/pilot/issues/6962"
         ]
       }
     },
@@ -15284,6 +15305,36 @@
       "from": "TASK-673",
       "to": "knowledge",
       "type": "implements"
+    },
+    {
+      "from": "TASK-674",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-674",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-674",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-674",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-674",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-674",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15486,7 +15537,8 @@
       "TASK-662",
       "TASK-663",
       "TASK-672",
-      "TASK-673"
+      "TASK-673",
+      "TASK-674"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15942,7 +15994,8 @@
       "TASK-670",
       "TASK-671",
       "TASK-672",
-      "TASK-673"
+      "TASK-673",
+      "TASK-674"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16049,7 +16102,8 @@
       "TASK-633",
       "TASK-647",
       "TASK-651",
-      "TASK-650"
+      "TASK-650",
+      "TASK-674"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16279,7 +16333,8 @@
       "TASK-670",
       "TASK-671",
       "TASK-672",
-      "TASK-673"
+      "TASK-673",
+      "TASK-674"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16829,7 +16884,8 @@
       "TASK-664",
       "TASK-666",
       "TASK-670",
-      "TASK-673"
+      "TASK-673",
+      "TASK-674"
     ],
     "labels": [
       "mem-100",
@@ -17453,7 +17509,8 @@
       "TASK-670",
       "TASK-671",
       "TASK-672",
-      "TASK-673"
+      "TASK-673",
+      "TASK-674"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18251,10 +18308,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-07T11:28:30.939850+00:00",
+  "last_updated": "2026-12-08T17:31:27.747596+00:00",
   "stats": {
-    "total_nodes": 887,
-    "total_edges": 972,
+    "total_nodes": 888,
+    "total_edges": 978,
     "memory_count": 491
   },
   "metadata": {

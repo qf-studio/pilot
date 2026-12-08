@@ -36,7 +36,7 @@ A user with a current Plane server sets an API key, a workspace, the project IDs
 |---|------|--------|-------|--------|
 | 2.1 | The webhook accepts the Pilot label by its name (today it compares the name with label IDs and never matches) | ✅ merged 11-26 15:40Z (PR#6714) | pilot | [#6705](https://github.com/qf-studio/pilot/issues/6705) |
 | 2.2 | The Plane documentation page matches the code (task ID, webhook events, the label precondition) | ✅ merged 11-26 16:02Z (PR#6715; follow-up #6716, PR#6718) | pilot | [#6706](https://github.com/qf-studio/pilot/issues/6706) |
-| 2.3 | A work item from the webhook carries its description and its priority into the plan (today only the title) | 🚀 dispatched 12-08 13:53Z | pilot | [#6946](https://github.com/qf-studio/pilot/issues/6946) |
+| 2.3 | A work item from the webhook carries its description and its priority into the plan (today only the title) | ✅ merged 12-08 14:22Z (PR#6948); v2.336.0 | pilot | [#6946](https://github.com/qf-studio/pilot/issues/6946) |
 | 2.4 | The webhook does not start a work item again that was already processed (an edit of the item; polling and webhooks together) | 📋 design first: the webhook path cannot read the record of processed work items | pilot | — |
 | 2.3 | The unused internal Plane client, poller and notifier are removed | ✅ merged 11-26 17:14Z (PR#6721) | pilot | [#6719](https://github.com/qf-studio/pilot/issues/6719) |
 
@@ -47,7 +47,7 @@ A user with a current Plane server sets an API key, a workspace, the project IDs
 | # | Item | Status | Where | Ticket |
 |---|------|--------|-------|--------|
 | 3.1 | A project entry of the config can name its Plane project ID; the poller routes each ticket to that repository | ✅ merged 11-26 16:34Z (PR#6717); on the poll path it needs a label lookup for each project in the SDK poller ([studio-sdk#169](https://github.com/qf-studio/studio-sdk/issues/169), merged 11-26 17:04Z; follow-up [studio-sdk#171](https://github.com/qf-studio/studio-sdk/issues/171) merged 17:16Z; both in the SDK release v0.39.2) | pilot | [#6707](https://github.com/qf-studio/pilot/issues/6707) |
-| 3.2 | The same routing for the webhook path | 🚀 dispatched 12-08 13:53Z | pilot | [#6945](https://github.com/qf-studio/pilot/issues/6945) |
+| 3.2 | The same routing for the webhook path | ✅ merged 12-08 14:25Z (PR#6950; follow-up #6951, PR#6952); v2.336.0 | pilot | [#6945](https://github.com/qf-studio/pilot/issues/6945) |
 
 ## Milestone 4 — Behaviour that needs a founder decision first
 
