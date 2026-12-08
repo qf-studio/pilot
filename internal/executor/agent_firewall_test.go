@@ -109,7 +109,8 @@ func stubControlListen(t *testing.T) {
 // runFirewallPreflight runs the preflight on a stubbed host with the real
 // firewall check, mock sudo with extra and gatewayPort on 127.0.0.1 in the
 // config. The metadata address is the loopback port metadataPort, a closed
-// one when 0. The log has the Debug lines.
+// one when 0. The log has the Debug lines. The mock sudo has run once through
+// PATH before the preflight (warmMockSudo), and its log is empty then.
 func runFirewallPreflight(t *testing.T, extra string, gatewayPort, metadataPort int) (log *bytes.Buffer, sudoLog string, err error) {
 	t.Helper()
 	return runFirewallPreflightHost(t, extra, gatewayPort, "127.0.0.1", metadataPort)
@@ -133,6 +134,12 @@ func runFirewallPreflightConfig(t *testing.T, extra string, cfg *ClaudeCodeConfi
 	t.Helper()
 	setRunAsStateForTest(t, nil, "")
 	sudoLog = mockSudoAgent(t, "", extra)
+	// GH-6962: the first run of the mock through PATH is not inside the time
+	// limit of a probe; the log line of this run is removed.
+	warmMockSudo(t)
+	if err := os.Remove(sudoLog); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 	stubRunAsHost(t, "linux", "1000", map[string]string{"pilot-agent": t.TempDir()})
 	runAsFirewallCheck = checkRunAsFirewall
 	stubControlListen(t)
@@ -387,9 +394,12 @@ func TestRunAsFirewallNotRunWithOptionEmpty(t *testing.T) {
 // gateway connection with no answer by the time limit proves no rule.
 // mutation pin: count a timeout at the gateway port as blocked -> the
 // preflight passes and this test fails.
+// GH-6962: the limit is 1.5 seconds, so a slow start of the mock sudo on a
+// loaded host does not read as a probe that did not run; slowPort holds the
+// probe for 10 seconds, above the limit.
 func TestRunAsFirewallGatewayTimeoutRefuses(t *testing.T) {
 	prev := runAsDialTimeout
-	runAsDialTimeout = 300 * time.Millisecond
+	runAsDialTimeout = 1500 * time.Millisecond
 	t.Cleanup(func() { runAsDialTimeout = prev })
 	port := loopbackPort(t, false)
 	slow := slowPort(port)
@@ -402,9 +412,10 @@ func TestRunAsFirewallGatewayTimeoutRefuses(t *testing.T) {
 }
 
 // For the metadata address a timeout stays a block.
+// GH-6962: the limit is 1.5 seconds, below the 10 seconds of slowPort.
 func TestRunAsFirewallMetadataTimeoutPasses(t *testing.T) {
 	prev := runAsDialTimeout
-	runAsDialTimeout = 300 * time.Millisecond
+	runAsDialTimeout = 1500 * time.Millisecond
 	t.Cleanup(func() { runAsDialTimeout = prev })
 	gw, md := loopbackPort(t, false), loopbackPort(t, true)
 	log, _, err := runFirewallPreflight(t, rejectPort(gw)+"\n"+slowPort(md), gw, md)
@@ -421,11 +432,14 @@ func TestRunAsFirewallMetadataTimeoutPasses(t *testing.T) {
 // GH-6530: the first run of a new mock script takes up to a second on a
 // loaded host, before its start line; the start_line case runs the mock once
 // before the measured call and has a limit of 2 seconds.
+// GH-6962: both cases run the mock once before the measured call; the
+// no_start_line case has a limit of 1.5 seconds, below the 10 seconds of
+// hungPort.
 func TestRunAsFirewallMetadataNoStartRefuses(t *testing.T) {
 	for name, started := range map[string]bool{"no_start_line": false, "start_line": true} {
 		t.Run(name, func(t *testing.T) {
 			prev := runAsDialTimeout
-			runAsDialTimeout = 300 * time.Millisecond
+			runAsDialTimeout = 1500 * time.Millisecond
 			t.Cleanup(func() { runAsDialTimeout = prev })
 			gw, md := loopbackPort(t, false), loopbackPort(t, true)
 			slow := hungPort(md)
@@ -435,9 +449,7 @@ func TestRunAsFirewallMetadataNoStartRefuses(t *testing.T) {
 			}
 			s := &runAsSettings{user: "pilot-agent", group: "pilot-agents", gid: -1, home: t.TempDir()}
 			_ = mockSudoAgent(t, "", slow)
-			if started {
-				warmMockSudo(t)
-			}
+			warmMockSudo(t)
 			want := agentDialNotRun
 			if started {
 				want = agentDialNoAnswer
@@ -515,15 +527,20 @@ func TestRunAsFirewallGatewayPortAboveRangeRefuses(t *testing.T) {
 // tool that does not work.
 // mutation pin: bound the control connection by runAsDialTimeout -> this
 // test fails.
+// GH-6962: runAsDialTimeout is 1.5 seconds, so the metadata probe of a
+// warm mock sudo starts within it on a loaded host (at 200 milliseconds it
+// did not, and read as a probe that did not run); the control connection
+// sleeps 2 seconds, above the 1.5 seconds and below its own limit of 3
+// seconds (runAsControlDialTimeout).
 func TestRunAsFirewallControlDialKeepsItsLimit(t *testing.T) {
 	prev := runAsDialTimeout
-	runAsDialTimeout = 200 * time.Millisecond
+	runAsDialTimeout = 1500 * time.Millisecond
 	t.Cleanup(func() { runAsDialTimeout = prev })
 	gw, md := loopbackPort(t, false), loopbackPort(t, false)
 	// Every connection but the gateway and metadata ones (the control one)
 	// answers after more than runAsDialTimeout.
 	slowControl := fmt.Sprintf(`case "$1" in -[0-9]*) kill -s KILL -- "$1"; exit $? ;; esac
-case "$*" in *"/dev/tcp/127.0.0.1/%d;"*) echo %s; echo %s1; exit 0 ;; *"/dev/tcp/127.0.0.1/%d;"*) ;; *"/dev/tcp/"*) sleep 1 ;; esac`, gw, runAsProbeStart, runAsProbeMarker, md)
+case "$*" in *"/dev/tcp/127.0.0.1/%d;"*) echo %s; echo %s1; exit 0 ;; *"/dev/tcp/127.0.0.1/%d;"*) ;; *"/dev/tcp/"*) sleep 2 ;; esac`, gw, runAsProbeStart, runAsProbeMarker, md)
 	log, sudoLog, err := runFirewallPreflight(t, slowControl, gw, md)
 	if err != nil {
 		t.Fatalf("preflight error %v, want a pass:\n%s", err, log.String())
