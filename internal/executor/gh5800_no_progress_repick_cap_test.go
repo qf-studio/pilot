@@ -200,9 +200,11 @@ func TestDispatcher_NoProgressRepickCap_UnchangedOutcomes(t *testing.T) {
 		defer cleanup()
 
 		task := &Task{ID: "GH-5800", ProjectPath: "/project-gh-5800-infra"}
+		// Three different infra errors: three of one kind would stop the
+		// ticket through the GH-6961 identical-infra streak instead.
 		seedNoProgressRow(t, store, task, 0, ExecStatusInfra, "preflight deadlock")
-		seedNoProgressRow(t, store, task, 1, ExecStatusInfra, "preflight deadlock")
-		seedNoProgressRow(t, store, task, 2, ExecStatusInfra, "preflight deadlock")
+		seedNoProgressRow(t, store, task, 1, ExecStatusInfra, "CI outage")
+		seedNoProgressRow(t, store, task, 2, ExecStatusInfra, "git clone timed out")
 		dispatcher := NewDispatcher(store, NewRunner(), nil)
 
 		execID, err := dispatcher.beginWithGenerationRetry(task, ExecStatusQueued)
