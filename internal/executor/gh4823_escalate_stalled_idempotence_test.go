@@ -58,7 +58,7 @@ func TestEscalateStalledTask_IdempotenceKeyStability_GH4823(t *testing.T) {
 		{
 			name: "identical failure streak",
 			invoke: func(d *Dispatcher, task *Task) {
-				d.escalateIdenticalFailureStreak(task, 0, "exit status 1: permission denied")
+				d.escalateIdenticalFailureStreak(task, 0, "exit status 1: permission denied", false)
 			},
 		},
 	}

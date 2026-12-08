@@ -1876,6 +1876,16 @@ func (d *Dispatcher) consecutiveEnvClassFailures(taskID, projectPath string) int
 // going to behave differently either.
 const consecutiveIdenticalFailureThreshold = 2
 
+// consecutiveIdenticalInfraFailureThreshold is N in "the last N consecutive
+// generations for the same (task_id, project_path) ended with the status
+// infra and the same compare key (failureCompareKey)" (GH-6961). One more
+// than consecutiveIdenticalFailureThreshold: an infra failure is often gone
+// at the next run, so two in a row are still worth a third; three in a row
+// with the same rule (5 runs of 12 to 40 minutes on 2026-12-08, a daemon
+// defect behind "push failed ... the base A is not an ancestor of the tip
+// B") are not.
+const consecutiveIdenticalInfraFailureThreshold = 3
+
 // deterministicFailureReasonPrefix / identicalFailureStreakReasonPrefix tag
 // the reason string escalateStalledTask persists to the claimed execution's
 // Error column for the two GH-4586 operator-attention triggers below. They
@@ -2087,6 +2097,33 @@ func (d *Dispatcher) priorClaimsHadIdenticalFailureStreak(taskID, projectPath st
 		}
 	}
 	return true, firstErr
+}
+
+// priorClaimsHadIdenticalInfraStreak reports whether the most recent
+// consecutiveIdenticalInfraFailureThreshold executions recorded for (taskID,
+// projectPath), newest first, all have status "infra" and the same compare
+// key (failureCompareKey) of a non-empty Error — GH-6961. The compare key, not
+// the string, because the texts of two runs that fail on one rule differ in
+// commit IDs, paths and times. A row with another status between them breaks
+// the streak. Returns the newest row's Error alongside the bool. Errors (or
+// fewer than threshold rows) are treated as "no streak", the safe default.
+func (d *Dispatcher) priorClaimsHadIdenticalInfraStreak(taskID, projectPath string) (bool, string) {
+	execs, err := d.store.ListExecutionsForTask(taskID, projectPath)
+	if err != nil || len(execs) < consecutiveIdenticalInfraFailureThreshold {
+		return false, ""
+	}
+	recent := execs[:consecutiveIdenticalInfraFailureThreshold]
+	newestErr := recent[0].Error
+	if newestErr == "" {
+		return false, ""
+	}
+	key := failureCompareKey(newestErr)
+	for _, exec := range recent {
+		if exec.Status != string(ExecStatusInfra) || failureCompareKey(exec.Error) != key {
+			return false, ""
+		}
+	}
+	return true, newestErr
 }
 
 // priorClaimWasEscalatedForOperatorAttention reports whether (taskID,
@@ -2442,7 +2479,7 @@ func (d *Dispatcher) beginClaimWithGenerationRetry(task *Task, initial Status) (
 		// transiently unlucky. Route to the same operator-attention path
 		// rather than burning another generation reproducing it a third
 		// time.
-		d.escalateIdenticalFailureStreak(task, gen, errStr)
+		d.escalateIdenticalFailureStreak(task, gen, errStr, false)
 		return "", nil
 	}
 
@@ -2572,6 +2609,15 @@ func (d *Dispatcher) beginClaimWithGenerationRetry(task *Task, initial Status) (
 	// stall carve-out is capped: a task whose environment is durably broken
 	// (not just transiently flaky) must still stop retrying eventually.
 	if d.priorClaimWasInfra(task.ID, task.ProjectPath) {
+		// GH-6961: the same infra failure consecutiveIdenticalInfraFailureThreshold
+		// times in a row is not a transient environment blip (a daemon defect
+		// failed every push of one ticket the same way), so stop here instead
+		// of spending the rest of dispatcherInfraRepickCap on runs that
+		// cannot pass.
+		if hadStreak, errStr := d.priorClaimsHadIdenticalInfraStreak(task.ID, task.ProjectPath); hadStreak {
+			d.escalateIdenticalFailureStreak(task, gen, errStr, true)
+			return "", nil
+		}
 		infraDrops, _, infraErr := d.InfraDropCount(backoffKey)
 		if infraErr != nil {
 			d.log.Warn("failed to read infra drop count — dropping retry to be safe",
@@ -2824,12 +2870,19 @@ func (d *Dispatcher) escalateDeterministicFailure(task *Task, gen int, errStr st
 // reason string is tagged with identicalFailureStreakReasonPrefix so
 // priorClaimWasEscalatedForOperatorAttention can recognize this escalation
 // on later poll ticks and stay pinned to this path instead of falling
-// through to the stall carve-out.
-func (d *Dispatcher) escalateIdenticalFailureStreak(task *Task, gen int, errStr string) {
+// through to the stall carve-out. With infra set, the streak is the GH-6961
+// one of priorClaimsHadIdenticalInfraStreak: the reason says "the same
+// infrastructure failure N times" and holds the newest error text.
+func (d *Dispatcher) escalateIdenticalFailureStreak(task *Task, gen int, errStr string, infra bool) {
 	reason := identicalFailureStreakReasonPrefix + errStr
+	count := consecutiveIdenticalFailureThreshold
+	if infra {
+		count = consecutiveIdenticalInfraFailureThreshold
+		reason = identicalFailureStreakReasonPrefix + fmt.Sprintf("the same infrastructure failure %d times; the newest error: %s", count, errStr)
+	}
 	d.escalateStalledTask(task, gen, 0, reason, map[string]string{
 		"reason":            "identical_failure_streak_stalled",
-		"consecutive_count": fmt.Sprintf("%d", consecutiveIdenticalFailureThreshold),
+		"consecutive_count": fmt.Sprintf("%d", count),
 		"prior_error":       errStr,
 	})
 }
