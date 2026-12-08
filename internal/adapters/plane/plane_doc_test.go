@@ -51,8 +51,8 @@ func TestPlaneDocTaskIDNamesWebhookTaskID(t *testing.T) {
 	}
 }
 
-// mutation pin: the Priority section says that no path maps the text priority, or does not say that the webhook path does not read it -> this test fails
-func TestPlaneDocPollPathMapsTextPriorityWebhookDoesNotRead(t *testing.T) {
+// mutation pin: the Priority section says that no path maps the text priority, or says that the webhook path does not read it -> this test fails
+func TestPlaneDocBothPathsMapTextPriority(t *testing.T) {
 	sec := planeDocSection(t, readPlaneDoc(t), "### Priority")
 	if strings.Contains(sec, "no path maps the text priority") {
 		t.Error("Priority section says no path maps the text priority; the poll path maps it (studio-sdk Priority.UnmarshalJSON, sdkshim.PriorityFromSDK)")
@@ -60,8 +60,11 @@ func TestPlaneDocPollPathMapsTextPriorityWebhookDoesNotRead(t *testing.T) {
 	if !strings.Contains(sec, "The poll path maps the text priority to the task priority") {
 		t.Error("Priority section does not say that the poll path maps the text priority to the task priority")
 	}
-	if !strings.Contains(sec, "The webhook path does not read the priority") {
-		t.Error("Priority section does not say that the webhook path does not read the priority")
+	if strings.Contains(sec, "The webhook path does not read the priority") {
+		t.Error("Priority section says the webhook path does not read the priority; it maps the text priority (orchestrator.planePriority, GH-6946)")
+	}
+	if !strings.Contains(sec, "The webhook path maps the same five words to the same task priority") {
+		t.Error("Priority section does not say that the webhook path maps the text priority")
 	}
 }
 

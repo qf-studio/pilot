@@ -39,6 +39,26 @@ type WebhookWorkItemData struct {
 	LabelIDs   []string `json:"labels"`
 	ProjectID  string   `json:"project"`
 	SequenceID int      `json:"sequence_id"`
+
+	// GH-6946: optional fields for the plan. A missing field or null gives "".
+	DescriptionStripped string       `json:"description_stripped"`
+	Priority            PriorityText `json:"priority"`
+}
+
+// PriorityText is the text priority of a work item: urgent, high, medium,
+// low or none. A JSON value that is not a string (null, a number, an object)
+// decodes to "" with no error, so an unexpected payload never drops the event.
+type PriorityText string
+
+// UnmarshalJSON keeps a JSON string and turns any other value into "".
+func (p *PriorityText) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		*p = ""
+		return nil
+	}
+	*p = PriorityText(s)
+	return nil
 }
 
 // LabelResolver returns the UUID of the label with the given name in a project.
@@ -153,17 +173,20 @@ func (h *WebhookHandler) Handle(ctx context.Context, payload []byte, signature s
 		return nil
 	}
 
-	// Strip invisible Unicode from the untrusted Name field before the
-	// log line and before handing data to the pilot callback.
+	// Strip invisible Unicode from the untrusted Name and description fields
+	// before the log line and before handing data to the pilot callback.
 	cleanName, stripped := text.SanitizeUntrusted(data.Name)
-	if stripped > 0 {
+	cleanDesc, descStripped := text.SanitizeUntrusted(data.DescriptionStripped)
+	if stripped > 0 || descStripped > 0 {
 		log.Warn("invisible_unicode_stripped",
 			slog.String("source", "plane-webhook"),
 			slog.String("workitem", data.ID),
 			slog.Int("name_stripped", stripped),
+			slog.Int("description_stripped", descStripped),
 		)
 	}
 	data.Name = cleanName
+	data.DescriptionStripped = cleanDesc
 
 	log.Info("Processing pilot work item",
 		slog.String("work_item_id", data.ID),
