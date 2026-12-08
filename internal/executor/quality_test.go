@@ -222,12 +222,22 @@ func TestGateEnvironmentSummaryAndHeadline(t *testing.T) {
 			want: "- gate `test`: `make test` cannot run in this environment (check host \"unix:///var/run/docker.sock\": docker info: permission denied): not a code failure\n" +
 				"- gate `lint`: `make lint` exited with code 1",
 		},
+		{
+			// GH-6944: Docker not reachable carries the same marker.
+			name: "docker daemon not running",
+			gates: []QualityGateDetail{{Name: "test", Command: "make test", ExitCode: 2, EnvironmentFailure: true,
+				EnvironmentCause: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"}},
+			want: "- gate `test`: `make test` cannot run in this environment (Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?): not a code failure",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			outcome := &QualityOutcome{GateDetails: tt.gates}
 			if got := qualityGateFailureSummary(outcome); got != tt.want {
 				t.Errorf("summary = %q, want %q", got, tt.want)
+			}
+			if !isGateEnvironmentFailure(qualityGateFailureSummary(outcome)) {
+				t.Error("isGateEnvironmentFailure(summary) = false, want true")
 			}
 			headline := qualityGateFailureHeadline(outcome, 0, 2)
 			if !strings.Contains(headline, "could not run in this environment") || strings.Contains(headline, "auto-retries") {

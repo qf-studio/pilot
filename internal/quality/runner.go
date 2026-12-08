@@ -591,9 +591,16 @@ const gateEnvironmentCauseLen = 160
 //   - a make line for a recipe command that could not start ("make: NAME:
 //     Permission denied", "make: NAME: No such file or directory",
 //     "make: *** [...] Error 127" or "Error 126", also as "make[N]:");
-//   - a line that holds both "docker.sock" and "permission denied".
+//   - a line that holds "docker.sock" and one of "permission denied",
+//     "no such file or directory" or "connection refused" (GH-6944: the
+//     socket is refused, missing or has no daemon behind it);
+//   - a line that holds "cannot connect to the docker daemon".
 //
-// A bare "Permission denied" printed by a test is not in the class.
+// The compare ignores case. A bare "Permission denied", "No such file or
+// directory" or "connection refused" printed by a test is not in the class.
+// Decision: a test line that names a file with "docker.sock" in it ("open
+// testdata/docker.sock.golden: no such file or directory") is in the class
+// too; that rare false stop is the accepted cost of a match by text.
 func gateEnvironmentCause(exitCode int, output string) (string, bool) {
 	if exitCode == 0 {
 		return "", false
@@ -608,7 +615,7 @@ func gateEnvironmentCause(exitCode int, output string) (string, bool) {
 		lower := strings.ToLower(line)
 		if makeRecipeCannotStartRe.MatchString(line) ||
 			makeRecipeExit12xRe.MatchString(line) ||
-			(strings.Contains(lower, "docker.sock") && strings.Contains(lower, "permission denied")) {
+			dockerNotReachable(lower) {
 			return ClipGateEnvironmentCause(line), true
 		}
 	}
@@ -619,6 +626,20 @@ func gateEnvironmentCause(exitCode int, output string) (string, bool) {
 		return ClipGateEnvironmentCause(last), true
 	}
 	return "", false
+}
+
+// dockerNotReachable reports whether the lower-cased line says that the
+// Docker daemon cannot be reached from this host (GH-6944).
+func dockerNotReachable(lower string) bool {
+	if strings.Contains(lower, "cannot connect to the docker daemon") {
+		return true
+	}
+	if !strings.Contains(lower, "docker.sock") {
+		return false
+	}
+	return strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "no such file or directory") ||
+		strings.Contains(lower, "connection refused")
 }
 
 // ClipGateEnvironmentCause cuts line to gateEnvironmentCauseLen characters
