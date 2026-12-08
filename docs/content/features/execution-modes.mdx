@@ -102,13 +102,21 @@ Dispatch: A and C run in parallel
 
 ## Runs of One Project at the Same Time
 
-`max_concurrent` limits the tasks across all projects. `projects[].max_concurrent_runs` limits the runs of one project: unset means 1, the maximum is 3.
+`max_concurrent` limits the tasks across all projects. `projects[].max_concurrent_runs` limits the runs of one project; the maximum is 3. A project with no value takes `orchestrator.default_max_concurrent_runs`, which is 3 when unset.
+
+A project runs up to three tickets at the same time; set the key to 1 for serial runs. The project value wins: a project with `max_concurrent_runs: 1` runs serially even when the orchestrator default is 3, and a project with `max_concurrent_runs: 3` runs three tickets even when the orchestrator default is 1.
 
 ```yaml
+orchestrator:
+  max_concurrent: 3               # keep at 3 or more, or a third run cannot start
+  default_max_concurrent_runs: 3  # 1, 2 or 3; unset means 3
+
 projects:
   - name: my-app
-    path: ~/code/my-app
-    max_concurrent_runs: 3
+    path: ~/code/my-app            # no value: takes the orchestrator default
+  - name: legacy-app
+    path: ~/code/legacy-app
+    max_concurrent_runs: 1         # serial runs for this project only
 ```
 
 With a value above 1, a queued ticket starts beside the runs in flight only when it conflicts with none of them: a ticket that shares a directory with a running ticket, depends on it, or names no file or directory waits for a free run.
@@ -119,6 +127,10 @@ With a value above 1, a queued ticket starts beside the runs in flight only when
 orchestrator:
   # Maximum concurrent tasks (applies to parallel and auto modes)
   max_concurrent: 3
+
+  # Runs of one project at the same time when the project sets no
+  # max_concurrent_runs (1, 2 or 3; unset means 3)
+  default_max_concurrent_runs: 3
 
   execution:
     # Execution mode: "sequential", "parallel", or "auto"
@@ -139,7 +151,8 @@ orchestrator:
 | Setting | Default |
 |---------|---------|
 | `mode` | `auto` |
-| `max_concurrent` | `2` |
+| `max_concurrent` | `3` |
+| `default_max_concurrent_runs` | `3` |
 | `wait_for_merge` | `true` |
 | `poll_interval` | `30s` |
 | `pr_timeout` | `1h` |

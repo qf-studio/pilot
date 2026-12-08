@@ -399,7 +399,7 @@ func setupBriefs(reader *bufio.Reader, cfg *config.Config) error {
 	if cfg.Orchestrator == nil {
 		cfg.Orchestrator = &config.OrchestratorConfig{
 			Model:         executor.DefaultSonnetModel,
-			MaxConcurrent: 2,
+			MaxConcurrent: 3,
 		}
 	}
 	if cfg.Orchestrator.DailyBrief == nil {

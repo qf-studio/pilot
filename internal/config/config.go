@@ -263,8 +263,13 @@ type OrchestratorConfig struct {
 	// goroutines may wait for a run at once, across all projects — and the
 	// worker count of the legacy orchestrator. It does not limit the runs of
 	// one project; that is projects[].max_concurrent_runs (GH-6806).
-	MaxConcurrent int               `yaml:"max_concurrent"`
-	DailyBrief    *DailyBriefConfig `yaml:"daily_brief"`
+	MaxConcurrent int `yaml:"max_concurrent"`
+	// DefaultMaxConcurrentRuns is the run limit of a project with no
+	// projects[].max_concurrent_runs (GH-6942, TASK-664). 0 means unset,
+	// which is 3; 1 gives serial runs. A project value wins — see
+	// EffectiveMaxConcurrentRuns.
+	DefaultMaxConcurrentRuns int               `yaml:"default_max_concurrent_runs,omitempty"`
+	DailyBrief               *DailyBriefConfig `yaml:"daily_brief"`
 	// ReceiptsDigest configures the end-of-day per-run cost receipts digest
 	// (GH-5257) — a second, independently-scheduled Telegram brief listing one
 	// line per terminal execution (issue ref, diff size, duration, cost) plus
@@ -382,7 +387,8 @@ type ProjectConfig struct {
 	Navigator     bool   `yaml:"navigator"`
 	DefaultBranch string `yaml:"default_branch"`
 	// MaxConcurrentRuns is the number of runs of this project at the same
-	// time (GH-6806). 0 means unset, which is 1; at most 3 — see
+	// time (GH-6806). 0 means unset, which is
+	// orchestrator.default_max_concurrent_runs (GH-6942); at most 3 — see
 	// EffectiveMaxConcurrentRuns. Not the same as orchestrator.max_concurrent:
 	// that sizes the poller semaphore across all projects, this limits the
 	// runs of one project.
@@ -652,18 +658,26 @@ func (c *Config) FindProjectByPath(path string) *ProjectConfig {
 }
 
 // EffectiveMaxConcurrentRuns returns the number of runs at the same time of
-// the project at projectPath (GH-6806): its max_concurrent_runs, or 1 when the
-// value is unset, the path matches no project, or the config is nil. A value
-// above 3 (a config that was not validated) gives 3 (GH-6824, GH-6941).
+// the project at projectPath (GH-6806): its max_concurrent_runs when set. A
+// project with no value, and a path that matches no project, take
+// orchestrator.default_max_concurrent_runs, which is 3 when unset (GH-6942).
+// A nil config gives 1. A value above 3 (a config that was not validated)
+// gives 3 (GH-6824, GH-6941).
+//
+// Decision: parallel runs are the default (founder, 2026-12-08). A second run
+// starts only for a ticket the collision check allows; every other ticket
+// still runs alone, so a default above 1 is safe.
 func (c *Config) EffectiveMaxConcurrentRuns(projectPath string) int {
 	if c == nil {
 		return 1
 	}
-	p := c.FindProjectByPath(projectPath)
-	if p == nil || p.MaxConcurrentRuns < 1 {
-		return 1
+	if p := c.FindProjectByPath(projectPath); p != nil && p.MaxConcurrentRuns >= 1 {
+		return min(p.MaxConcurrentRuns, maxProjectConcurrentRuns)
 	}
-	return min(p.MaxConcurrentRuns, maxProjectConcurrentRuns)
+	if c.Orchestrator != nil && c.Orchestrator.DefaultMaxConcurrentRuns >= 1 {
+		return min(c.Orchestrator.DefaultMaxConcurrentRuns, maxProjectConcurrentRuns)
+	}
+	return maxProjectConcurrentRuns
 }
 
 // FindProjectByCanonicalPath returns the ProjectConfig whose Path, canonicalized
@@ -868,7 +882,7 @@ func DefaultConfig() *Config {
 		},
 		Orchestrator: &OrchestratorConfig{
 			Model:         executor.DefaultSonnetModel,
-			MaxConcurrent: 2,
+			MaxConcurrent: 3, // GH-6942: room for three runs of one project
 			DailyBrief: &DailyBriefConfig{
 				Enabled:   false,
 				Schedule:  "0 9 * * 1-5", // 9 AM weekdays
@@ -1644,6 +1658,11 @@ func (c *Config) Validate() error {
 		// Validate max_concurrent >= 1
 		if c.Orchestrator.MaxConcurrent < 1 {
 			return fmt.Errorf("orchestrator.max_concurrent must be >= 1, got %d", c.Orchestrator.MaxConcurrent)
+		}
+
+		// GH-6942: default_max_concurrent_runs is 0 (unset), 1, 2 or 3.
+		if r := c.Orchestrator.DefaultMaxConcurrentRuns; r < 0 || r > maxProjectConcurrentRuns {
+			return fmt.Errorf("orchestrator.default_max_concurrent_runs must be 0 (unset), 1, 2 or 3, got %d", r)
 		}
 
 		// Validate execution mode

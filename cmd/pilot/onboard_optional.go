@@ -56,7 +56,7 @@ func onboardAutopilot(state *OnboardState) error {
 	if cfg.Orchestrator == nil {
 		cfg.Orchestrator = &config.OrchestratorConfig{
 			Model:         executor.DefaultSonnetModel,
-			MaxConcurrent: 2,
+			MaxConcurrent: 3,
 		}
 	}
 	if cfg.Orchestrator.Autopilot == nil {
@@ -270,7 +270,7 @@ func onboardDailyBrief(state *OnboardState) error {
 	if cfg.Orchestrator == nil {
 		cfg.Orchestrator = &config.OrchestratorConfig{
 			Model:         executor.DefaultSonnetModel,
-			MaxConcurrent: 2,
+			MaxConcurrent: 3,
 		}
 	}
 	if cfg.Orchestrator.DailyBrief == nil {

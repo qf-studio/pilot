@@ -301,9 +301,14 @@ bot:
 # Orchestrator settings
 orchestrator:
   model: "claude-opus-4-6"
-  max_concurrent: 2          # Size of each poller's semaphore (poller goroutines waiting
+  max_concurrent: 3          # Size of each poller's semaphore (poller goroutines waiting
                              #   for a run, across all projects) and the legacy orchestrator's
-                             #   worker count; it does not limit the runs of one project
+                             #   worker count; it does not limit the runs of one project.
+                             #   Default 3: below 3 a third run of a project cannot start
+  default_max_concurrent_runs: 3  # Runs of one project at the same time when the project
+                             #   sets no max_concurrent_runs (unset = 3; allowed: 1, 2, 3).
+                             #   A project runs up to three tickets at the same time; set the
+                             #   key to 1 for serial runs. A project's max_concurrent_runs wins.
 
   # Execution mode (auto, sequential, or parallel)
   execution:
@@ -1193,7 +1198,9 @@ projects:
     path: "/path/to/my-app"
     navigator: true           # Use Navigator for context efficiency
     default_branch: "main"
-    # max_concurrent_runs: 1   # Runs of this project at the same time: unset = 1, at most 3.
+    # max_concurrent_runs: 1   # Runs of this project at the same time: unset =
+                               #   orchestrator.default_max_concurrent_runs (3), at most 3.
+                               #   This value wins over the orchestrator default.
                                #   Unlike orchestrator.max_concurrent (the poller semaphore
                                #   across all projects), this limits the runs of one project.
     # PR reviewers - auto-assigned when Pilot creates a PR
