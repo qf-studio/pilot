@@ -102,13 +102,19 @@ Dispatch: A and C run in parallel
 
 ## Runs of One Project at the Same Time
 
-`max_concurrent` limits the tasks across all projects. `projects[].max_concurrent_runs` limits the runs of one project: unset means 1, the maximum is 3.
+`max_concurrent` limits the tasks across all projects. `projects[].max_concurrent_runs` limits the runs of one project; the maximum is 3. A project with no value takes `orchestrator.default_max_concurrent_runs`, which is 3 when unset.
+
+A project runs up to three tickets at the same time; set the key to 1 for serial runs. The project value wins: a project with `max_concurrent_runs` keeps its value whatever `default_max_concurrent_runs` says.
 
 ```yaml
+orchestrator:
+  max_concurrent: 3                # default 3; with 2 a third run of a project cannot start
+  default_max_concurrent_runs: 1   # serial runs for every project without its own value
+
 projects:
   - name: my-app
     path: ~/code/my-app
-    max_concurrent_runs: 3
+    max_concurrent_runs: 3         # the project value wins
 ```
 
 With a value above 1, a queued ticket starts beside the runs in flight only when it conflicts with none of them: a ticket that shares a directory with a running ticket, depends on it, or names no file or directory waits for a free run.
@@ -139,7 +145,8 @@ orchestrator:
 | Setting | Default |
 |---------|---------|
 | `mode` | `auto` |
-| `max_concurrent` | `2` |
+| `max_concurrent` | `3` |
+| `default_max_concurrent_runs` | `3` |
 | `wait_for_merge` | `true` |
 | `poll_interval` | `30s` |
 | `pr_timeout` | `1h` |
