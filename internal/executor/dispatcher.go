@@ -5218,6 +5218,8 @@ func buildTaskFromExecution(exec *memory.Execution) *Task {
 
 		inheritedHeadSHA:  exec.InheritedHead,
 		ContinueBranchSHA: exec.ContinueBranchSHA, // GH-6233
+		FromPR:            exec.FromPR,            // GH-6960
+		FixFromSHA:        exec.FixFromSHA,        // GH-6960
 		billingMode:       exec.BillingMode,       // GH-6016
 
 		AcceptanceCriteria: acceptance.Extract(exec.TaskDescription),

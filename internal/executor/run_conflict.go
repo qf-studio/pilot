@@ -85,8 +85,10 @@ func soloRunConflict(e *memory.Execution) string {
 	// Every row records its branch: the default pilot/<task ID> of the ticket
 	// itself is no conflict. A branch of a different ticket (a fix on a
 	// borrowed branch, a child of a decomposed ticket on its parent's branch;
-	// see mergedPRCheckBranch) and a continued or inherited head are.
-	if (e.TaskBranch != "" && e.TaskBranch != "pilot/"+e.TaskID) || e.ContinueBranchSHA != "" || e.InheritedHead != "" {
+	// see mergedPRCheckBranch), a continued or inherited head and the pull
+	// request a fix ticket continues (GH-6960) are.
+	if (e.TaskBranch != "" && e.TaskBranch != "pilot/"+e.TaskID) || e.ContinueBranchSHA != "" || e.InheritedHead != "" ||
+		e.FromPR > 0 || e.FixFromSHA != "" {
 		return runConflictContinuesBranch
 	}
 	// Only the GitHub poller holds back tickets that name the same directories.
