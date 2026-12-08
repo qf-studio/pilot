@@ -322,6 +322,17 @@ func finishAgentWorkspace(s *runAsSettings, wsPath string, rec *agentWorkspaceRe
 	// The record stays until the decision: agentWorkspaceTipSafe reads the
 	// base from it.
 	defer agentWorkspaceBases.Delete(wsPath)
+	// TASK-656: before the workspace is removed or kept, stop each process of
+	// the agent user that still works in it (a setsid shell is outside the
+	// group of the kill). A failure never changes the result of the run.
+	if n, err := sweepAgentRunProcessesFunc(s, wsPath); err != nil || n > 0 {
+		slog.Warn("agent workspace process sweep: processes of the run were stopped, or the sweep failed",
+			slog.String("task_id", rec.taskID),
+			slog.String("workspace", wsPath),
+			slog.Int("count", n),
+			slog.Any("error", err),
+		)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), agentWorkspaceRemoveTimeout)
 	defer cancel()
 	if why := agentWorkspaceKeepReason(ctx, wsPath, rec); why != "" {
