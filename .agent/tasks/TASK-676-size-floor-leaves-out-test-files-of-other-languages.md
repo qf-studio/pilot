@@ -1,6 +1,6 @@
 # TASK-676: The size floor gate leaves out test files of other languages — spec files, test files and the directory `__tests__` count as tests, as Go test files do
 
-**Status**: 🚀 **12-08 23:20Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6975](https://github.com/qf-studio/pilot/issues/6975).**
+**Status**: 🚀 **12-08 23:12Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6975](https://github.com/qf-studio/pilot/issues/6975).**
 **Created**: 2026-12-08
 **Assignee**: Navigator session (research), then Pilot
 
