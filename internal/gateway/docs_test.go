@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // --- fixture helpers ---------------------------------------------------
@@ -245,6 +246,168 @@ func TestHandleDocsTree_MethodNotAllowed(t *testing.T) {
 
 	if w.status != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want 405", w.status)
+	}
+}
+
+func TestHandleDocsTree_Title(t *testing.T) {
+	root := buildDocsFixture(t)
+	agent := filepath.Join(root, ".agent")
+	docsWriteFile(t, filepath.Join(agent, "system", "untitled.md"), "no heading here\n")
+
+	// A symlink inside system/ to a Markdown file outside .agent/: listed by
+	// the walk, but its title must never come from the outside file.
+	const outsideHeading = "Outside Secret Heading"
+	outsideFile := filepath.Join(t.TempDir(), "outside.md")
+	docsWriteFile(t, outsideFile, "# "+outsideHeading+"\n")
+	symlinkOK := os.Symlink(outsideFile, filepath.Join(agent, "system", "escape.md")) == nil
+
+	s := newTestServerWithDocsProject(root)
+
+	tests := []struct {
+		name      string
+		query     string
+		wantLen   int // -1: no length check
+		wantTitle map[string]string
+		needLink  bool
+	}{
+		{
+			name:    "every entry has a title",
+			query:   "",
+			wantLen: -1,
+			wantTitle: map[string]string{
+				"DEVELOPMENT-README.md":             "readme",
+				"system/saas-roadmap.md":            "roadmap",
+				"system/untitled.md":                "untitled",
+				"knowledge/memories/patterns/p1.md": "pattern 1",
+			},
+		},
+		{
+			name:      "limit 1 returns one titled entry",
+			query:     "?limit=1",
+			wantLen:   1,
+			wantTitle: map[string]string{"DEVELOPMENT-README.md": "readme"},
+		},
+		{
+			name:      "symlink escape gets its file name",
+			query:     "",
+			wantLen:   -1,
+			wantTitle: map[string]string{"system/escape.md": "escape"},
+			needLink:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.needLink && !symlinkOK {
+				t.Skip("symlinks not supported on this system")
+			}
+			req := httpTestRequest(t, http.MethodGet, "/api/v1/docs/tree"+tc.query, nil)
+			w := newTestResponseRecorder()
+			s.handleDocsTree(w, req)
+			if w.status != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body=%s)", w.status, w.body.String())
+			}
+			if strings.Contains(w.body.String(), outsideHeading) {
+				t.Errorf("answer leaks the outside file text: %s", w.body.String())
+			}
+
+			var raw struct {
+				Entries []map[string]any `json:"entries"`
+			}
+			if err := json.Unmarshal(w.body.Bytes(), &raw); err != nil {
+				t.Fatalf("unmarshal: %v (body=%s)", err, w.body.String())
+			}
+			if tc.wantLen >= 0 && len(raw.Entries) != tc.wantLen {
+				t.Fatalf("len(Entries) = %d, want %d", len(raw.Entries), tc.wantLen)
+			}
+			byPath := make(map[string]string, len(raw.Entries))
+			for _, e := range raw.Entries {
+				title, ok := e["title"].(string)
+				if !ok || title == "" {
+					t.Errorf("entry %v: title missing or empty", e["path"])
+				}
+				path, _ := e["path"].(string)
+				byPath[path] = title
+			}
+			for path, want := range tc.wantTitle {
+				got, ok := byPath[path]
+				if !ok {
+					t.Errorf("missing entry %q", path)
+					continue
+				}
+				if got != want {
+					t.Errorf("entry %q title = %q, want %q", path, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDocsFirstH1(t *testing.T) {
+	longHeading := strings.Repeat("é", 300)
+	// Filler that ends exactly at byte 4091: the heading mark takes bytes
+	// 4091-4092, so the 4096-byte read keeps one "é" (2 bytes) and cuts the
+	// second in the middle.
+	cutFiller := strings.Repeat("x", 4090) + "\n"
+
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"heading on first line", "# Hello World\n\nbody\n", "Hello World"},
+		{"heading after front matter", "---\ntitle: ignored\n---\n# After Front Matter\n", "After Front Matter"},
+		{"no heading", "just text\nmore text\n", "doc"},
+		{"only level-2 heading", "## Second Level\n", "doc"},
+		{"heading in fenced code block", "```\n# not a title\n```\n~~~\n# nor this\n~~~\n# Real Title\n", "Real Title"},
+		{"empty file", "", "doc"},
+		{"front matter with no end", "---\ntitle: x\n# Heading\n", "doc"},
+		{"closing hashes removed", "#   Spaced Title ##  \n", "Spaced Title"},
+		{"inner hash kept", "# C#\n", "C#"},
+		{"heading of 300 runes", "# " + longHeading + "\n", strings.Repeat("é", 200)},
+		{"heading after byte 4096", strings.Repeat("filler line\n", 400) + "# Too Late\n", "doc"},
+		{"rune cut by byte limit", cutFiller + "# " + strings.Repeat("é", 10) + "\n", "é"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			agent := filepath.Join(root, ".agent")
+			docsWriteFile(t, filepath.Join(agent, "system", "doc.md"), tc.content)
+
+			got := docsFirstH1(agent, "system/doc.md")
+			if got != tc.want {
+				t.Errorf("docsFirstH1 = %q, want %q", got, tc.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Errorf("docsFirstH1 = %q is not valid UTF-8", got)
+			}
+			if n := utf8.RuneCountInString(got); n > docsTitleMaxRunes {
+				t.Errorf("title has %d runes, want <= %d", n, docsTitleMaxRunes)
+			}
+		})
+	}
+}
+
+func TestDocsFirstH1_GuardRefusesPath(t *testing.T) {
+	root := buildDocsFixture(t)
+	agent := filepath.Join(root, ".agent")
+
+	tests := []struct {
+		name    string
+		relPath string
+		want    string
+	}{
+		{"outside every subtree", "random.md", "random"},
+		{"missing file", "system/missing.md", "missing"},
+		{"dotdot traversal", "../outside.md", "outside"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := docsFirstH1(agent, tc.relPath); got != tc.want {
+				t.Errorf("docsFirstH1(%q) = %q, want %q", tc.relPath, got, tc.want)
+			}
+		})
 	}
 }
 
