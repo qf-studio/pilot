@@ -1,6 +1,6 @@
 # TASK-671: Quality gates as the agent user — tools from the daemon user's home and tests that need Docker
 
-**Status**: ✅ **12-07 12:40Z: the clear stop is RELEASED in v2.334.0 (a hand tag on the founder's word, 12:14Z; the box runs it since 12:16Z).** The daemon's own review of PR 6925 found two real points that the session's review did not find (an optional gate in the class stopped a ticket whose required gate failed for code; no repair sentence for a failure that is also a permanent pattern); its ticket #6929 → PR#6932 merged 11:46Z and is reviewed (no defect). v2.334.0 did not hold PR 6932; v2.335.0 (12-07 15:12Z, on the box 15:15Z) holds it. Before: ✅ **12-07 10:55Z: the clear stop merged (#6924 → PR#6925, 10:53Z, `78595edfa`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6925#issuecomment-7479756998): no defect; the three mutations of the ticket each fail the intended test.** The pull request was held from 12-04 16:27Z: CI refused one test double that discarded the arguments of `Backend.Execute`, and the daemon filed no fix ticket (size guard: 262 production lines, limit 200). The repair was one hand commit on the branch (`649d5c259`, founder word 12-07); the daemon took the pull request again and merged it. Not in a release yet (train 15:00Z). Open: the container part (check date 12-08), the box image step, a live case as proof. Before: 🟡 **12-04 15:56Z: founder go for the repair. Part 1 (the tools) needs no step: `bun` and `pnpm` are system-wide on the box since 12-01, and the agent user runs them (the table of 11:11Z was wrong and is corrected below). Part 2 (a clear stop for a gate that cannot run) is DISPATCHED 15:57Z → [pilot#6924](https://github.com/qf-studio/pilot/issues/6924) (`pilot` + `no-decompose`). Part 3 (container tests) is for the check date.** Before: 📅 **Check date 2026-12-08 (founder go, 12-04):** on that day the session brings one line of state, and the founder gives a go, a new date or a park. Open until then: the founder's go for the repair (the install of `bun` and `pnpm` on the box, the ticket for a clear stop, gate commands with no container tests); no repair step is done before that word. Before: 🚧 Planned 2026-12-04 10:40Z; no ticket yet. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "close TASK-651 with this limit on record, and open one small task"). The first step is a read of the box and a design choice; it needs no code.
+**Status**: 🚀 **12-08 13:53Z: the founder decided the container part: the gate of the box runs no container tests, CI runs them (a project gets a gate command with no container through its `quality` block).** The founder asked for a check against "the change that runs tests before CI": the gates of a run (build, test, lint) run before the pull request since long; the changes of 12-01 (25 minutes for a package in the push gate of a laptop) and of 12-07 (the clear stop) do not conflict with the decision, because each test with no container still runs before CI. This repository has no container test. One ticket is dispatched ([#6944](https://github.com/qf-studio/pilot/issues/6944)): a missing Docker socket or a stopped Docker service is in the class "cannot run in this environment" (today only "permission denied" on the socket is), so such a gate gets no retry. Open: the gate command with no container for the two projects with container tests (their repositories, not this one); the box image step for `bun` and `pnpm` (TASK-657); a live case of the clear stop. Before: ✅ **12-07 12:40Z: the clear stop is RELEASED in v2.334.0 (a hand tag on the founder's word, 12:14Z; the box runs it since 12:16Z).** The daemon's own review of PR 6925 found two real points that the session's review did not find (an optional gate in the class stopped a ticket whose required gate failed for code; no repair sentence for a failure that is also a permanent pattern); its ticket #6929 → PR#6932 merged 11:46Z and is reviewed (no defect). v2.334.0 did not hold PR 6932; v2.335.0 (12-07 15:12Z, on the box 15:15Z) holds it. Before: ✅ **12-07 10:55Z: the clear stop merged (#6924 → PR#6925, 10:53Z, `78595edfa`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6925#issuecomment-7479756998): no defect; the three mutations of the ticket each fail the intended test.** The pull request was held from 12-04 16:27Z: CI refused one test double that discarded the arguments of `Backend.Execute`, and the daemon filed no fix ticket (size guard: 262 production lines, limit 200). The repair was one hand commit on the branch (`649d5c259`, founder word 12-07); the daemon took the pull request again and merged it. Not in a release yet (train 15:00Z). Open: the container part (check date 12-08), the box image step, a live case as proof. Before: 🟡 **12-04 15:56Z: founder go for the repair. Part 1 (the tools) needs no step: `bun` and `pnpm` are system-wide on the box since 12-01, and the agent user runs them (the table of 11:11Z was wrong and is corrected below). Part 2 (a clear stop for a gate that cannot run) is DISPATCHED 15:57Z → [pilot#6924](https://github.com/qf-studio/pilot/issues/6924) (`pilot` + `no-decompose`). Part 3 (container tests) is for the check date.** Before: 📅 **Check date 2026-12-08 (founder go, 12-04):** on that day the session brings one line of state, and the founder gives a go, a new date or a park. Open until then: the founder's go for the repair (the install of `bun` and `pnpm` on the box, the ticket for a clear stop, gate commands with no container tests); no repair step is done before that word. Before: 🚧 Planned 2026-12-04 10:40Z; no ticket yet. Founder go: 12-04 ("Ok, let's continue" on the list of 12-03; the item "close TASK-651 with this limit on record, and open one small task"). The first step is a read of the box and a design choice; it needs no code.
 **Created**: 2026-12-04
 **Assignee**: Navigator session (research and box reads), then Pilot
 
@@ -66,13 +66,14 @@ A check of a tool for the agent user must run the command AS that user (`sudo -n
 
 ### Phase 1: Facts and design
 - [x] 1. Read the gate commands and tools of each project of the box; write the table (operator)
-- [ ] 2. Compare the choices for containers: rootless Docker for the agent user, Podman, or no container tests in the gate; write the choice with its cost (needs 1)
+- [x] 2. **Decided 12-08 (founder): no container tests in the gate of the box; CI runs them.** Compare the choices for containers: rootless Docker for the agent user, Podman, or no container tests in the gate; write the choice with its cost (needs 1)
 
 ### Phase 2: The box
 - [ ] 3. `bun` and `pnpm` in the system paths become part of the box image through the infra repository (they are on the box since 12-01 by a hand install; operator with the infrastructure owner)
 
 ### Phase 3: The daemon
 - [x] 4. A gate that cannot start its tool or reach Docker ends the run with a clear reason and no retry (needs 1) (#6924)
+- [ ] 5. A missing Docker socket and a stopped Docker service are in the same class (#6944)
 
 ### Side tracks
 - [x] Remove the eight kept agent workspaces of 12-01 — DONE 12-04 13:15Z on the founder's word; the directory is empty (operator; each holds one commit that is on no remote, and both tickets are delivered by other pull requests)
@@ -80,7 +81,7 @@ A check of a tool for the agent user must run the command AS that user (`sudo -n
 
 ### Waits for you
 - [x] The word to remove the eight kept workspaces (given 12-04).
-- [ ] The choice of step 2, when it is written.
+- [x] The choice of step 2 (given 12-08: no container tests in the gate of the box).
 
 ---
 
@@ -152,6 +153,48 @@ Any change of the host, of run_as_user or of the preflight. A way to run contain
 
 ---
 
+### LEG G2 — repo: qf-studio/pilot — title: fix(quality): a gate whose tests cannot reach Docker is in the class "cannot run in this environment" — a missing socket or a stopped Docker service gets no retry
+
+probe: present qf-studio/pilot func[[:space:]]gateEnvironmentCause\(exitCode
+probe: present qf-studio/pilot func[[:space:]]isGateEnvironmentFailure\(text
+probe: absent  qf-studio/pilot func[[:space:]]TestGateEnvironmentCause_DockerNotReachabl[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-671 (quality gates as the agent user). The function gateEnvironmentCause in `internal/quality/runner.go` says whether a failed gate cannot run on this host; such a gate stops the ticket at the first failure with a clear reason (no code change can repair it). For Docker the class holds one case: a line with both "docker.sock" and "permission denied".
+
+A host can refuse Docker in other ways, and the result for the ticket is the same. The socket file does not exist for the user of the gate ("dial unix /var/run/docker.sock: connect: no such file or directory"). The service does not run ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", "dial unix /var/run/docker.sock: connect: connection refused"). Today each of these is a plain code failure: the run is repeated and the agent tries to repair code that has no defect.
+
+The founder decided on 2026-12-08: the gate of a host with a restricted agent user runs no container tests; CI runs them. A project gets a gate command with no container through its quality block. This issue is the safety net for a project that has no such command yet.
+
+The dispatcher finds the class by the marker text of the gate summary line (isGateEnvironmentFailure in `internal/executor/dispatcher.go`), not by the cause line. So the dispatcher needs no change.
+
+## Scope
+
+1. `internal/quality/runner.go`, gateEnvironmentCause: a line is in the class when it holds "docker.sock" and one of "permission denied", "no such file or directory", "connection refused"; or when it holds "cannot connect to the docker daemon". The compare ignores case, as today. Update the comment list of the class.
+2. Tests, table-driven, test name TestGateEnvironmentCause_DockerNotReachable, in `internal/quality/gh5622_test.go` or a new file beside it: each of the three messages of the Context gives the class and the line as the cause; the same messages with exit code 0 do not; a line "open testdata/docker.sock.golden: no such file or directory" IS in the class (document this in the comment as an accepted cost); a line "no such file or directory" with no "docker.sock" is not; a line "connection refused" with no "docker.sock" is not.
+3. One test that the gate summary line of such a failure carries the marker that isGateEnvironmentFailure matches (look for the existing test of the permission case and add a case).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/quality/` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'GateEnvironment'` passes; paste the output into the PR body.
+- [ ] Keep only the "permission denied" case -> TestGateEnvironmentCause_DockerNotReachable fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A way to run containers as the agent user. A probe for Docker before the gate. The stop reason text and the repair sentence. Optional gates (they already stop nothing). The per-project gate commands.
+
+## Refs
+
+- Navigator TASK-671 in this repo
+
+---
+
 ## Out of Scope
 
 - Any right for the agent user that is equal to root (the group docker, sudo).
@@ -189,3 +232,4 @@ Any change of the host, of run_as_user or of the preflight. A way to run contain
 ## Refs
 
 - G1 → https://github.com/qf-studio/pilot/issues/6924
+- G2 → https://github.com/qf-studio/pilot/issues/6944

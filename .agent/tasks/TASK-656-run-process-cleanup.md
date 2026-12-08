@@ -1,6 +1,6 @@
 # TASK-656: Run process clean-up — the daemon stops every process that a run started; a gate that its time limit killed says so
 
-**Status**: 📅 **Check date 2026-12-08 (founder go, 12-04):** on that day the session brings one line of state, and the founder gives a go, a new date or a park. The box read for leftover processes comes on that day, then a new design or the close. Before: ✅ **12-02 15:15Z: the gate time limit text (#6889) is released in v2.332.0; the box runs it.** The sweep tickets stay held; new box read on 12-08. Before: ✅ **12-02 13:50Z: the gate time limit ticket merged (#6889 → PR#6895, 13:46Z, `db10587bb`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6895#issuecomment-7347487994): three mutations each fail the intended test, no defect.** Not in a release yet. The sweep tickets stay held; new box read on 12-08. Before: 🚀 **12-02 12:00Z: the gate time limit ticket is DISPATCHED → [pilot#6889](https://github.com/qf-studio/pilot/issues/6889) (`pilot` + `no-decompose`).** Founder decisions 12-02: question 3 go; questions 1, 2 and 4 (the sweep) are HELD; question 5 has no use now. Reason for the hold: the plan predates the separate agent user (on since 11-26). Box read 12-02 11:51Z: 8 leftover processes (133 on 11-19), each of `ec2-user` and 12 days old or more, none from after 11-26. A sweep by the daemon cannot stop processes of the agent user without sudo, so the sweep tickets need a new design. The 8 old processes were stopped by hand at 12:00Z with the founder's word (`box-orphans-stop.sh`: 8 matched, 0 left, the daemon stayed up). Next: the review of the ticket after its merge; a new box read on 12-08; then a proposal for the sweep tickets or the close of the task. Before: 📋 Planned 2026-11-19. Founder go for the task: 11-19 ("yes"). No leg is dispatched. One decision round is open (see "Waits for you").
+**Status**: 🚀 **12-08 13:53Z: the founder approved the repair for runs as the agent user ("no extra should run if no needed"); one ticket is dispatched ([#6943](https://github.com/qf-studio/pilot/issues/6943)): at the end of each run the daemon stops, AS the agent user, each process whose working directory is in the workspace of that run.** Fact of 12-08 10:37Z (box, read as root): one leftover shell of the agent user from the run of ticket 6933, parent 1, 22 hours old; stopped by hand at 13:48Z on the founder's word (0 left). Cause (code research 12-08): the only kill is a signal to the process group of the sudo process; a shell with its own session is outside that group; no sweep is in the code (only the time-limit text of step 3 merged); the daemon user cannot signal a process of the agent user directly, but the sudo rule lets it run each command as that user. Known gap of the ticket: a process that left the workspace directory. The held steps 1, 2 and 4 to 8 stay held. Before: 📅 **Check date 2026-12-08 (founder go, 12-04):** on that day the session brings one line of state, and the founder gives a go, a new date or a park. The box read for leftover processes comes on that day, then a new design or the close. Before: ✅ **12-02 15:15Z: the gate time limit text (#6889) is released in v2.332.0; the box runs it.** The sweep tickets stay held; new box read on 12-08. Before: ✅ **12-02 13:50Z: the gate time limit ticket merged (#6889 → PR#6895, 13:46Z, `db10587bb`) and is reviewed after the merge (https://github.com/qf-studio/pilot/pull/6895#issuecomment-7347487994): three mutations each fail the intended test, no defect.** Not in a release yet. The sweep tickets stay held; new box read on 12-08. Before: 🚀 **12-02 12:00Z: the gate time limit ticket is DISPATCHED → [pilot#6889](https://github.com/qf-studio/pilot/issues/6889) (`pilot` + `no-decompose`).** Founder decisions 12-02: question 3 go; questions 1, 2 and 4 (the sweep) are HELD; question 5 has no use now. Reason for the hold: the plan predates the separate agent user (on since 11-26). Box read 12-02 11:51Z: 8 leftover processes (133 on 11-19), each of `ec2-user` and 12 days old or more, none from after 11-26. A sweep by the daemon cannot stop processes of the agent user without sudo, so the sweep tickets need a new design. The 8 old processes were stopped by hand at 12:00Z with the founder's word (`box-orphans-stop.sh`: 8 matched, 0 left, the daemon stayed up). Next: the review of the ticket after its merge; a new box read on 12-08; then a proposal for the sweep tickets or the close of the task. Before: 📋 Planned 2026-11-19. Founder go for the task: 11-19 ("yes"). No leg is dispatched. One decision round is open (see "Waits for you").
 **Created**: 2026-11-19
 **Assignee**: Pilot
 
@@ -70,7 +70,7 @@ At the end of a run the daemon stops each process that the run started. At its s
 - [ ] 8. On shutdown the daemon waits for the kill of the agent processes before it exits. (needs 6)
 
 ### Side tracks
-- [ ] The sweep for processes of the agent user when `run_as_user` is set (a kill through sudo). A later leg, after TASK-651 turns the option on.
+- [ ] The sweep for processes of the agent user when `run_as_user` is set: at the end of a run, by the workspace path, through sudo as the agent user (#6943, dispatched 12-08 13:53Z)
 
 ### Waits for you
 - [x] The decision round below (D1 to D5) — answered 12-02: D3 go; D1, D2 and D4 held; D5 has no use now.
@@ -394,6 +394,53 @@ The hot restart of the self-upgrade (the process image is replaced, the runs sta
 
 ---
 
+### LEG S1 — repo: qf-studio/pilot — title: fix(executor): at the end of a run as the agent user the daemon stops each process that still works in the workspace of that run
+
+probe: present qf-studio/pilot func[[:space:]]finishAgentWorkspace\(s
+probe: present qf-studio/pilot func[[:space:]]agentCommandAs\(ctx
+probe: present qf-studio/pilot func[[:space:]]killAgentProcessGroup\(cmd
+probe: absent  qf-studio/pilot func[[:space:]]sweepAgentRunProcesses\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-656 (run process clean-up). With the config option run_as_user the daemon starts the agent session as a second Unix user through sudo (agentCommandAs in `internal/executor/agent_command.go`). The only kill is killAgentProcessGroup: a signal to the process group of the sudo process. A shell that the agent session starts with its own session (setsid) is not in that group. After the run it has parent 1 and lives on.
+
+Seen on a production host on 2026-12-08: one shell of the agent user, parent 1, 22 hours old, working directory inside the agent workspace of a ticket that was complete. No code stops such a process: no sweep exists, and the daemon user cannot signal a process of the agent user directly. The sudo rule of the host lets the daemon user run each command AS the agent user and nothing as root.
+
+Each run as the agent user has its own workspace directory (the name holds the project, the task ID and a time in nanoseconds; see `internal/executor/agent_workspace.go`). The full path is unique for the run. Up to three runs of one project can be in flight; their workspaces are siblings in one directory.
+
+What must not happen: a process of a different run is stopped; a process is stopped by its user name only (no pkill -u, no killall); the sweep runs on a host with no run_as_user.
+
+## Scope
+
+1. A new function sweepAgentRunProcesses(s *runAsSettings, wsPath string) (stopped int, err error) in `internal/executor/process_group.go` or a new file beside it. It builds one command with agentCommandAs: sh -c with a script, and the workspace path as the first argument of the script (never put the path into the script text). It returns 0 and nil with no command when s is nil, when wsPath is empty or not absolute, or when the system is not Linux.
+2. The script: for each numeric entry of /proc, skip process 1, the shell itself and its parent; read the link cwd; cut a trailing " (deleted)"; match when the result equals the workspace path or begins with the workspace path plus "/". Send TERM to each match, wait 2 seconds, send KILL to each match that still lives, print the count. A process whose cwd cannot be read is skipped.
+3. Call the function one time for each run that had an agent workspace, before the workspace is removed or kept (finishAgentWorkspace is the place: it has both arguments). Use a fresh context with a limit of 15 seconds, not the context of the run. An error or a count above 0 is one Warn line with the task ID, the workspace and the count; an error never changes the result of the run.
+4. Tests of the script, table-driven, Linux only (skip on other systems), with no sudo: run the script text as the current user against a temporary directory tree. Start one child with its own session (setsid sleep 300, or Setsid in SysProcAttr) in each of: the workspace, a directory below it, a sibling whose name has the workspace name as a prefix (ws-1 and ws-10), a different workspace. Assert: the first two are gone, the last two live. One more case: the workspace directory is removed before the sweep (the cwd link then ends with " (deleted)") and the process is still stopped.
+5. A test of the command: replace the seam execCommandContext (the tests in `internal/executor/agent_command_session_test.go` show the pattern) and assert the argument list: sudo, the agent user, sh, -c, the script, and the workspace path as its own argument.
+6. A test of the call: a run with run_as_user set calls the sweep one time with the workspace path of that run; a run with no run_as_user makes no call. A test double for Backend.Execute in this test must record its arguments (the CI check "Check Argument-Discarding Mocks" refuses a double that discards them).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `GOOS=darwin go build ./...` passes (the function is a no-op there); paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'SweepAgentRunProcesses'` passes; paste the output into the PR body.
+- [ ] Match by a plain prefix with no "/" -> the case of the sibling ws-10 fails
+- [ ] Remove the call in finishAgentWorkspace -> the test of the call fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A sweep at the start of the daemon or on a timer. A run marker in the environment. Processes of the daemon user (the legs R4 to R7 of this document, held). A process that left the workspace directory. cgroups. Any change of the sudo rule of a host.
+
+## Refs
+
+- Navigator TASK-656 in this repo
+
+---
+
 ## Out of Scope
 
 - cgroups and systemd scopes: the daemon host runs the daemon in a tmux session scope with no managed cgroup. A later decision.
@@ -448,3 +495,4 @@ On the daemon host after the release with R7 (read-only): the count of processes
 ## Refs
 
 - R3 → https://github.com/qf-studio/pilot/issues/6889
+- S1 → https://github.com/qf-studio/pilot/issues/6943
