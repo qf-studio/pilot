@@ -81,6 +81,10 @@ type Pilot struct {
 	approvalInjected       bool  // approvalMgr (and any Slack approval handler) came from the caller (GH-5758)
 	dashboardFS            fs.FS // Embedded React frontend (GH-1612)
 
+	// processPlaneTicket replaces orchestrator.ProcessPlaneTicket when set, so
+	// a test can see the project path the webhook path picks (GH-6951).
+	processPlaneTicket func(ctx context.Context, item *plane.WebhookWorkItemData, projectPath string) error
+
 	// linearTasks maps task IDs to Linear issue IDs for completion callbacks
 	linearTasks   map[string]linearTaskInfo
 	linearTasksMu sync.Mutex
@@ -1526,12 +1530,15 @@ func planeLabelResolver(cfg *plane.Config) plane.LabelResolver {
 
 // handlePlaneWorkItem handles a new Plane work item (GH-2044)
 func (p *Pilot) handlePlaneWorkItem(ctx context.Context, item *plane.WebhookWorkItemData) error {
-	logging.WithComponent("pilot").Info("Received Plane work item",
+	logging.WithComponent("plane").Info("Received Plane work item",
 		slog.String("id", item.ID),
 		slog.String("name", item.Name))
 
 	projectPath := planeWorkItemProjectPath(p.config, item)
 
+	if p.processPlaneTicket != nil {
+		return p.processPlaneTicket(ctx, item, projectPath)
+	}
 	return p.orchestrator.ProcessPlaneTicket(ctx, item, projectPath)
 }
 
@@ -1555,15 +1562,12 @@ func planeWorkItemProjectPath(cfg *config.Config, item *plane.WebhookWorkItemDat
 	}
 
 	defaultPath, projectName := "", ""
+	if proj := firstProject(cfg); proj != nil {
+		defaultPath, projectName = proj.Path, proj.Name
+	}
 	hasPairing := false
-	for i, proj := range cfg.Projects {
-		if proj == nil {
-			continue
-		}
-		if i == 0 {
-			defaultPath, projectName = proj.Path, proj.Name
-		}
-		if proj.Plane != nil {
+	for _, proj := range cfg.Projects {
+		if proj != nil && proj.Plane != nil {
 			hasPairing = true
 		}
 	}
@@ -1582,10 +1586,19 @@ func planeWorkItemProjectPath(cfg *config.Config, item *plane.WebhookWorkItemDat
 
 // defaultProjectPath returns the first configured project path
 func (p *Pilot) defaultProjectPath() string {
-	if len(p.config.Projects) > 0 {
-		return p.config.Projects[0].Path
+	if proj := firstProject(p.config); proj != nil {
+		return proj.Path
 	}
 	return ""
+}
+
+// firstProject returns the first project entry, or nil when there is none
+// or it is nil (GH-6951). It is the default project of every webhook path.
+func firstProject(cfg *config.Config) *config.ProjectConfig {
+	if cfg == nil || len(cfg.Projects) == 0 {
+		return nil
+	}
+	return cfg.Projects[0]
 }
 
 // handleGitlabIssue handles a new GitLab issue
