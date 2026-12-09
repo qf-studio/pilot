@@ -133,7 +133,7 @@ func TestHandleCIPassed_SetsEscalationReason(t *testing.T) {
 		requireAppr  bool
 		wantInReason string
 	}{
-		{name: "size-floor gate stamps its reason", additions: SizeFloorThreshold + 1, wantInReason: "net lines"},
+		{name: "size-floor gate stamps its reason", additions: DefaultSizeFloorThreshold + 1, wantInReason: "net lines"},
 		{name: "env require_approval stamps env wording", additions: 1, requireAppr: true, wantInReason: "require_approval=true"},
 	}
 

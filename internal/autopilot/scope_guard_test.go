@@ -248,7 +248,7 @@ func TestSizeFloorReason(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := SizeFloorReason(tc.files)
+			got := SizeFloorReason(tc.files, DefaultSizeFloorThreshold)
 			if tc.want && got == "" {
 				t.Errorf("expected size-floor to fire, got empty reason")
 			}
@@ -337,7 +337,7 @@ func TestSizeFloorReason_BookkeepingExclusion(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := SizeFloorReason(tc.files)
+			got := SizeFloorReason(tc.files, DefaultSizeFloorThreshold)
 			if tc.want && got == "" {
 				t.Errorf("expected size-floor to fire, got empty reason")
 			}
@@ -359,7 +359,7 @@ func TestSizeFloorReason_TestExclusion(t *testing.T) {
 	}{
 		{
 			// #4279 shape: 90 production, 290 test, 28 bookkeeping — well
-			// under the 500-line SizeFloorThreshold on production alone.
+			// under the 500-line DefaultSizeFloorThreshold on production alone.
 			name: "GH-4279 shape: 90 production + 290 test + 28 bookkeeping — no escalation",
 			files: []*github.PRFile{
 				{Filename: "internal/autopilot/dispatcher.go", Status: "modified", Additions: 90},
@@ -386,7 +386,7 @@ func TestSizeFloorReason_TestExclusion(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := SizeFloorReason(tc.files)
+			got := SizeFloorReason(tc.files, DefaultSizeFloorThreshold)
 			if tc.want && got == "" {
 				t.Errorf("expected size-floor to fire, got empty reason")
 			}
@@ -531,7 +531,7 @@ func TestSizeFloorReason_OtherLanguageTests(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := SizeFloorReason(tc.files)
+			got := SizeFloorReason(tc.files, DefaultSizeFloorThreshold)
 			if len(tc.wantContain) == 0 {
 				if got != "" {
 					t.Errorf("expected no size-floor fire, got %q", got)
@@ -544,5 +544,62 @@ func TestSizeFloorReason_OtherLanguageTests(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSizeFloorReason_LimitFromConfig covers GH-6980: the limit is an
+// argument (Config.EffectiveSizeFloorThreshold) and both the compare and the
+// reason text use it.
+func TestSizeFloorReason_LimitFromConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		limit       int
+		production  int
+		wantContain string // empty: no reason expected
+	}{
+		{name: "limit 1000, 1000 lines — no escalation", limit: 1000, production: 1000},
+		{name: "limit 1000, 1001 lines — escalates", limit: 1000, production: 1001, wantContain: "> 1000 threshold"},
+		{name: "limit 500, 501 lines — escalates", limit: 500, production: 501, wantContain: "> 500 threshold"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := []*github.PRFile{{Filename: "a.go", Status: "modified", Additions: tc.production}}
+			got := SizeFloorReason(files, tc.limit)
+			if tc.wantContain == "" {
+				if got != "" {
+					t.Errorf("expected no size-floor fire, got %q", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.wantContain) {
+				t.Errorf("reason %q does not contain %q", got, tc.wantContain)
+			}
+		})
+	}
+}
+
+// TestEffectiveSizeFloorThreshold covers GH-6980: 0 or below (and a nil
+// config) fall back to the default, so no value turns the gate off.
+func TestEffectiveSizeFloorThreshold(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  *Config
+		want int
+	}{
+		{name: "zero gives the default", cfg: &Config{SizeFloorThreshold: 0}, want: DefaultSizeFloorThreshold},
+		{name: "negative gives the default", cfg: &Config{SizeFloorThreshold: -1}, want: DefaultSizeFloorThreshold},
+		{name: "500", cfg: &Config{SizeFloorThreshold: 500}, want: 500},
+		{name: "1000", cfg: &Config{SizeFloorThreshold: 1000}, want: 1000},
+		{name: "nil receiver gives the default", cfg: nil, want: DefaultSizeFloorThreshold},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.EffectiveSizeFloorThreshold(); got != tc.want {
+				t.Errorf("EffectiveSizeFloorThreshold() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+	if got := DefaultConfig().SizeFloorThreshold; got != DefaultSizeFloorThreshold {
+		t.Errorf("DefaultConfig().SizeFloorThreshold = %d, want %d", got, DefaultSizeFloorThreshold)
 	}
 }

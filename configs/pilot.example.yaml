@@ -702,6 +702,8 @@ orchestrator:
     # sequential mode closes the PR to unblock the queue; any other mode holds it open with pilot-needs-human, branch intact.
     max_ci_fix_iterations: 3  # Set to 0 to disable the limit
 
+    # size_floor_threshold: 500  # GH-6980: a green PR with more added production lines waits for a person; 0 or below means 500, the gate cannot be turned off
+
     # Review-feedback handling: auto-creates a revision issue on CHANGES_REQUESTED.
     review_feedback:
       enabled: true

@@ -138,12 +138,14 @@ func scopeDriftIssueNumber(logger *slog.Logger, branchName string, fallbackIssue
 	return fallbackIssueNumber
 }
 
-// SizeFloorThreshold is the net-additions threshold above which a PR escalates
-// to human approval regardless of env config. Cascade #2's bad PR was 512 LoC.
-// GH-3570: raised from 200 to 500 — routine well-scoped Pilot PRs with tests
-// (e.g. #3559 at +656) tripped the old floor; 500 still catches the cascade-2
-// class while sparing ordinary multi-file fixes.
-const SizeFloorThreshold = 500
+// DefaultSizeFloorThreshold is the net-additions threshold above which a PR
+// escalates to human approval regardless of env config. Cascade #2's bad PR
+// was 512 LoC. GH-3570: raised from 200 to 500 — routine well-scoped Pilot
+// PRs with tests (e.g. #3559 at +656) tripped the old floor; 500 still
+// catches the cascade-2 class while sparing ordinary multi-file fixes.
+// GH-6980: it is the default of the config key size_floor_threshold
+// (Config.SizeFloorThreshold, see Config.EffectiveSizeFloorThreshold).
+const DefaultSizeFloorThreshold = 500
 
 // isBookkeepingPath reports whether path is Navigator bookkeeping/generated
 // content (`.agent/**`, e.g. task docs, the knowledge graph) rather than
@@ -223,7 +225,8 @@ func excludedAdditionsSuffix(bookkeeping, test int) string {
 
 // SizeFloorReason returns a non-empty reason if the PR's production
 // additions (excluding Navigator bookkeeping paths and test files, see
-// productionAdditions) exceed SizeFloorThreshold. Pilot's median PR is well
+// productionAdditions) exceed limit (the caller passes
+// Config.EffectiveSizeFloorThreshold, GH-6980). Pilot's median PR is well
 // under 100 additions — anything over the floor is large enough that
 // auto-merge is too aggressive even on a passing CI signal. GH-4055: PR
 // #4047 (586 total additions, 281 of them `.agent/**`, 305 code) wrongly
@@ -231,13 +234,13 @@ func excludedAdditionsSuffix(bookkeeping, test int) string {
 // tracked separately and excluded from the gate, while still surfaced in the
 // reason string for visibility. GH-4284: test additions are now excluded
 // the same way, for the test files of other languages too (GH-6975).
-func SizeFloorReason(files []*github.PRFile) string {
+func SizeFloorReason(files []*github.PRFile, limit int) string {
 	production, bookkeeping, test := productionAdditions(files)
-	if production > SizeFloorThreshold {
+	if production > limit {
 		if suffix := excludedAdditionsSuffix(bookkeeping, test); suffix != "" {
-			return fmt.Sprintf("PR adds %d code additions (> %d threshold%s)", production, SizeFloorThreshold, suffix)
+			return fmt.Sprintf("PR adds %d code additions (> %d threshold%s)", production, limit, suffix)
 		}
-		return fmt.Sprintf("PR adds %d net lines (> %d threshold)", production, SizeFloorThreshold)
+		return fmt.Sprintf("PR adds %d net lines (> %d threshold)", production, limit)
 	}
 	return ""
 }
