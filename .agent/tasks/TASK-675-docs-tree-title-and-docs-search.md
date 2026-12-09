@@ -1,6 +1,6 @@
 # TASK-675: Docs read API for the console Docs page — a title on each entry of the docs tree, and a text search over the documents
 
-**Status**: 🚀 **12-08 23:04Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the title on each entry of the docs tree ([#6972](https://github.com/qf-studio/pilot/issues/6972)), the docs search route ([#6973](https://github.com/qf-studio/pilot/issues/6973), after the first).** The console session has the numbers and the names.
+**Status**: ✅ **12-09 00:00Z: both tickets are merged and reviewed, no defect (PR 6976 for the title, PR 6977 for the search). Open: the release of 12-09 and the console side (the proxy allow-list entry `docs/search`).** Before: 🚀 **12-08 23:04Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the title on each entry of the docs tree ([#6972](https://github.com/qf-studio/pilot/issues/6972)), the docs search route ([#6973](https://github.com/qf-studio/pilot/issues/6973), after the first).** The console session has the numbers and the names.
 **Created**: 2026-12-08
 **Assignee**: Navigator session (research), then Pilot
 
@@ -50,10 +50,10 @@ The console session asked for both on 2026-12-08. Its UI tickets ship without th
 ## Route
 
 ### Phase 1: The title
-- [ ] 1. Each entry of the docs tree answer carries the title of its document (the first heading, else the file name) (#6972)
+- [x] 1. Each entry of the docs tree answer carries the title of its document (the first heading, else the file name) (#6972)
 
 ### Phase 2: The search
-- [ ] 2. A new read-only route finds documents by a text and returns the path, the title and one matched line (#6973, needs 1)
+- [x] 2. A new read-only route finds documents by a text and returns the path, the title and one matched line (#6973, needs 1)
 
 ### Side tracks
 - [ ] The console adds the route `docs/search` to the allow-list of its proxy and binds the two names (the console session; its repository)
@@ -204,7 +204,7 @@ go test -race -count=1 ./internal/gateway/ -run Docs
 
 ## Done
 
-- [ ] The two tickets are merged and reviewed
+- [x] The two tickets are merged and reviewed
 - [ ] A release holds them and the box runs it
 - [ ] The console session has the ticket numbers and the exact names (`title`; `GET /api/v1/docs/search` with `q`, `limit`, `project`; `query`, `entries`, `truncated`, `path`, `type`, `kind`, `title`, `snippet`)
 
