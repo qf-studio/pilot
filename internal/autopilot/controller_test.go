@@ -12203,6 +12203,59 @@ func TestHandleCIPassed_SizeFloorEscalation(t *testing.T) {
 	}
 }
 
+// TestHandleCIPassed_SizeFloorThresholdFromConfig covers GH-6980: the size
+// floor gate uses the size_floor_threshold of the config, not the default.
+func TestHandleCIPassed_SizeFloorThresholdFromConfig(t *testing.T) {
+	cases := []struct {
+		name         string
+		additions    int
+		wantStage    PRStage
+		wantInReason string
+	}{
+		{name: "800 lines under the limit 1000 go on", additions: 800, wantStage: StageMerging},
+		{name: "1001 lines over the limit 1000 wait", additions: 1001, wantStage: StageAwaitApproval, wantInReason: "1000"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/repos/owner/repo/pulls/77/files" && r.Method == http.MethodGet {
+					files := []*github.PRFile{
+						{Filename: "a.go", Status: "modified", Additions: tc.additions},
+					}
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write(mustJSON(t, files))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("{}"))
+			}))
+			defer server.Close()
+
+			ghClient := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+			cfg := DefaultConfig()
+			cfg.Environment = EnvDev // RequireApproval = false
+			cfg.SizeFloorThreshold = 1000
+
+			c := NewController(cfg, ghClient, nil, "owner", "repo")
+			prState := &PRState{
+				PRNumber: 77,
+				PRTitle:  "fix(auth): fix bug",
+				Stage:    StageCIPassed,
+			}
+
+			if err := c.handleCIPassed(context.Background(), prState); err != nil {
+				t.Fatalf("handleCIPassed returned unexpected error: %v", err)
+			}
+			if prState.Stage != tc.wantStage {
+				t.Errorf("Stage = %v, want %v (reason %q)", prState.Stage, tc.wantStage, prState.EscalationReason)
+			}
+			if tc.wantInReason != "" && !strings.Contains(prState.EscalationReason, tc.wantInReason) {
+				t.Errorf("EscalationReason %q does not contain %q", prState.EscalationReason, tc.wantInReason)
+			}
+		})
+	}
+}
+
 // TestHandleCIPassed_ScopeDriftEscalation verifies that a PR whose conventional-
 // commit type diverges from the linked issue's title is routed to StageAwaitApproval
 // even when RequireApproval is false.

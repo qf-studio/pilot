@@ -204,6 +204,12 @@ type Config struct {
 	// signal — the same threshold (#2594) that gates auto-merge also gates fix-issue spawn.
 	// Default: 200. Set to 0 to disable the guard.
 	MaxCIFixPRSize int `yaml:"max_ci_fix_pr_size"`
+	// SizeFloorThreshold is the number of added production lines above which
+	// a green pull request waits for a person (the size floor gate,
+	// SizeFloorReason). Default: 500 (DefaultSizeFloorThreshold). A value of
+	// 0 or below works as the default — the gate cannot be turned off here.
+	// GH-6980.
+	SizeFloorThreshold int `yaml:"size_floor_threshold"`
 	// FailureResetTimeout is how long after the last failure before the per-PR counter resets.
 	// Default: 30 minutes.
 	FailureResetTimeout time.Duration `yaml:"failure_reset_timeout"`
@@ -812,6 +818,7 @@ func DefaultConfig() *Config {
 		MaxFailures:               3,
 		MaxCIFixIterations:        3,
 		MaxCIFixPRSize:            200,
+		SizeFloorThreshold:        DefaultSizeFloorThreshold,
 		FailureResetTimeout:       30 * time.Minute,
 		MaxMergesPerHour:          10,
 		MaxMergeAttempts:          5,
@@ -840,6 +847,16 @@ func (c *Config) EffectiveStageTimeout() time.Duration {
 		return DefaultStageTimeout
 	}
 	return c.StageTimeout
+}
+
+// EffectiveSizeFloorThreshold returns SizeFloorThreshold, or
+// DefaultSizeFloorThreshold when it is 0 or below (or c is nil): no value
+// turns the size floor gate off (GH-6980).
+func (c *Config) EffectiveSizeFloorThreshold() int {
+	if c == nil || c.SizeFloorThreshold <= 0 {
+		return DefaultSizeFloorThreshold
+	}
+	return c.SizeFloorThreshold
 }
 
 // ReleaseConfig holds configuration for automatic release creation.

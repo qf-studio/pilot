@@ -4255,10 +4255,12 @@ func (c *Controller) handleCIPassed(ctx context.Context, prState *PRState) error
 	// after the first incident.
 	c.resetBillingRefusalAlert()
 
+	sizeFloorThreshold := c.config.EffectiveSizeFloorThreshold()
 	c.log.Info("handleCIPassed: CI passed, determining next stage",
 		"pr", prState.PRNumber,
 		"env", c.config.EnvironmentName(),
 		"auto_merge", c.config.AutoMerge,
+		"size_floor_threshold", sizeFloorThreshold,
 	)
 
 	// Defense-in-depth: scope-drift and size-floor gates escalate to human approval
@@ -4270,7 +4272,7 @@ func (c *Controller) handleCIPassed(ctx context.Context, prState *PRState) error
 	if listErr != nil {
 		c.log.Warn("handleCIPassed: ListPullRequestFiles failed, skipping size-floor gate (fail-open)",
 			"pr", prState.PRNumber, "error", listErr)
-	} else if reason := SizeFloorReason(files); reason != "" {
+	} else if reason := SizeFloorReason(files, sizeFloorThreshold); reason != "" {
 		escalateReason = reason
 	}
 
