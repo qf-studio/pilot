@@ -3886,6 +3886,22 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6980"
         ]
+      },
+      "TASK-678": {
+        "path": ".agent/tasks/TASK-678-held-row-completes-when-its-branch-merges.md",
+        "title": "A held ticket that a person finishes is shown as done \u2014 the `needs_human` row becomes `completed` when the pull request of its branch merges",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "database",
+          "theory of mind",
+          "context",
+          "knowledge",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6984"
+        ]
       }
     },
     "memories": {
@@ -15444,6 +15460,31 @@
       "from": "TASK-677",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-678",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-678",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-678",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-678",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-678",
+      "to": "database",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16109,7 +16150,8 @@
       "TASK-674",
       "TASK-675",
       "TASK-676",
-      "TASK-677"
+      "TASK-677",
+      "TASK-678"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16217,7 +16259,8 @@
       "TASK-647",
       "TASK-651",
       "TASK-650",
-      "TASK-674"
+      "TASK-674",
+      "TASK-678"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16451,7 +16494,8 @@
       "TASK-674",
       "TASK-675",
       "TASK-676",
-      "TASK-677"
+      "TASK-677",
+      "TASK-678"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17004,7 +17048,8 @@
       "TASK-670",
       "TASK-673",
       "TASK-674",
-      "TASK-675"
+      "TASK-675",
+      "TASK-678"
     ],
     "labels": [
       "mem-100",
@@ -17632,7 +17677,8 @@
       "TASK-674",
       "TASK-675",
       "TASK-676",
-      "TASK-677"
+      "TASK-677",
+      "TASK-678"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17906,7 +17952,8 @@
       "mem-317",
       "TASK-657",
       "TASK-661",
-      "TASK-662"
+      "TASK-662",
+      "TASK-678"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -18430,10 +18477,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-09T08:41:35.050994+00:00",
+  "last_updated": "2026-12-09T11:55:17.402449+00:00",
   "stats": {
-    "total_nodes": 891,
-    "total_edges": 991,
+    "total_nodes": 892,
+    "total_edges": 996,
     "memory_count": 491
   },
   "metadata": {
