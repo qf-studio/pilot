@@ -3873,6 +3873,19 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6975"
         ]
+      },
+      "TASK-677": {
+        "path": ".agent/tasks/TASK-677-size-floor-threshold-from-config.md",
+        "title": "The limit of the size floor gate comes from config \u2014 a key with the default 500, and the value 1000 on the founder box",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "deployment",
+          "context"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6980"
+        ]
       }
     },
     "memories": {
@@ -15416,6 +15429,21 @@
       "from": "TASK-676",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-677",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-677",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-677",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16080,7 +16108,8 @@
       "TASK-673",
       "TASK-674",
       "TASK-675",
-      "TASK-676"
+      "TASK-676",
+      "TASK-677"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16421,7 +16450,8 @@
       "TASK-673",
       "TASK-674",
       "TASK-675",
-      "TASK-676"
+      "TASK-676",
+      "TASK-677"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17601,7 +17631,8 @@
       "TASK-673",
       "TASK-674",
       "TASK-675",
-      "TASK-676"
+      "TASK-676",
+      "TASK-677"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18399,10 +18430,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-08T23:14:01.968325+00:00",
+  "last_updated": "2026-12-09T08:41:35.050994+00:00",
   "stats": {
-    "total_nodes": 890,
-    "total_edges": 988,
+    "total_nodes": 891,
+    "total_edges": 991,
     "memory_count": 491
   },
   "metadata": {
