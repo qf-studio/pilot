@@ -154,16 +154,37 @@ func isBookkeepingPath(path string) bool {
 	return path == ".agent" || strings.HasPrefix(path, ".agent/")
 }
 
-// isTestPath reports whether path is a Go test file. Test additions inflate
-// PR size without adding production surface area — the same rationale
-// isBookkeepingPath already applies to `.agent/**`.
+// isTestPath reports whether path is a test file: a Go test file
+// (`_test.go`), a file whose base name has `spec` or `test` as an inner
+// dot-separated part (`Button.spec.ts`, `api.test.tsx`; case-insensitive), or
+// a file below a `__tests__` directory. Test additions inflate PR size without
+// adding production surface area — the same rationale isBookkeepingPath
+// already applies to `.agent/**`. GH-6975: TypeScript `.spec.ts` files counted
+// as production and held a 216-production-line PR at the size floor.
 func isTestPath(path string) bool {
-	return strings.HasSuffix(path, "_test.go")
+	if strings.HasSuffix(path, "_test.go") {
+		return true
+	}
+	parts := strings.Split(path, "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if dir == "__tests__" {
+			return true
+		}
+	}
+	// Only inner parts: `test.ts` (first part) and `foo.spec` (last part)
+	// are not test files.
+	nameParts := strings.Split(parts[len(parts)-1], ".")
+	for i := 1; i < len(nameParts)-1; i++ {
+		if strings.EqualFold(nameParts[i], "spec") || strings.EqualFold(nameParts[i], "test") {
+			return true
+		}
+	}
+	return false
 }
 
 // productionAdditions splits a PR's file list into production additions
 // (shipped code) versus bookkeeping (isBookkeepingPath, e.g. `.agent/**`) and
-// test (isTestPath, `_test.go`) additions. Both the CI-fix size guard
+// test (isTestPath, test files) additions. Both the CI-fix size guard
 // (controller.go) and SizeFloorReason use this so they can never drift apart
 // on what counts as "real" size again — GH-4284: the CI-fix guard summed raw
 // additions with no exclusions at all, auto-closing a well-tested PR (#4279)
@@ -184,8 +205,9 @@ func productionAdditions(files []*github.PRFile) (production, bookkeeping, test 
 
 // excludedAdditionsSuffix renders the "excluded" parenthetical shared by
 // SizeFloorReason and the CI-fix size guard, e.g. "; 28 bookkeeping
-// additions excluded, 290 test additions excluded". Returns "" if nothing
-// was excluded, so callers can fall back to a plain "no exclusions" message.
+// additions excluded, 290 test additions excluded" (test = isTestPath's
+// test files). Returns "" if nothing was excluded, so callers can fall back
+// to a plain "no exclusions" message.
 func excludedAdditionsSuffix(bookkeeping, test int) string {
 	switch {
 	case bookkeeping > 0 && test > 0:
@@ -200,7 +222,7 @@ func excludedAdditionsSuffix(bookkeeping, test int) string {
 }
 
 // SizeFloorReason returns a non-empty reason if the PR's production
-// additions (excluding Navigator bookkeeping paths and Go test files, see
+// additions (excluding Navigator bookkeeping paths and test files, see
 // productionAdditions) exceed SizeFloorThreshold. Pilot's median PR is well
 // under 100 additions — anything over the floor is large enough that
 // auto-merge is too aggressive even on a passing CI signal. GH-4055: PR
@@ -208,7 +230,7 @@ func excludedAdditionsSuffix(bookkeeping, test int) string {
 // escalated under the old net-additions count — bookkeeping additions are
 // tracked separately and excluded from the gate, while still surfaced in the
 // reason string for visibility. GH-4284: test additions are now excluded
-// the same way.
+// the same way, for the test files of other languages too (GH-6975).
 func SizeFloorReason(files []*github.PRFile) string {
 	production, bookkeeping, test := productionAdditions(files)
 	if production > SizeFloorThreshold {
