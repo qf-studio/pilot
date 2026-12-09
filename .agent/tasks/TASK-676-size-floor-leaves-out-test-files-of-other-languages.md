@@ -1,6 +1,6 @@
 # TASK-676: The size floor gate leaves out test files of other languages — spec files, test files and the directory `__tests__` count as tests, as Go test files do
 
-**Status**: 🚀 **12-08 23:12Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6975](https://github.com/qf-studio/pilot/issues/6975).**
+**Status**: ✅ **12-09 00:37Z: the ticket is merged and reviewed, no defect (PR 6978). Open: the release of 12-09 and the proof on the box.** Before: 🚀 **12-08 23:12Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6975](https://github.com/qf-studio/pilot/issues/6975).**
 **Created**: 2026-12-08
 **Assignee**: Navigator session (research), then Pilot
 
@@ -50,7 +50,7 @@ Pull request B has 216 added lines outside its tests. With the rule for Go tests
 ## Route
 
 ### Phase 1: The rule
-- [ ] 1. The size floor gate and the CI-fix size guard count spec files, test files and files below `__tests__` as tests (#6975)
+- [x] 1. The size floor gate and the CI-fix size guard count spec files, test files and files below `__tests__` as tests (#6975)
 
 ### Side tracks
 - (none)
@@ -141,7 +141,7 @@ go test -race -count=1 ./internal/autopilot/ -run 'IsTestPath|SizeFloor|Producti
 
 ## Done
 
-- [ ] The ticket is merged and reviewed
+- [x] The ticket is merged and reviewed
 - [ ] A release holds it and the box runs it
 - [ ] A pull request of a TypeScript repository with more than 500 added lines, most of them in spec files, merges alone on the box
 
