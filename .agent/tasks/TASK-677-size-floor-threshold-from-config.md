@@ -1,6 +1,6 @@
 # TASK-677: The limit of the size floor gate comes from config — a key with the default 500, and the value 1000 on the founder box
 
-**Status**: 🚀 **12-09 08:41Z: one ticket dispatched on the founder's decision (`pilot` + `no-decompose`): [#6980](https://github.com/qf-studio/pilot/issues/6980).** Open after it: the box config value 1000, after the release that holds the key.
+**Status**: ✅ **12-09 09:13Z: the ticket is merged and reviewed, no defect (PR 6982). Open: the release of 12-09 15:00Z, then the value 1000 in the box config.** Before: 🚀 **12-09 08:41Z: one ticket dispatched on the founder's decision (`pilot` + `no-decompose`): [#6980](https://github.com/qf-studio/pilot/issues/6980).** Open after it: the box config value 1000, after the release that holds the key.
 **Created**: 2026-12-09
 **Assignee**: Navigator session (research, box step), then Pilot
 
@@ -44,7 +44,7 @@ The founder had this evidence at the decision: three held pull requests of the n
 ## Route
 
 ### Phase 1: The key
-- [ ] 1. The size floor gate reads its limit from the autopilot config; with no key the limit is 500 (#6980)
+- [x] 1. The size floor gate reads its limit from the autopilot config; with no key the limit is 500 (#6980)
 
 ### Phase 2: The box
 - [ ] 2. The founder box gets the value 1000 in its config, after the release that holds the key (operator, needs 1)
@@ -141,7 +141,7 @@ go test -race -count=1 ./internal/config/
 
 ## Done
 
-- [ ] The ticket is merged and reviewed
+- [x] The ticket is merged and reviewed
 - [ ] A release holds it and the box runs it
 - [ ] The box config has `size_floor_threshold: 1000` below `orchestrator.autopilot`, and the daemon log shows the limit 1000 after the start
 
