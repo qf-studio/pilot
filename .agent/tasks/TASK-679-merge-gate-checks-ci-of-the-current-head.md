@@ -1,6 +1,6 @@
 # TASK-679: The merge gate checks the CI of the commit that it merges — a push after the CI pass sends the pull request back to the wait for CI
 
-**Status**: 🚀 **12-09 13:47Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6988](https://github.com/qf-studio/pilot/issues/6988).**
+**Status**: ✅ **12-09 15:05Z: the ticket is merged and reviewed, no defect (PR 6991). It missed the tag v2.337.0 by two minutes and rides the next release.** Before: 🚀 **12-09 13:47Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6988](https://github.com/qf-studio/pilot/issues/6988).**
 **Created**: 2026-12-09
 **Assignee**: Navigator session (research, box read), then Pilot
 
@@ -55,7 +55,7 @@ The window is wide: with no pull request in `waiting_ci`, the loop runs one time
 ## Route
 
 ### Phase 1: The gate
-- [ ] 1. Autopilot merges only the commit whose CI it checked: a head that moved goes back to the wait for CI, and the merge call names the commit (#6988)
+- [x] 1. Autopilot merges only the commit whose CI it checked: a head that moved goes back to the wait for CI, and the merge call names the commit (#6988)
 
 ### Side tracks
 - [ ] In the mode with no list of needed checks, a check that GitHub does not list yet is not waited for (seen in the same case: the log says `CI checks discovered` with two of three checks). Research first, then decide on a ticket.
@@ -160,7 +160,7 @@ go test -race -count=1 ./internal/adapters/github/
 
 ## Done
 
-- [ ] The ticket is merged and reviewed
+- [x] The ticket is merged and reviewed
 - [ ] A release holds it and the box runs it
 - [ ] On the box: a push to a pull request after `CI passed` gives the log line "head moved after CI pass — back to waiting_ci" and no merge before the CI of the new head is green
 
