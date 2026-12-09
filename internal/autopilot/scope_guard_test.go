@@ -416,23 +416,133 @@ func TestIsTestPath(t *testing.T) {
 	}
 }
 
+// TestIsTestPath_OtherLanguages covers GH-6975: `.spec.`/`.test.` base names
+// and files below a `__tests__` directory are test files, like `_test.go`.
+func TestIsTestPath_OtherLanguages(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		// Inner spec/test part of the base name, any case.
+		{"src/components/Button.spec.ts", true},
+		{"src/api.test.tsx", true},
+		{"lib/util.test.js", true},
+		{"src/model.spec.mjs", true},
+		{"src/views/view.Spec.vue", true},
+		// The word inside a part, or as the first or last part, is not a test.
+		{"src/latest.ts", false},
+		{"src/inspect.ts", false},
+		{"src/test.ts", false},
+		{"docs/spec.md", false},
+		{"contest.config.ts", false},
+		{"src/my.testing.ts", false},
+		// A __tests__ directory part, not a __tests__ base name.
+		{"src/components/__tests__/Button.tsx", true},
+		{"src/__tests__.ts", false},
+		// Directories named tests or test are out of this rule.
+		{"tests/helpers.ts", false},
+		{"src/test/helpers.ts", false},
+		// isTestPath alone says true; productionAdditions still files it
+		// as bookkeeping (pinned in TestProductionAdditions).
+		{".agent/tasks/flow.spec.ts", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			if got := isTestPath(tc.path); got != tc.want {
+				t.Errorf("isTestPath(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestProductionAdditions covers GH-4284: the shared helper used by both
 // SizeFloorReason and the CI-fix size guard must classify each file into
 // exactly one bucket (production, bookkeeping, or test).
 func TestProductionAdditions(t *testing.T) {
-	files := []*github.PRFile{
-		{Filename: "internal/autopilot/dispatcher.go", Additions: 90},
-		{Filename: "internal/autopilot/dispatcher_test.go", Additions: 65},
-		{Filename: ".agent/tasks/foo.md", Additions: 28},
+	cases := []struct {
+		name                                      string
+		files                                     []*github.PRFile
+		wantProduction, wantBookkeeping, wantTest int
+	}{
+		{
+			name: "GH-4284: Go production, Go test, bookkeeping",
+			files: []*github.PRFile{
+				{Filename: "internal/autopilot/dispatcher.go", Additions: 90},
+				{Filename: "internal/autopilot/dispatcher_test.go", Additions: 65},
+				{Filename: ".agent/tasks/foo.md", Additions: 28},
+			},
+			wantProduction: 90, wantBookkeeping: 28, wantTest: 65,
+		},
+		{
+			// GH-6975: a .spec. name below .agent stays bookkeeping.
+			name: "GH-6975: Go test, .spec.ts, __tests__, .agent and two production files",
+			files: []*github.PRFile{
+				{Filename: "internal/foo/bar_test.go", Additions: 40},
+				{Filename: "web/src/Button.spec.ts", Additions: 120},
+				{Filename: "web/src/__tests__/api.ts", Additions: 30},
+				{Filename: ".agent/tasks/flow.spec.ts", Additions: 15},
+				{Filename: "web/src/Button.tsx", Additions: 70},
+				{Filename: "internal/foo/bar.go", Additions: 25},
+			},
+			wantProduction: 95, wantBookkeeping: 15, wantTest: 190,
+		},
 	}
-	production, bookkeeping, test := productionAdditions(files)
-	if production != 90 {
-		t.Errorf("production = %d, want 90", production)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			production, bookkeeping, test := productionAdditions(tc.files)
+			if production != tc.wantProduction {
+				t.Errorf("production = %d, want %d", production, tc.wantProduction)
+			}
+			if bookkeeping != tc.wantBookkeeping {
+				t.Errorf("bookkeeping = %d, want %d", bookkeeping, tc.wantBookkeeping)
+			}
+			if test != tc.wantTest {
+				t.Errorf("test = %d, want %d", test, tc.wantTest)
+			}
+		})
 	}
-	if bookkeeping != 28 {
-		t.Errorf("bookkeeping = %d, want 28", bookkeeping)
+}
+
+// TestSizeFloorReason_OtherLanguageTests covers GH-6975 with the numbers of
+// the TypeScript PR that waited for a person: .spec.ts additions are test
+// additions and do not count against the threshold.
+func TestSizeFloorReason_OtherLanguageTests(t *testing.T) {
+	cases := []struct {
+		name        string
+		files       []*github.PRFile
+		wantContain []string // empty: no reason expected
+	}{
+		{
+			name: "216 production + 394 .spec.ts — no escalation",
+			files: []*github.PRFile{
+				{Filename: "src/app/orders.service.ts", Status: "modified", Additions: 216},
+				{Filename: "src/app/orders.service.spec.ts", Status: "modified", Additions: 250},
+				{Filename: "src/app/orders.controller.spec.ts", Status: "added", Additions: 144},
+			},
+		},
+		{
+			name: "618 production + 700 .spec.ts — escalates on production alone",
+			files: []*github.PRFile{
+				{Filename: "src/app/orders.service.ts", Status: "modified", Additions: 618},
+				{Filename: "src/app/orders.service.spec.ts", Status: "modified", Additions: 700},
+			},
+			wantContain: []string{"618", "700 test additions excluded"},
+		},
 	}
-	if test != 65 {
-		t.Errorf("test = %d, want 65", test)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SizeFloorReason(tc.files)
+			if len(tc.wantContain) == 0 {
+				if got != "" {
+					t.Errorf("expected no size-floor fire, got %q", got)
+				}
+				return
+			}
+			for _, want := range tc.wantContain {
+				if !strings.Contains(got, want) {
+					t.Errorf("reason %q does not contain %q", got, want)
+				}
+			}
+		})
 	}
 }
