@@ -3553,6 +3553,73 @@ func (s *Store) ReconcileFailedExecutionAfterMerge(taskID, projectPath, prURL st
 	return changed, err
 }
 
+// CompleteHeldExecutionAfterMerge promotes the LATEST execution row for taskID
+// (same selection and projectPath rule as ReconcileFailedExecutionAfterMerge)
+// from 'needs_human' to 'completed' and stamps prURL and completed_at. GH-6989:
+// a pre-PR review hold pushes pilot/GH-N without a PR; when a person opens the
+// PR from that branch and it merges, the held ticket is done and must leave the
+// "Needs human" view. The caller guarantees the merged PR's head branch is the
+// task branch itself — a PR from another branch that merely closes the issue
+// must not reach this method. The error column is kept: the hold text is the
+// row's history. An empty prURL changes nothing. Returns whether a row was
+// changed, so the caller can log once; a repeat call returns false.
+func (s *Store) CompleteHeldExecutionAfterMerge(taskID, projectPath, prURL string) (bool, error) {
+	if prURL == "" {
+		return false, nil
+	}
+	var changed bool
+	err := s.withRetry("CompleteHeldExecutionAfterMerge", func() error {
+		tx, err := s.db.BeginTx(context.Background(), nil)
+		if err != nil {
+			return fmt.Errorf("begin tx: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		var id string
+		err = tx.QueryRow(`
+			SELECT id FROM executions
+			WHERE task_id = ? AND (? = '' OR project_path = ?)
+			ORDER BY created_at DESC, rowid DESC
+			LIMIT 1
+		`, taskID, projectPath, projectPath).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			changed = false
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		res, err := tx.Exec(`
+			UPDATE executions
+			SET status = 'completed',
+				completed_at = CURRENT_TIMESTAMP,
+				pr_url = ?
+			WHERE id = ? AND status = 'needs_human'
+		`, prURL, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			changed = false
+			return nil
+		}
+		if err := recordExecutionEventOn(tx, id, StageMerged, "held, then merged by a pull request of the task branch: "+prURL); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	return changed, err
+}
+
 // orDefault returns s unless it's empty, in which case it returns def — used
 // to build a human-readable execution_events detail string for the no-PR-URL
 // branch without a multi-line if/else at each call site.
@@ -3583,7 +3650,9 @@ const terminalEventStages = `'merged', 'completed', 'failed', 'no_op', 'skipped'
 // Deliberately excludes 'running'/'queued'/'pending' (in-flight — must never
 // be force-completed here; see TestSelfHealExecutionAfterMerge_ExcludesRunningQueuedPending)
 // and 'declined'/'cancelled' (an intentional non-outcome, not something a
-// coincidental later merge should silently resolve).
+// coincidental later merge should silently resolve). A held 'needs_human' row
+// is repaired only by CompleteHeldExecutionAfterMerge, when the task branch
+// itself merged (GH-6989).
 const healOrBackfillCandidateClause = `(
 	status IN ('failed', 'no_op', 'stalled', 'rate_limited', 'infra', 'skipped')
 	OR (
