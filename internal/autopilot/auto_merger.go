@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 
+	ghadapter "github.com/qf-studio/pilot/internal/adapters/github"
 	"github.com/qf-studio/pilot/internal/approval"
 	"github.com/qf-studio/pilot/internal/executor"
 	github "github.com/qf-studio/studio-sdk/sdk/integrations/github"
@@ -16,6 +18,21 @@ import (
 // ErrApprovalNotConfigured is returned when an environment requires pre-merge
 // approval but the approval.pre_merge stage is not enabled in config.
 var ErrApprovalNotConfigured = errors.New("approval not configured for required environment")
+
+// ErrMergeHeadMoved is returned by MergePR when GitHub refused the merge (409)
+// because the head of the PR is no longer the commit the merge named as sha
+// (GH-6988). handleMerging treats it as a head change, not a merge failure.
+var ErrMergeHeadMoved = errors.New("merge refused: head of the pull request moved")
+
+// HeadPinnedMerger is the optional capability of the in-tree GitHub client
+// (the StepLogClient value) that merges only when the head of the PR is the
+// expected commit (GH-6988). The studio-sdk client sends no sha; without this
+// capability MergePR merges as before, unpinned.
+type HeadPinnedMerger interface {
+	MergePullRequest(ctx context.Context, owner, repo string, number int, method, commitTitle, expectedHeadSHA string) error
+}
+
+var _ HeadPinnedMerger = (*ghadapter.Client)(nil)
 
 // misconfigCommentMarker is embedded in the PR comment so the idempotency
 // check can detect it on repeated calls without scanning comment text.
@@ -34,6 +51,10 @@ type AutoMerger struct {
 	repo        string
 	config      *Config
 	log         *slog.Logger
+
+	// headPinnedMerger, when set, sends the merge with sha = prState.HeadSHA
+	// (GH-6988); NewController wires it from the StepLogClient.
+	headPinnedMerger HeadPinnedMerger
 
 	// projectBaseBranch is the project's branch_from / default_branch (GH-5695),
 	// set by NewController; branchOnce gates the resolution log.
@@ -99,8 +120,8 @@ func (m *AutoMerger) MergePR(ctx context.Context, prState *PRState) error {
 			commitTitle = fmt.Sprintf("%s %s", commitTitle, suffix)
 		}
 	}
-	if err := m.ghClient.MergePullRequest(ctx, m.owner, m.repo, prState.PRNumber, mergeMethod, commitTitle); err != nil {
-		return fmt.Errorf("merge failed: %w", err)
+	if err := m.mergePullRequest(ctx, prState, mergeMethod, commitTitle); err != nil {
+		return err
 	}
 
 	m.log.Info("PR merged", "pr", prState.PRNumber, "method", mergeMethod)
@@ -124,6 +145,30 @@ func (m *AutoMerger) MergePR(ctx context.Context, prState *PRState) error {
 	}
 
 	return nil
+}
+
+// mergePullRequest sends the merge. With the head-pinned capability and a
+// known head it names prState.HeadSHA as sha, so GitHub merges exactly the
+// commit whose CI was checked and answers 409 when the head moved since
+// (GH-6988), which maps to ErrMergeHeadMoved.
+func (m *AutoMerger) mergePullRequest(ctx context.Context, prState *PRState, mergeMethod, commitTitle string) error {
+	if m.headPinnedMerger == nil || prState.HeadSHA == "" {
+		if err := m.ghClient.MergePullRequest(ctx, m.owner, m.repo, prState.PRNumber, mergeMethod, commitTitle); err != nil {
+			return fmt.Errorf("merge failed: %w", err)
+		}
+		return nil
+	}
+	err := m.headPinnedMerger.MergePullRequest(ctx, m.owner, m.repo, prState.PRNumber, mergeMethod, commitTitle, prState.HeadSHA)
+	if err == nil {
+		return nil
+	}
+	var apiErr *ghadapter.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+		m.log.Info("MergePR: GitHub refused the merge, head moved",
+			"pr", prState.PRNumber, "sha", ShortSHA(prState.HeadSHA))
+		return fmt.Errorf("%w: %w", ErrMergeHeadMoved, err)
+	}
+	return fmt.Errorf("merge failed: %w", err)
 }
 
 // postMisconfigComment posts a single explanatory comment on the PR when

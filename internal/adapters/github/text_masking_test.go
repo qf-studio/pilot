@@ -63,7 +63,7 @@ func TestSecretGate_TextPostingMethodsRedactBody(t *testing.T) {
 			return err
 		}},
 		{"MergePullRequest commit title", func(c *Client) error {
-			return c.MergePullRequest(context.Background(), "o", "r", 1, MergeMethodSquash, dirty)
+			return c.MergePullRequest(context.Background(), "o", "r", 1, MergeMethodSquash, dirty, "")
 		}},
 		{"ApprovePullRequest body", func(c *Client) error {
 			return c.ApprovePullRequest(context.Background(), "o", "r", 1, dirty)
@@ -138,7 +138,7 @@ func TestSecretGate_RedactLeavesFixedFieldsAndCheckName(t *testing.T) {
 		want []string
 	}{
 		{"MergePullRequest merge_method", func(c *Client) error {
-			return c.MergePullRequest(context.Background(), "o", "r", 1, method, "")
+			return c.MergePullRequest(context.Background(), "o", "r", 1, method, "", "")
 		}, []string{`"merge_method":"` + method + `"`}},
 		{"CreateCheckRun name", func(c *Client) error {
 			_, err := c.CreateCheckRun(context.Background(), "o", "r", &CheckRun{HeadSHA: "abc", Name: "pilot-check-identity", Output: &CheckOutput{Summary: secret}})

@@ -832,7 +832,10 @@ func HasLabel(issue *Issue, labelName string) bool {
 // MergePullRequest merges a pull request
 // method can be "merge", "squash", or "rebase" (use MergeMethod* constants)
 // commitTitle is optional - if empty, GitHub uses the default
-func (c *Client) MergePullRequest(ctx context.Context, owner, repo string, number int, method, commitTitle string) error {
+// expectedHeadSHA is optional - when set, the body holds sha and GitHub
+// refuses the merge with status 409 (an *APIError) when the head of the pull
+// request is no longer that commit (GH-6988)
+func (c *Client) MergePullRequest(ctx context.Context, owner, repo string, number int, method, commitTitle, expectedHeadSHA string) error {
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", owner, repo, number)
 
 	body := map[string]string{
@@ -840,6 +843,9 @@ func (c *Client) MergePullRequest(ctx context.Context, owner, repo string, numbe
 	}
 	if commitTitle != "" {
 		body["commit_title"] = commitTitle
+	}
+	if expectedHeadSHA != "" {
+		body["sha"] = expectedHeadSHA
 	}
 
 	return c.doTextRequest(ctx, http.MethodPut, path, body, nil)

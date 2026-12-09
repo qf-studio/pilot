@@ -1128,6 +1128,10 @@ func NewController(cfg *Config, ghClient *github.Client, approvalMgr *approval.M
 	}
 	c.autoMerger = NewAutoMerger(ghClient, approvalMgr, c.ciMonitor, owner, repo, cfg)
 	c.autoMerger.projectBaseBranch = c.projectBaseBranch
+	// GH-6988: the in-tree client merges with sha = the checked head.
+	if pm, ok := c.stepLogClient.(HeadPinnedMerger); ok {
+		c.autoMerger.headPinnedMerger = pm
+	}
 	c.feedbackLoop = NewFeedbackLoop(ghClient, owner, repo, cfg)
 
 	// Resolve the effective release config: env-scoped wins over global, then
@@ -3710,7 +3714,7 @@ func (c *Controller) handleWaitingCI(ctx context.Context, prState *PRState, ghPR
 			// before this refresh ran. Clearing deadlineExceeded here keeps
 			// the GH-4851 same-tick-success-wins ordering intact: applyCIOutcome
 			// below still short-circuits on CISuccess regardless of this flag.
-			prState.CIWaitStartedAt = c.ciNow()
+			c.restartCIWaitForNewHead(prState)
 			deadlineExceeded = false
 		} else if sha == "" {
 			c.log.Info("refreshed empty HeadSHA from GitHub",
@@ -4263,6 +4267,14 @@ func (c *Controller) handleCIPassed(ctx context.Context, prState *PRState) error
 		"size_floor_threshold", sizeFloorThreshold,
 	)
 
+	// GH-6988: the PR is fetched once, before the gates: its head must still be
+	// the commit whose CI passed, and its body feeds the live-smoke and
+	// pre-review holds below. A fetch error keeps today's fail-open behaviour.
+	ghPR, prErr := c.ghClient.GetPullRequest(ctx, c.owner, c.repo, prState.PRNumber)
+	if prErr == nil && ghPR != nil && c.headMovedBackToWaitingCI(ctx, prState, ghPR.Head.SHA) {
+		return nil
+	}
+
 	// Defense-in-depth: scope-drift and size-floor gates escalate to human approval
 	// regardless of env RequireApproval config. Born from OAuth cascade #2
 	// (#2572/#2584/#2585): a runaway executor must not land oversized or scope-drifting
@@ -4313,7 +4325,7 @@ func (c *Controller) handleCIPassed(ctx context.Context, prState *PRState) error
 	// open on a GetPullRequest error, like the gates above.
 	var liveSmokeBullets []string
 	var preReviewReason string
-	if ghPR, prErr := c.ghClient.GetPullRequest(ctx, c.owner, c.repo, prState.PRNumber); prErr != nil {
+	if prErr != nil {
 		c.log.Warn("handleCIPassed: GetPullRequest failed, skipping live-smoke hold (fail-open)",
 			"pr", prState.PRNumber, "error", prErr)
 	} else if ghPR != nil {
@@ -4461,6 +4473,41 @@ func (c *Controller) resetApprovalForReescalation(ctx context.Context, prState *
 		}
 		c.approvalMgr.CancelPending(ctx, taskID)
 	}
+}
+
+// restartCIWaitForNewHead restarts the CI wait for a head commit that just
+// replaced the stored one: the wait clock measures the new run (GH-4859) and
+// the stored CI status no longer describes the head (GH-6988).
+func (c *Controller) restartCIWaitForNewHead(prState *PRState) {
+	prState.CIWaitStartedAt = c.ciNow()
+	prState.CIStatus = CIPending
+}
+
+// headMovedBackToWaitingCI sends a PR back to StageWaitingCI when the head
+// GitHub reports is not the commit whose CI passed (GH-6988). A push after the
+// CI pass used to ride the old commit's green CI (and approval) into the
+// merge. An empty head is "not known" and changes nothing. Returns true when
+// the PR was sent back; the caller then stops processing it this tick.
+func (c *Controller) headMovedBackToWaitingCI(ctx context.Context, prState *PRState, head string) bool {
+	if head == "" || head == prState.HeadSHA {
+		return false
+	}
+	from := prState.Stage
+	old := prState.HeadSHA
+	c.log.Info("head moved after CI pass — back to waiting_ci",
+		"pr", prState.PRNumber,
+		"old", ShortSHA(old),
+		"new", ShortSHA(head),
+		"from", from,
+	)
+	prState.HeadSHA = head
+	prState.Stage = StageWaitingCI
+	c.restartCIWaitForNewHead(prState)
+	c.resetApprovalForReescalation(ctx, prState)
+	c.recordExecutionEvent(prState, from, memory.StageWaitingCI,
+		fmt.Sprintf("pr #%d: head moved after CI pass — back to waiting_ci (%s -> %s, from %s)",
+			prState.PRNumber, ShortSHA(old), ShortSHA(head), from))
+	return true
 }
 
 // testEvidenceLogMaxLen bounds how much combined CI job log text the
@@ -5805,6 +5852,9 @@ func (c *Controller) handleAwaitApproval(ctx context.Context, prState *PRState) 
 
 	// Path 2: decision already recorded — advance the state machine.
 	if prState.ApprovalDecision != "" {
+		if c.headMovedBeforeDecision(ctx, prState) {
+			return nil
+		}
 		return c.applyApprovalDecision(ctx, prState)
 	}
 
@@ -5827,6 +5877,9 @@ func (c *Controller) handleAwaitApproval(ctx context.Context, prState *PRState) 
 			"request_id", prState.ApprovalRequestID,
 			"elapsed", time.Since(prState.ApprovalRequestedAt).Round(time.Second),
 			"default_action", defaultAction)
+		if c.headMovedBeforeDecision(ctx, prState) {
+			return nil
+		}
 		prState.ApprovalDecision = string(defaultAction)
 		prState.ApprovalDecisionBy = approvalDecisionSourceWallClockExpiryDefault
 		return c.applyApprovalDecision(ctx, prState)
@@ -5834,6 +5887,20 @@ func (c *Controller) handleAwaitApproval(ctx context.Context, prState *PRState) 
 
 	// Still waiting for user input — stay in StageAwaitApproval.
 	return nil
+}
+
+// headMovedBeforeDecision fetches the PR and sends it back to StageWaitingCI
+// when its head moved since the CI pass (GH-6988): a decision taken on the old
+// head must not release the new one. A fetch error keeps today's behaviour
+// (the decision is applied).
+func (c *Controller) headMovedBeforeDecision(ctx context.Context, prState *PRState) bool {
+	ghPR, err := c.ghClient.GetPullRequest(ctx, c.owner, c.repo, prState.PRNumber)
+	if err != nil {
+		c.log.Warn("handleAwaitApproval: could not fetch PR to verify its head, applying the decision (fail-open)",
+			"pr", prState.PRNumber, "error", err)
+		return false
+	}
+	return ghPR != nil && c.headMovedBackToWaitingCI(ctx, prState, ghPR.Head.SHA)
 }
 
 // submitAsyncApprovalRequest submits the first async approval request for a PR.
@@ -6591,6 +6658,12 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 	if err != nil {
 		c.log.Warn("handleMerging: could not fetch PR to check draft/review hold, proceeding (fail-open)",
 			"pr", prState.PRNumber, "error", err)
+	} else if c.headMovedBackToWaitingCI(ctx, prState, ghPRForHold.Head.SHA) {
+		// GH-6988: the CI check below and the merge (which names
+		// prState.HeadSHA as sha) must be about the head GitHub would merge.
+		// Checked before the draft hold so a drafted PR with a new head
+		// still leaves the merge stage.
+		return nil
 	} else if ghPRForHold.Draft {
 		c.log.Info("handleMerging: PR is a draft — holding merge until marked ready for review",
 			"pr", prState.PRNumber)
@@ -6753,6 +6826,14 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 	)
 
 	err = c.autoMerger.MergePR(ctx, prState)
+	if errors.Is(err, ErrMergeHeadMoved) {
+		// GH-6988: GitHub refused the merge because the head is no longer the
+		// commit named as sha — a head change, not a failed merge attempt, so
+		// the attempt counted above is taken back.
+		prState.MergeAttempts--
+		c.handleMergeRefusedForMovedHead(ctx, prState)
+		return nil
+	}
 	if err != nil {
 		c.log.Error("handleMerging: merge failed",
 			"pr", prState.PRNumber,
@@ -6993,6 +7074,27 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 	}
 
 	return nil
+}
+
+// handleMergeRefusedForMovedHead handles a merge GitHub refused with 409
+// because the head moved after the merge named prState.HeadSHA (GH-6988). The
+// PR goes back to StageWaitingCI: with the fetched head when GitHub reports a
+// new one, else (fetch error, or the stored commit) with the stored commit —
+// the next handleWaitingCI tick refreshes it.
+func (c *Controller) handleMergeRefusedForMovedHead(ctx context.Context, prState *PRState) {
+	ghPR, err := c.ghClient.GetPullRequest(ctx, c.owner, c.repo, prState.PRNumber)
+	if err == nil && ghPR != nil && c.headMovedBackToWaitingCI(ctx, prState, ghPR.Head.SHA) {
+		return
+	}
+	c.log.Info("merge refused: head moved after CI pass — back to waiting_ci",
+		"pr", prState.PRNumber, "sha", ShortSHA(prState.HeadSHA), "fetch_error", err)
+	from := prState.Stage
+	prState.Stage = StageWaitingCI
+	c.restartCIWaitForNewHead(prState)
+	c.resetApprovalForReescalation(ctx, prState)
+	c.recordExecutionEvent(prState, from, memory.StageWaitingCI,
+		fmt.Sprintf("pr #%d: merge refused, head moved after CI pass — back to waiting_ci (from %s)",
+			prState.PRNumber, from))
 }
 
 // rescindApprovalOnCIRegression handles a CI regression discovered at the
