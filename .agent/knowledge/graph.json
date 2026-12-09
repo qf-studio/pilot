@@ -3900,7 +3900,23 @@
           "deployment"
         ],
         "issues": [
+          "https://github.com/qf-studio/pilot/issues/6989",
           "https://github.com/qf-studio/pilot/issues/6984"
+        ]
+      },
+      "TASK-679": {
+        "path": ".agent/tasks/TASK-679-merge-gate-checks-ci-of-the-current-head.md",
+        "title": "The merge gate checks the CI of the commit that it merges \u2014 a push after the CI pass sends the pull request back to the wait for CI",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "context",
+          "workflow",
+          "deployment",
+          "api"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6988"
         ]
       }
     },
@@ -15485,6 +15501,31 @@
       "from": "TASK-678",
       "to": "database",
       "type": "implements"
+    },
+    {
+      "from": "TASK-679",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-679",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-679",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-679",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-679",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15690,7 +15731,8 @@
       "TASK-673",
       "TASK-674",
       "TASK-675",
-      "TASK-676"
+      "TASK-676",
+      "TASK-679"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16151,7 +16193,8 @@
       "TASK-675",
       "TASK-676",
       "TASK-677",
-      "TASK-678"
+      "TASK-678",
+      "TASK-679"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16495,7 +16538,8 @@
       "TASK-675",
       "TASK-676",
       "TASK-677",
-      "TASK-678"
+      "TASK-678",
+      "TASK-679"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17678,7 +17722,8 @@
       "TASK-675",
       "TASK-676",
       "TASK-677",
-      "TASK-678"
+      "TASK-678",
+      "TASK-679"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17846,7 +17891,8 @@
       "TASK-661",
       "TASK-666",
       "TASK-672",
-      "TASK-673"
+      "TASK-673",
+      "TASK-679"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18477,10 +18523,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-09T11:55:17.402449+00:00",
+  "last_updated": "2026-12-09T13:48:58.333354+00:00",
   "stats": {
-    "total_nodes": 892,
-    "total_edges": 996,
+    "total_nodes": 893,
+    "total_edges": 1001,
     "memory_count": 491
   },
   "metadata": {
