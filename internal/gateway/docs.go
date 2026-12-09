@@ -393,6 +393,135 @@ func docsFirstH1(agentRoot, relPath string) string {
 	return fallback
 }
 
+// docsSearch* bound GET /api/v1/docs/search (GH-6973): the query length in
+// runes, the default and maximum result count, and the snippet length.
+const (
+	docsSearchMinQueryRunes = 2
+	docsSearchMaxQueryRunes = 200
+	docsSearchDefaultLimit  = 20
+	docsSearchMaxLimit      = 50
+	docsSearchSnippetRunes  = 200
+)
+
+// docsSearchEntry is one matched document in the search answer. Type and
+// Kind carry the same values as the tree entry of the same path.
+type docsSearchEntry struct {
+	Path    string  `json:"path"`
+	Type    string  `json:"type"`
+	Kind    *string `json:"kind"`
+	Title   string  `json:"title"`
+	Snippet string  `json:"snippet"`
+}
+
+type docsSearchResponse struct {
+	Query     string            `json:"query"`
+	Entries   []docsSearchEntry `json:"entries"`
+	Truncated bool              `json:"truncated"`
+}
+
+// handleDocsSearch serves GET /api/v1/docs/search?project=<path>&q=<text>&limit=<n>
+// (GH-6973). A plain, case-insensitive text search over the documents the
+// tree lists, in the tree's path order: one entry per document with a match,
+// carrying its first matched line. No index and no cache — each request
+// reads the files through the same guard and size cap as docs/file.
+func (s *Server) handleDocsSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		docsError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	agentRoot, status, msg, ok := s.resolveDocsAgentRoot(r)
+	if !ok {
+		docsError(w, status, msg)
+		return
+	}
+
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if n := utf8.RuneCountInString(query); n < docsSearchMinQueryRunes || n > docsSearchMaxQueryRunes {
+		docsError(w, http.StatusBadRequest, "query must have 2 to 200 characters")
+		return
+	}
+
+	limit := docsSearchDefaultLimit
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			docsError(w, http.StatusBadRequest, "malformed limit")
+			return
+		}
+		limit = min(n, docsSearchMaxLimit)
+	}
+
+	entries, _, err := walkDocsTree(agentRoot)
+	if err != nil {
+		docsError(w, http.StatusInternalServerError, "failed to walk docs tree")
+		return
+	}
+
+	ctx := r.Context()
+	needle := strings.ToLower(query)
+	resp := docsSearchResponse{Query: query, Entries: make([]docsSearchEntry, 0)}
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			return // the caller is gone: nobody reads an answer
+		}
+		line, found := docsSearchFile(agentRoot, e.Path, needle)
+		if !found {
+			continue
+		}
+		if len(resp.Entries) == limit {
+			// Decision: read on to the next match so truncated means "one more
+			// document matches", not merely "the limit was reached".
+			resp.Truncated = true
+			break
+		}
+		resp.Entries = append(resp.Entries, docsSearchEntry{
+			Path:    e.Path,
+			Type:    e.Type,
+			Kind:    e.Kind,
+			Title:   docsFirstH1(agentRoot, e.Path),
+			Snippet: docsSearchSnippet(line),
+		})
+	}
+
+	writeJSON(w, resp)
+}
+
+// docsSearchFile returns the first line of the doc at relPath that holds
+// needle (already lower-cased) as plain text, ignoring case. A path the
+// guard refuses, a file over docsMaxFileBytes and an unreadable file report
+// no match.
+func docsSearchFile(agentRoot, relPath, needle string) (string, bool) {
+	resolved, ok := resolveDocsFilePath(agentRoot, filepath.FromSlash(relPath))
+	if !ok {
+		return "", false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || info.IsDir() || info.Size() > docsMaxFileBytes {
+		return "", false
+	}
+	content, err := os.ReadFile(resolved)
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		if strings.Contains(strings.ToLower(line), needle) {
+			return line, true
+		}
+	}
+	return "", false
+}
+
+// docsSearchSnippet trims the space at both ends of a matched line and cuts
+// it to docsSearchSnippetRunes runes.
+func docsSearchSnippet(line string) string {
+	snippet := strings.ToValidUTF8(strings.TrimSpace(line), "")
+	if utf8.RuneCountInString(snippet) > docsSearchSnippetRunes {
+		snippet = string([]rune(snippet)[:docsSearchSnippetRunes])
+	}
+	return snippet
+}
+
 // walkDocsTree walks the four Navigator subtrees plus the top-level README
 // under agentRoot, returning a path-sorted entry list and the
 // knowledge/memories per-kind counts. A missing subtree (e.g. a project
