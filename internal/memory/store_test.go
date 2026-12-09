@@ -6238,7 +6238,9 @@ func TestSelfHealExecutionAfterMerge_ExcludesRunningQueuedPending(t *testing.T) 
 	}
 	defer func() { _ = store.Close() }()
 
-	statuses := []string{"running", "queued", "pending"}
+	// GH-6984: 'needs_human' is pinned here too — a held row is repaired only
+	// by CompleteHeldExecutionAfterMerge, when the task branch itself merged.
+	statuses := []string{"running", "queued", "pending", "needs_human"}
 	for i, status := range statuses {
 		id := fmt.Sprintf("in-flight-%d", i)
 		_ = store.SaveExecution(&Execution{ID: id, TaskID: "GH-8", ProjectPath: "/proj", Status: status})
@@ -7448,6 +7450,180 @@ func TestReconcileFailedExecutionAfterMerge(t *testing.T) {
 				}
 				if want == "completed" && (got.PRUrl != prURL || got.Error != "") {
 					t.Errorf("row %s pr_url=%q error=%q, want pr_url stamped and error cleared", id, got.PRUrl, got.Error)
+				}
+			}
+		})
+	}
+}
+
+// GH-6984: CompleteHeldExecutionAfterMerge flips only the latest row of the
+// task and project, only from 'needs_human', keeps the hold text and writes
+// one ledger event.
+func TestCompleteHeldExecutionAfterMerge(t *testing.T) {
+	const (
+		taskID = "GH-581"
+		prURL  = "https://github.com/o/r/pull/590"
+	)
+	base := time.Now().Add(-time.Hour)
+
+	tests := []struct {
+		name        string
+		rows        []Execution
+		projectPath string
+		prURL       string
+		wantChanged bool
+		wantStatus  map[string]string
+	}{
+		{
+			name: "latest needs_human row completes",
+			rows: []Execution{
+				{ID: "held", TaskID: taskID, ProjectPath: "/p", Status: "needs_human", Error: "pre-PR review: blocking defect", CreatedAt: base},
+			},
+			projectPath: "/p",
+			prURL:       prURL,
+			wantChanged: true,
+			wantStatus:  map[string]string{"held": "completed"},
+		},
+		{
+			name: "latest row failed shields an older hold",
+			rows: []Execution{
+				{ID: "held", TaskID: taskID, ProjectPath: "/p", Status: "needs_human", Error: "hold", CreatedAt: base},
+				{ID: "newer", TaskID: taskID, ProjectPath: "/p", Status: "failed", Error: "e", CreatedAt: base.Add(time.Minute)},
+			},
+			projectPath: "/p",
+			prURL:       prURL,
+			wantStatus:  map[string]string{"held": "needs_human", "newer": "failed"},
+		},
+		{
+			name: "latest row completed shields an older hold",
+			rows: []Execution{
+				{ID: "held", TaskID: taskID, ProjectPath: "/p", Status: "needs_human", Error: "hold", CreatedAt: base},
+				{ID: "newer", TaskID: taskID, ProjectPath: "/p", Status: "completed", CreatedAt: base.Add(time.Minute)},
+			},
+			projectPath: "/p",
+			prURL:       prURL,
+			wantStatus:  map[string]string{"held": "needs_human", "newer": "completed"},
+		},
+		{
+			name: "latest row running shields an older hold",
+			rows: []Execution{
+				{ID: "held", TaskID: taskID, ProjectPath: "/p", Status: "needs_human", Error: "hold", CreatedAt: base},
+				{ID: "newer", TaskID: taskID, ProjectPath: "/p", Status: "running", CreatedAt: base.Add(time.Minute)},
+			},
+			projectPath: "/p",
+			prURL:       prURL,
+			wantStatus:  map[string]string{"held": "needs_human", "newer": "running"},
+		},
+		{
+			name: "latest row queued shields an older hold",
+			rows: []Execution{
+				{ID: "held", TaskID: taskID, ProjectPath: "/p", Status: "needs_human", Error: "hold", CreatedAt: base},
+				{ID: "newer", TaskID: taskID, ProjectPath: "/p", Status: "queued", CreatedAt: base.Add(time.Minute)},
+			},
+			projectPath: "/p",
+			prURL:       prURL,
+			wantStatus:  map[string]string{"held": "needs_human", "newer": "queued"},
+		},
+		{
+			name: "row of another project untouched",
+			rows: []Execution{
+				{ID: "elsewhere", TaskID: taskID, ProjectPath: "/q", Status: "needs_human", Error: "hold", CreatedAt: base},
+			},
+			projectPath: "/p",
+			prURL:       prURL,
+			wantStatus:  map[string]string{"elsewhere": "needs_human"},
+		},
+		{
+			name: "empty PR URL changes nothing",
+			rows: []Execution{
+				{ID: "held", TaskID: taskID, ProjectPath: "/p", Status: "needs_human", Error: "hold", CreatedAt: base},
+			},
+			projectPath: "/p",
+			prURL:       "",
+			wantStatus:  map[string]string{"held": "needs_human"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, err := NewStore(t.TempDir())
+			if err != nil {
+				t.Fatalf("NewStore: %v", err)
+			}
+			defer func() { _ = store.Close() }()
+			for i := range tt.rows {
+				if err := store.SaveExecution(&tt.rows[i]); err != nil {
+					t.Fatalf("SaveExecution: %v", err)
+				}
+			}
+			eventCounts := func() map[string]int {
+				t.Helper()
+				counts := map[string]int{}
+				for _, r := range tt.rows {
+					events, err := store.ListExecutionEvents(r.ID)
+					if err != nil {
+						t.Fatalf("ListExecutionEvents %s: %v", r.ID, err)
+					}
+					counts[r.ID] = len(events)
+				}
+				return counts
+			}
+			before := eventCounts()
+
+			changed, err := store.CompleteHeldExecutionAfterMerge(taskID, tt.projectPath, tt.prURL)
+			if err != nil {
+				t.Fatalf("CompleteHeldExecutionAfterMerge: %v", err)
+			}
+			if changed != tt.wantChanged {
+				t.Errorf("changed = %v, want %v", changed, tt.wantChanged)
+			}
+
+			after := eventCounts()
+			for _, r := range tt.rows {
+				got, err := store.GetExecution(r.ID)
+				if err != nil {
+					t.Fatalf("GetExecution %s: %v", r.ID, err)
+				}
+				if want := tt.wantStatus[r.ID]; got.Status != want {
+					t.Errorf("row %s status = %q, want %q", r.ID, got.Status, want)
+				}
+				if got.Error != r.Error {
+					t.Errorf("row %s error = %q, want %q kept", r.ID, got.Error, r.Error)
+				}
+				wantEvents := before[r.ID]
+				if r.Status == "needs_human" && tt.wantStatus[r.ID] == "completed" {
+					wantEvents++
+					if got.PRUrl != tt.prURL {
+						t.Errorf("row %s pr_url = %q, want %q", r.ID, got.PRUrl, tt.prURL)
+					}
+					if got.CompletedAt == nil {
+						t.Errorf("row %s completed_at not set", r.ID)
+					}
+					events, err := store.ListExecutionEvents(r.ID)
+					if err != nil {
+						t.Fatalf("ListExecutionEvents %s: %v", r.ID, err)
+					}
+					last := events[len(events)-1]
+					if last.Stage != StageMerged || !strings.Contains(last.Detail, "held, then merged by a pull request of the task branch") || !strings.Contains(last.Detail, tt.prURL) {
+						t.Errorf("row %s last event = %q %q, want merged event naming the hold and %s", r.ID, last.Stage, last.Detail, tt.prURL)
+					}
+				}
+				if after[r.ID] != wantEvents {
+					t.Errorf("row %s events = %d, want %d", r.ID, after[r.ID], wantEvents)
+				}
+			}
+
+			// A second call changes nothing and writes no event.
+			again, err := store.CompleteHeldExecutionAfterMerge(taskID, tt.projectPath, tt.prURL)
+			if err != nil {
+				t.Fatalf("second CompleteHeldExecutionAfterMerge: %v", err)
+			}
+			if again {
+				t.Errorf("second call changed = true, want false")
+			}
+			for id, n := range eventCounts() {
+				if n != after[id] {
+					t.Errorf("row %s events after second call = %d, want %d", id, n, after[id])
 				}
 			}
 		})

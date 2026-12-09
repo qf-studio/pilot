@@ -6394,6 +6394,8 @@ type mockEvalStore struct {
 	terminated   []terminateCall
 	// GH-6276: ReconcileFailedExecutionAfterMerge call log.
 	reconciled []selfHealCall
+	// GH-6984: CompleteHeldExecutionAfterMerge call log.
+	heldCompleted []selfHealCall
 	// GH-4701: separate call logs for the superseded-close siblings so tests
 	// can assert which variant fired without disturbing the failed-path
 	// assertions above.
@@ -6473,6 +6475,12 @@ func (m *mockEvalStore) SelfHealExecutionAfterMerge(taskID, projectPath, prURL s
 // ReconcileFailedExecutionAfterMerge records the call for assertions. GH-6276.
 func (m *mockEvalStore) ReconcileFailedExecutionAfterMerge(taskID, projectPath, prURL string) (bool, error) {
 	m.reconciled = append(m.reconciled, selfHealCall{TaskID: taskID, ProjectPath: projectPath, PRURL: prURL})
+	return false, nil
+}
+
+// CompleteHeldExecutionAfterMerge records the call for assertions. GH-6984.
+func (m *mockEvalStore) CompleteHeldExecutionAfterMerge(taskID, projectPath, prURL string) (bool, error) {
+	m.heldCompleted = append(m.heldCompleted, selfHealCall{TaskID: taskID, ProjectPath: projectPath, PRURL: prURL})
 	return false, nil
 }
 

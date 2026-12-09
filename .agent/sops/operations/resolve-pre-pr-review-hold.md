@@ -14,7 +14,7 @@ The pre-PR reviewer found at least one blocking defect, the fix round did not cl
 2. Decide which of the three paths fits:
    a. The defects are right and the branch is close: check out the pushed branch in your own worktree, fix it by hand, push, then remove `pilot-needs-human` from the issue. The re-arm runs the task again on the existing branch (`cmd/pilot/rearm_needs_human.go`: the label is gone and the trigger label `pilot` is still present).
    b. The defects are right because the issue is vague or wrong: edit the issue body, then remove `pilot-needs-human`. The re-arm runs the task again with the new body.
-   c. The task is no longer wanted, or the review is wrong and you will take the branch as it is: close the issue. To ship the branch as it is, open the PR yourself from the pushed branch.
+   c. The task is no longer wanted, or the review is wrong and you will take the branch as it is: close the issue. To ship the branch as it is, open the PR yourself from the pushed branch. When that PR merges, the merge sets the run's row to `completed` with the PR URL, and the ticket leaves the "Needs human" count. A PR from a different branch does not do this: only a merge of the task branch `pilot/GH-N` itself ends the hold.
 3. Do not remove `pilot-needs-human` before the edit or the push lands. The re-arm fires on the label removal and picks the issue up at once.
 
 ## What the Run Story card shows
@@ -32,6 +32,7 @@ A hold has no `failure_class` and no PR fields. The console card for it is a sep
 
 - `pilot_pre_pr_holds_total{project}` (Prometheus) counts holds per project. It resets on restart.
 - `needsHumanTasks` (lifetime) and `window.needsHuman` on `/api/v1/metrics`, and the "Needs human" line of `pilot metrics summary`, carry the same rows. They stay out of the attempt success rate (completed / (completed + failed)).
+- A merge of the held task branch (a PR a person opened from `pilot/GH-N`) moves the row from `needs_human` to `completed` with the PR URL, so it leaves these counts; a merged PR of a different branch leaves the hold in place.
 
 ## What shows nothing
 
