@@ -1475,10 +1475,64 @@ func TestMergePullRequest(t *testing.T) {
 			defer server.Close()
 
 			client := NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
-			err := client.MergePullRequest(context.Background(), "owner", "repo", 42, tt.method, tt.commitTitle)
+			err := client.MergePullRequest(context.Background(), "owner", "repo", 42, tt.method, tt.commitTitle, "")
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("MergePullRequest() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestMergePullRequest_ExpectedHeadSHA pins GH-6988: a set expected head
+// commit is sent as sha (GitHub then refuses a merge of a moved head with
+// 409, surfaced as an *APIError); an empty one sends no sha.
+func TestMergePullRequest_ExpectedHeadSHA(t *testing.T) {
+	tests := []struct {
+		name       string
+		sha        string
+		statusCode int
+		wantSHA    bool
+		want409    bool
+	}{
+		{name: "sha set", sha: "abc123", statusCode: http.StatusOK, wantSHA: true},
+		{name: "sha empty", sha: "", statusCode: http.StatusOK, wantSHA: false},
+		{name: "head moved", sha: "abc123", statusCode: http.StatusConflict, wantSHA: true, want409: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body map[string]string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("failed to decode body: %v", err)
+				}
+				w.WriteHeader(tt.statusCode)
+				if tt.statusCode == http.StatusOK {
+					_, _ = w.Write([]byte(`{"sha": "merged1", "merged": true}`))
+				} else {
+					_, _ = w.Write([]byte(`{"message": "Head branch was modified. Review and try the merge again."}`))
+				}
+			}))
+			defer server.Close()
+
+			client := NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+			err := client.MergePullRequest(context.Background(), "owner", "repo", 42, MergeMethodSquash, "t", tt.sha)
+
+			got, ok := body["sha"]
+			if ok != tt.wantSHA {
+				t.Fatalf("body has sha = %v, want %v (body %v)", ok, tt.wantSHA, body)
+			}
+			if tt.wantSHA && got != tt.sha {
+				t.Errorf("sha = %q, want %q", got, tt.sha)
+			}
+			if tt.want409 {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusConflict {
+					t.Errorf("err = %v, want *APIError with status 409", err)
+				}
+			} else if err != nil {
+				t.Errorf("MergePullRequest() error = %v", err)
 			}
 		})
 	}
