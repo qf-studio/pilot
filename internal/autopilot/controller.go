@@ -332,6 +332,11 @@ type EvalStore interface {
 	// taskID/projectPath to 'completed' with prURL and reports whether a row
 	// changed. GH-6276: only rows of that task, only the latest generation.
 	ReconcileFailedExecutionAfterMerge(taskID, projectPath, prURL string) (bool, error)
+	// CompleteHeldExecutionAfterMerge promotes the latest row of
+	// taskID/projectPath from 'needs_human' to 'completed' with prURL and
+	// reports whether a row changed. GH-6989: called only when the merged PR's
+	// head branch is the task branch itself.
+	CompleteHeldExecutionAfterMerge(taskID, projectPath, prURL string) (bool, error)
 }
 
 // ControllerOption is a functional option for Controller configuration.
@@ -1288,6 +1293,32 @@ func (c *Controller) reconcileExecutionAfterMerge(issueNum int, prURL string) {
 	}
 	if changed {
 		c.log.Info("execution reconciled after merge", "task_id", taskID, "pr_url", prURL)
+	}
+}
+
+// completeHeldExecutionAfterMerge flips the latest 'needs_human' execution row
+// of the merged PR's issue to 'completed' and stamps the PR URL. GH-6989: a
+// pre-PR review hold pushes pilot/GH-N without a PR; a person may open the PR
+// from that branch (SOP resolve-pre-pr-review-hold), and its merge finishes the
+// ticket. Only a merge of the task branch itself counts — headBranch must be
+// exactly "pilot/GH-<issueNum>"; a PR from another branch that closes the
+// issue leaves the hold as it is. No-op when the eval store is unset or
+// issueNum is zero. Never called for a parent issue.
+func (c *Controller) completeHeldExecutionAfterMerge(issueNum int, headBranch, prURL string) {
+	if c.evalStore == nil || issueNum == 0 {
+		return
+	}
+	if headBranch != fmt.Sprintf("pilot/GH-%d", issueNum) {
+		return
+	}
+	taskID := fmt.Sprintf("GH-%d", issueNum)
+	changed, err := c.evalStore.CompleteHeldExecutionAfterMerge(taskID, c.projectPath, prURL)
+	if err != nil {
+		c.log.Warn("failed to complete held execution after merge", "task_id", taskID, "error", err)
+		return
+	}
+	if changed {
+		c.log.Info("held execution completed after merge of its task branch", "task_id", taskID, "branch", headBranch, "pr_url", prURL)
 	}
 }
 
@@ -6927,6 +6958,7 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 		// "completed" and stamps the PR URL so the dashboard reflects the merged
 		// outcome (handles user-pushed commits, sub-issues merged via parent, etc.).
 		c.reconcileExecutionAfterMerge(prState.IssueNumber, prState.PRURL)
+		c.completeHeldExecutionAfterMerge(prState.IssueNumber, prState.BranchName, prState.PRURL)
 		c.selfHealForPR(ctx, prState.IssueNumber, prState.PRURL)
 
 		// GH-1870: Sync board card to "Done" column on merge
@@ -10774,6 +10806,7 @@ func (c *Controller) ScanRecentlyMergedPRsWithWindow(ctx context.Context, scanWi
 			// "failed" rows would otherwise never flip to "completed". Like
 			// recordMergeSuccess above, this fires before the release-tag/activePRs skip
 			// gates because the heal must happen on every discovered merged Pilot PR.
+			c.completeHeldExecutionAfterMerge(issueNum, pr.Head.Ref, pr.HTMLURL) // GH-6989
 			c.selfHealForPR(ctx, issueNum, pr.HTMLURL)
 
 			// TASK-399/GH-4209, GH-4511: defensive fallback heal, matching
