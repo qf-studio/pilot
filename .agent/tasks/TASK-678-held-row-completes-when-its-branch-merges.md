@@ -1,6 +1,6 @@
 # TASK-678: A held ticket that a person finishes is shown as done — the `needs_human` row becomes `completed` when the pull request of its branch merges
 
-**Status**: 🔁 **12-09 13:49Z: filed again as [#6989](https://github.com/qf-studio/pilot/issues/6989).** The first ticket (#6984) made PR 6986; its CI failed on a data race in a test of the package internal/alerts that the change does not touch; the fix ticket #6987 could not push on v2.336.0 (three runs ended as `infra`; the cause is the defect of TASK-674, repaired and not released yet). The session closed #6987 and #6984. Before: 🚀 **12-09 11:55Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6984](https://github.com/qf-studio/pilot/issues/6984).**
+**Status**: ✅ **12-09 15:43Z: the ticket is merged and reviewed, no defect (#6989, PR 6994). It rides the next release.** Before: 🔁 **12-09 13:49Z: filed again as [#6989](https://github.com/qf-studio/pilot/issues/6989).** The first ticket (#6984) made PR 6986; its CI failed on a data race in a test of the package internal/alerts that the change does not touch; the fix ticket #6987 could not push on v2.336.0 (three runs ended as `infra`; the cause is the defect of TASK-674, repaired and not released yet). The session closed #6987 and #6984. Before: 🚀 **12-09 11:55Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6984](https://github.com/qf-studio/pilot/issues/6984).**
 **Created**: 2026-12-09
 **Assignee**: Navigator session (research), then Pilot
 
@@ -44,7 +44,7 @@ No supported path changes the row (research of 2026-12-09):
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The daemon sets the held row of a ticket to completed when the pull request of its own branch merges, and the procedure document says so (#6989)
+- [x] 1. The daemon sets the held row of a ticket to completed when the pull request of its own branch merges, and the procedure document says so (#6989)
 
 ### Side tracks
 - (none)
@@ -138,7 +138,7 @@ go test -race -count=1 ./internal/autopilot/ -run 'TestHeldRowAfterMerge'
 
 ## Done
 
-- [ ] The ticket is merged and reviewed
+- [x] The ticket is merged and reviewed
 - [ ] A release holds it and the box runs it
 - [ ] The next held ticket that a person finishes from its branch shows `completed` on the board
 

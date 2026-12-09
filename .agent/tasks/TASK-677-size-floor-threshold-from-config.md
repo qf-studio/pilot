@@ -1,6 +1,6 @@
 # TASK-677: The limit of the size floor gate comes from config — a key with the default 500, and the value 1000 on the founder box
 
-**Status**: ✅ **12-09 09:13Z: the ticket is merged and reviewed, no defect (PR 6982). Open: the release of 12-09 15:00Z, then the value 1000 in the box config.** Before: 🚀 **12-09 08:41Z: one ticket dispatched on the founder's decision (`pilot` + `no-decompose`): [#6980](https://github.com/qf-studio/pilot/issues/6980).** Open after it: the box config value 1000, after the release that holds the key.
+**Status**: ⏳ **12-09 16:07Z: the release v2.337.0 (15:03Z) holds the key. The box config has `size_floor_threshold: 1000` since 09:14Z. The box still runs v2.336.0: its self-upgrade waits for a running ticket of a different project (log: "drain timed out — admission reopened, waiting for the running task to end", max_wait 6h). The value is active at the daemon start of v2.337.0. Open: the proof line `size_floor_threshold=1000` in the daemon log.** Before: ✅ **12-09 09:13Z: the ticket is merged and reviewed, no defect (PR 6982). Open: the release of 12-09 15:00Z, then the value 1000 in the box config.** Before: 🚀 **12-09 08:41Z: one ticket dispatched on the founder's decision (`pilot` + `no-decompose`): [#6980](https://github.com/qf-studio/pilot/issues/6980).** Open after it: the box config value 1000, after the release that holds the key.
 **Created**: 2026-12-09
 **Assignee**: Navigator session (research, box step), then Pilot
 
