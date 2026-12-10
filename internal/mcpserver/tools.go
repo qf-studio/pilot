@@ -1,0 +1,148 @@
+// Package mcpserver serves read tools for the state of a running Pilot daemon
+// to an MCP client (GH-6997). Each tool is one GET call to the daemon API:
+// the package is a client of the gateway and never opens the store, a log
+// file or a project directory.
+//
+// Decision: the package imports no package of this repository. The caller
+// hands in the daemon address, the token and the version of the binary, so a
+// tool cannot reach the SQLite store by an import (a test pins the import
+// list).
+package mcpserver
+
+// argKind is the JSON type of a tool argument.
+type argKind int
+
+const (
+	argText argKind = iota
+	argNumber
+)
+
+// toolArg is one argument of a tool. An argument with a pathKey replaces the
+// segment {pathKey} of the route; every other argument is a query value sent
+// only when the caller gave it.
+type toolArg struct {
+	name        string
+	description string
+	kind        argKind
+	required    bool
+	pathKey     string
+}
+
+// toolSpec is one entry of the tool table: one GET route of the daemon API.
+type toolSpec struct {
+	name        string
+	description string
+	route       string
+	args        []toolArg
+}
+
+// argLimit is the optional argument limit: the number of what to read.
+func argLimit(what string) toolArg {
+	return toolArg{name: "limit", kind: argNumber, description: "The number of " + what + " to read (a whole number above 0). Without it the daemon uses its default."}
+}
+
+// Shared arguments of the table.
+var (
+	argExecutionID = toolArg{name: "id", kind: argText, required: true, pathKey: "id",
+		description: "The execution id (the field id of pilot_queue or pilot_history, or executionId of pilot_task)."}
+	argTaskID = toolArg{name: "task_id", kind: argText, required: true, pathKey: "taskId",
+		description: "The task id of the ticket as the daemon stores it, for example GH-123."}
+	argTaskProject = toolArg{name: "project", kind: argText,
+		description: "The project path that owns the task. The daemon uses it only when it serves more than one project; a daemon scoped to one project ignores it."}
+)
+
+// tools is the tool table: every tool of the server, each one a GET call.
+var tools = []toolSpec{
+	{
+		name:        "pilot_status",
+		route:       "/api/v1/status",
+		description: "The state of the running Pilot daemon: its version, whether it runs, the WebSocket session count, the health of each adapter, whether the admission of new tasks is paused (with the owners of the pause and when a usage-limit pause lifts) and the billing mode in force with its source and expiry. JSON object.",
+	},
+	{
+		name:        "pilot_queue",
+		route:       "/api/v1/queue",
+		description: "The 50 newest executions of the daemon, newest first, with id, issueID, title, status (queued, pending, running, done, failed or another stored status), progress, prURL, issueURL, projectPath and createdAt. JSON array.",
+	},
+	{
+		name:        "pilot_history",
+		route:       "/api/v1/history",
+		args:        []toolArg{argLimit("newest executions")},
+		description: "The finished executions (status completed or failed) among the newest executions, newest first, with id, issueID, title, status, prURL, projectPath, completedAt and durationMs. The daemon reads limit newest executions (default 5) and drops the ones that have not finished, so the list can be shorter than limit. JSON array.",
+	},
+	{
+		name:        "pilot_run_logs",
+		route:       "/api/v1/logs",
+		args:        []toolArg{argLimit("log entries")},
+		description: "The newest log entries that the daemon stored for its runs (default 20), oldest first, each with ts (clock time), level, message and component. This is the run log of the store, not the log file of the daemon. JSON array.",
+	},
+	{
+		name:        "pilot_metrics",
+		route:       "/api/v1/metrics",
+		description: "The dashboard metrics of the daemon: lifetime tokens and cost, task counts (total, succeeded, failed, needs human), 7-day sparklines of tokens, cost and executions, the stats of the stats window (cost, cost per delivered issue, issues attempted and delivered, delivery and success rates, needs-human holds) and the web chat usage with a 30-day daily series. JSON object.",
+	},
+	{
+		name:        "pilot_autopilot",
+		route:       "/api/v1/autopilot",
+		description: "The autopilot state: whether it is on, its environment, whether auto release is on, the failure count and each pull request it tracks (number, url, stage, ciStatus, error, branchName). JSON object.",
+	},
+	{
+		name:        "pilot_execution",
+		route:       "/api/v1/executions/{id}",
+		args:        []toolArg{argExecutionID},
+		description: "One execution with its run story: executionId, taskId, status and run_story (what was asked, what changed in the pull request, the quality gates and CI state, the outcome and the failure class). JSON object; the daemon answers 404 for an unknown execution.",
+	},
+	{
+		name:        "pilot_execution_events",
+		route:       "/api/v1/executions/{id}/events",
+		args:        []toolArg{argExecutionID},
+		description: "The stage timeline of one execution, oldest first: each event has stage, occurredAt and detail. JSON array; the daemon answers 404 for an unknown execution.",
+	},
+	{
+		name:        "pilot_task",
+		route:       "/api/v1/tasks/{taskId}",
+		args:        []toolArg{argTaskID, argTaskProject},
+		description: "The run story of the newest execution of a task: executionId, taskId, status and run_story, as pilot_execution gives it. JSON object; the daemon answers 404 for an unknown task.",
+	},
+	{
+		name:        "pilot_task_events",
+		route:       "/api/v1/tasks/{taskId}/events",
+		args:        []toolArg{argTaskID, argTaskProject},
+		description: "The stage timeline of the newest execution of a task: executionId, status and events (stage, occurredAt, detail, oldest first). JSON object; the daemon answers 404 for an unknown task.",
+	},
+	{
+		name:  "pilot_usage",
+		route: "/api/v1/executions/usage",
+		args: []toolArg{{name: "since", kind: argText,
+			description: "An RFC 3339 time, for example 2026-12-01T00:00:00Z. The daemon needs it and answers 400 without it."}},
+		description: "The usage rows of executions and web chat turns completed at or after since, oldest first: kind, executionId, taskId, projectPath, status, model, input, output and cache tokens, estimated and reported cost, keySource, billingMode, startedAt, completedAt and prUrl, with nextSince (the cursor of the next page) and hasMore. JSON object.",
+	},
+	{
+		name:        "pilot_daily_cap",
+		route:       "/api/v1/executions/daily-cap",
+		description: "The daily ticket cap of the daemon: cap (0 means no cap), timezone, dispatched_today (distinct tickets dispatched in the current local day), reached and resumes_at (when the cap lifts, null when it is not reached). JSON object.",
+	},
+	{
+		name:        "pilot_approvals",
+		route:       "/api/v1/approvals",
+		description: "The approval requests that wait for a decision and have not expired: requestId, executionId, taskId, project, prNumber, prUrl, requestedAt, kind, mode, reason, title, rootTaskId and iteration. JSON array.",
+	},
+	{
+		name:  "pilot_briefs",
+		route: "/api/v1/briefs",
+		args: []toolArg{
+			{name: "kind", kind: argText, description: "daily or weekly: only the briefs of that cadence. Without it, both."},
+			argLimit("briefs (default 10, at most 100)"),
+		},
+		description: "The stored daily and weekly briefs, newest first, each as the payload the daemon generated. JSON object {\"briefs\": [...]}.",
+	},
+	{
+		name:  "pilot_docs_search",
+		route: "/api/v1/docs/search",
+		args: []toolArg{
+			{name: "q", kind: argText, required: true, description: "The text to find, 2 to 200 characters, matched without case."},
+			{name: "project", kind: argText, description: "The project path of the docs. The daemon answers 404 for a path other than the docs project it serves."},
+			argLimit("matched documents (default 20, at most 50)"),
+		},
+		description: "A plain text search over the Navigator documents (.agent) of the docs project of the daemon: query, entries (path, type, kind, title and the first matched line as snippet, in path order) and truncated (true when more documents match). JSON object.",
+	},
+}
