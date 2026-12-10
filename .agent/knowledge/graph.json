@@ -3918,6 +3918,22 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6988"
         ]
+      },
+      "TASK-680": {
+        "path": ".agent/tasks/TASK-680-mcp-server-for-pilot.md",
+        "title": "MCP server for Pilot \u2014 an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools",
+        "status": "unknown",
+        "concepts": [
+          "authentication",
+          "database",
+          "context",
+          "deployment",
+          "testing",
+          "workflow",
+          "frontend",
+          "knowledge",
+          "api"
+        ]
       }
     },
     "memories": {
@@ -15526,6 +15542,51 @@
       "from": "TASK-679",
       "to": "api",
       "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "authentication",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "frontend",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-680",
+      "to": "workflow",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15732,7 +15793,8 @@
       "TASK-674",
       "TASK-675",
       "TASK-676",
-      "TASK-679"
+      "TASK-679",
+      "TASK-680"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15826,7 +15888,8 @@
       "TASK-658",
       "TASK-659",
       "TASK-661",
-      "TASK-671"
+      "TASK-671",
+      "TASK-680"
     ],
     "auto-merge": [
       "mem-103",
@@ -16194,7 +16257,8 @@
       "TASK-676",
       "TASK-677",
       "TASK-678",
-      "TASK-679"
+      "TASK-679",
+      "TASK-680"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16303,7 +16367,8 @@
       "TASK-651",
       "TASK-650",
       "TASK-674",
-      "TASK-678"
+      "TASK-678",
+      "TASK-680"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16539,7 +16604,8 @@
       "TASK-676",
       "TASK-677",
       "TASK-678",
-      "TASK-679"
+      "TASK-679",
+      "TASK-680"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16808,7 +16874,8 @@
       "TASK-647",
       "TASK-649",
       "TASK-651",
-      "TASK-676"
+      "TASK-676",
+      "TASK-680"
     ],
     "gateway": [
       "TASK-01",
@@ -17093,7 +17160,8 @@
       "TASK-673",
       "TASK-674",
       "TASK-675",
-      "TASK-678"
+      "TASK-678",
+      "TASK-680"
     ],
     "labels": [
       "mem-100",
@@ -17723,7 +17791,8 @@
       "TASK-676",
       "TASK-677",
       "TASK-678",
-      "TASK-679"
+      "TASK-679",
+      "TASK-680"
     ],
     "testing-quality": [
       "TASK-384",
@@ -17892,7 +17961,8 @@
       "TASK-666",
       "TASK-672",
       "TASK-673",
-      "TASK-679"
+      "TASK-679",
+      "TASK-680"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18523,10 +18593,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-09T13:48:58.333354+00:00",
+  "last_updated": "2026-12-10T11:42:22.283171+00:00",
   "stats": {
-    "total_nodes": 893,
-    "total_edges": 1001,
+    "total_nodes": 894,
+    "total_edges": 1010,
     "memory_count": 491
   },
   "metadata": {

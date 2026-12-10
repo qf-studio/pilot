@@ -1,0 +1,307 @@
+# TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
+
+**Status**: 📝 **12-10: plan written with the founder's decisions; no ticket is filed. The two legs below wait for the founder's go.**
+**Created**: 2026-12-10
+**Assignee**: Navigator session (research, plan), then Pilot
+
+---
+
+## Context
+
+**Problem**: an operator or an agent session that needs the state of a running daemon has no stable way to get it. On the founder box each read is a new shell script that goes through AWS SSM, greps `daemon.log`, queries the SQLite file and calls the metrics port. The session of 2026-12-09 wrote four such scripts in two hours (the upgrade lines, the liveness of a run, the cause of a closed pull request, the proof of a config value). Each new session builds the same reads again. The CLI read commands open the SQLite file directly, so a command that runs as a different user reads an empty ledger.
+
+**Goal**: an MCP client on the operator's machine (each client that starts a local command) connects to a running Pilot daemon, local or on a remote host, and reads its state with a fixed set of tools. Read tools come first. Control tools come second, behind a separate token. Pilot gets no new auth system.
+
+**Decisions of the founder (2026-12-10)**:
+
+1. The server is a thin layer on the daemon API. It makes no database edit and has no second path to the SQLite file or to a log file. One source of truth stays.
+2. Read tools come first. Control tools come second. More tools come later.
+3. The transport is secure and easy, also when the daemon is on AWS or a similar host.
+4. Pilot gets no users, no logins and no OAuth. Identity comes from layers that exist (the table below).
+5. The first target is each MCP client on the operator's machine. A client that connects from the cloud (Claude on the web as a connector) is out of the first version: it needs a public HTTPS address and OAuth.
+
+**Who proves identity**:
+
+| Connection | Identity | New auth code in the daemon |
+|---|---|---|
+| `pilot mcp` on the machine of the daemon | The OS user that starts the command, plus the token of the config when one is set | None |
+| `pilot mcp` on the operator's machine, the daemon on a remote host | The tunnel (AWS IAM for an SSM port forward, or SSH keys), plus the bearer token of the gateway | None |
+| HTTP `/mcp` on the gateway (later stage) | The bearer token of the gateway (`auth.type: api-token`) | One rule: the route does not exist with an empty token |
+| A cloud client (later, a separate decision) | The console, which has a user login and a proxy to the daemon | None in the daemon |
+
+**The shape**: the command `pilot mcp` is an MCP server over stdio and a CLIENT of the daemon API. It gets the address of the daemon from the config or from a flag. For a daemon on AWS, the operator starts an SSM port forward of the gateway port and gives `pilot mcp` the local address. The command opens no database and no log file. Each tool maps to one route of the API.
+
+**Facts from the research (2026-12-10, origin/main)**:
+
+- The repository has no MCP server code, no MCP client code and no MCP dependency. No earlier task or decision is about an MCP server. The only MCP item is the config key `claude_code.mcp_config_path`, which the executor passes to an agent run; its default is empty on purpose (GH-2432).
+- The routes of the API are registered in `internal/gateway/server.go` on the API mux: status, queue, history, logs, metrics, autopilot, approvals, executions (one row, its events, usage, daily-cap), tasks (one ticket, its events), briefs, docs (tree, file, summary, search). The route `/api/v1/tasks` with no ticket is a placeholder with an empty list.
+- The route `/api/v1/logs` serves the table `execution_logs` (the function handleDashboardLogs in `internal/gateway/dashboard.go`), not the daemon log file. The lines of the self-upgrade, of the size limit and of the poller exist only in the daemon log file.
+- The answer of `/api/v1/status` holds the version, the adapter health and the admission state (`admission_paused`, `admission_pause_owners`, `admission_resumes_at`). It holds no upgrade state.
+- Auth: one bearer token (`internal/gateway/auth.go`). With an empty token, GatewayAuthConfig returns nil and the API is open; the loopback bind is the only protection. The middleware wraps only `/api/v1/`. The type Token has a scope check that no code calls. The API has no organisation concept.
+- The CLI has one function that calls the daemon over HTTP with the token: fetchStatusBody in `cmd/pilot/commands.go`, with the address from gatewayBaseURL in `cmd/pilot/billing_mode.go`. The commands `pilot logs`, `pilot metrics`, `pilot budget` and `pilot trace` open the SQLite file directly.
+- Redaction: the functions Redact and RedactBytes in `internal/executor/secretpatterns/patterns.go` mask known shapes and each configured secret value. The log writer calls them when it writes a line (`internal/logging/logging.go`). The gateway handlers do not call them when they read.
+- Control: only the approval decision has a route. The admission pause and the self-upgrade have internal triggers only. `pilot task cancel` refuses a run that is in progress; the daemon keeps no handle to stop it.
+- The Go library: the module github.com/modelcontextprotocol/go-sdk has the version v1.9.1 (read from the module proxy on 2026-12-10). It needs Go 1.25.0, the same as this repository. Its package mcp has a server, a stdio transport, in-memory transports for tests, a streamable HTTP handler and a read-only mark for a tool.
+- With `run_as_user`, the firewall of the box closes the gateway port to the agent user, and a preflight probe proves it (`internal/executor/agent_command.go`). An agent run thus cannot reach the API that `pilot mcp` calls.
+
+---
+
+## Known Pitfalls & Patterns
+
+- **PITFALL** (95%, mem-300): an agent session with the uid of the daemon read each secret of the daemon (2026-08-03), and a secret in a URL went into 134 log lines. → No tool takes a file path, no tool returns a config value, the token goes in a header, and the daemon log route redacts each line again when it reads (leg M2).
+- **PITFALL** (ssm-runs-as-root-cli-reads-empty-ledger): a CLI command that opens the SQLite file as a different user reads an empty ledger. → `pilot mcp` opens no store; each tool calls the daemon (leg M1).
+- **PITFALL** (base-presence gate): the daemon reads each backticked token of the shape `x/y.ext` in a ticket text as a file that must exist on main. → The leg texts put only existing files in backticks.
+- **RISK** (this plan): ticket text and run output come back through the read tools. An agent that also holds control tools can act on that text. → The control stage uses a separate token, and each tool of the first version carries the read-only mark.
+- **RISK** (this plan): an agent run of Pilot that gets this server can read other runs. → The server never goes into `claude_code.mcp_config_path`; `pilot mcp` refuses to start inside an agent run (leg M1); the firewall of `run_as_user` is the main barrier.
+
+---
+
+## Acceptance Criteria
+
+- [ ] An MCP client on a laptop, through an SSM port forward to the founder box, gets the queue, the run history, one run with its error text, the autopilot pull requests and the admission state, with no SSM script.
+- [ ] The same client gets lines of the daemon log by time, level, component and ticket.
+- [ ] A secret canary in a line of the daemon log comes back masked.
+- [ ] `pilot mcp` opens no SQLite file and no log file (proved by a test and by a read of the code).
+- [ ] `pilot mcp` refuses to start inside an agent run.
+- [ ] The answer of each tool has a size limit, and a cut answer says so.
+
+---
+
+## Route
+
+### Phase 1: Read tools over stdio
+- [ ] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (leg M1)
+- [ ] 2. The founder box proof: a laptop session reads the box through an SSM port forward; the check also shows whether the gateway of the box has a token (operator and session, needs 1)
+
+### Phase 2: The read gaps of the API
+- [ ] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (leg M2, needs 1)
+- [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (leg text after a short research, needs 1)
+- [ ] 5. Read routes and tools for alerts and for budget windows (leg text after step 1 is in use, needs 1)
+
+### Phase 3: Easy set-up
+- [ ] 6. The command `pilot mcp install` writes the client entry; for a remote daemon the entry starts the tunnel and the server together (needs 2)
+- [ ] 7. HTTP `/mcp` on the gateway for a client that cannot start a command; the route does not exist with an empty token (needs 1)
+
+### Phase 4: Control tools (a second task, after one week of use of phase 1)
+- [ ] 8. New API routes and tools: pause and resume of admission, start of the upgrade, retry of a ticket, the approval decision; a separate control token; one audit line for each call
+
+### Later (each a separate decision)
+- [ ] 9. A connector for a cloud client through the console (public HTTPS and OAuth in the console, not in the daemon)
+- [ ] 10. Stop of a run that is in progress (the daemon needs a handle of the run first)
+
+### Side tracks
+- [ ] The metrics port of the box scripts is 9091 and the default gateway port in the code is 9090; read the box config in step 2 and record the two ports
+
+### Waits for you
+- [ ] The go for the legs M1 and M2
+
+---
+
+## Legs
+
+Two tickets. M2 adds a tool to the tool table of M1, so M2 runs after M1.
+
+### LEG M1 — repo: qf-studio/pilot — title: feat(cli): the command pilot mcp gives an MCP client read tools for the state of a running daemon — a stdio server that calls the daemon API and opens no store
+
+probe: present qf-studio/pilot func[[:space:]]gatewayBaseURL\(cfg
+probe: present qf-studio/pilot func[[:space:]]fetchStatusBody\(baseURL
+probe: present qf-studio/pilot apiMux\.HandleFunc\("GET[[:space:]]/api/v1/executions/\{id\}"
+probe: absent  qf-studio/pilot func[[:space:]]newMcpCm[d]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. An operator or an agent session reads the state of a running daemon with shell scripts today. This issue adds a Model Context Protocol (MCP) server as a CLI command. An MCP client (a coding agent on the operator's machine) starts the command and gets a fixed set of read tools.
+
+The command is a CLIENT of the daemon API. It does not open the SQLite store, a log file or a project directory. The daemon API is registered in `internal/gateway/server.go` on the API mux, behind the bearer middleware of `internal/gateway/auth.go`. The CLI already calls one route this way: the function fetchStatusBody in `cmd/pilot/commands.go` sends the token of cfg.GatewayAuthConfig() to the address of gatewayBaseURL (`cmd/pilot/billing_mode.go`).
+
+For a daemon on a remote host, the operator forwards the gateway port to the local machine and gives the command the local address. For this reason the address and the token can come from a flag and from the environment, not only from the config.
+
+The MCP library is the module github.com/modelcontextprotocol/go-sdk, version v1.9.1 (it needs Go 1.25.0, as this repository does). Read the documentation of its package mcp before you write code: it has a server type, a stdio transport, in-memory transports for tests and a read-only mark in the tool annotations. Do not write a protocol implementation by hand and do not use a different MCP library.
+
+## Scope
+
+1. `go.mod` and `go.sum`: add the module github.com/modelcontextprotocol/go-sdk at v1.9.1.
+2. A new package internal/mcpserver. It holds the tool table, the HTTP caller and the function that builds the MCP server. It imports no package of this repository except the version value that it gets as an argument. It must not import internal/memory.
+3. The tool table is one list of entries; each entry has a tool name, a description for the agent, the route, and its arguments. One generic function calls the route for each entry. The first version has exactly these tools (each one is a GET call):
+
+   | Tool name | Route | Arguments |
+   |---|---|---|
+   | pilot_status | /api/v1/status | none |
+   | pilot_queue | /api/v1/queue | none |
+   | pilot_history | /api/v1/history | limit (optional number) |
+   | pilot_run_logs | /api/v1/logs | limit (optional number) |
+   | pilot_metrics | /api/v1/metrics | none |
+   | pilot_autopilot | /api/v1/autopilot | none |
+   | pilot_execution | /api/v1/executions/{id} | id (needed) |
+   | pilot_execution_events | /api/v1/executions/{id}/events | id (needed) |
+   | pilot_task | /api/v1/tasks/{taskId} | task_id (needed), project (optional) |
+   | pilot_task_events | /api/v1/tasks/{taskId}/events | task_id (needed), project (optional) |
+   | pilot_usage | /api/v1/executions/usage | since (optional text) |
+   | pilot_daily_cap | /api/v1/executions/daily-cap | none |
+   | pilot_approvals | /api/v1/approvals | none |
+   | pilot_briefs | /api/v1/briefs | kind (optional), limit (optional number) |
+   | pilot_docs_search | /api/v1/docs/search | q (needed), project (optional), limit (optional number) |
+
+   Read each handler in the package internal/gateway and write the description of the tool from what the route returns. Pass an optional argument as a query value only when the caller gave it.
+4. Each tool carries the read-only mark of the library. No tool in this issue changes state. No tool has an argument that is a file path or a URL.
+5. An argument that goes into the path of a route (id, task_id) is escaped with url.PathEscape. A value that is empty or holds a slash gives a tool error with the text "invalid id", and no HTTP call.
+6. The HTTP caller: a timeout of 15 seconds; the header Authorization with the bearer token when a token is set; no token in the URL. The answer of the tool is the body of the route as text. A body larger than 256 KB (a constant with a comment) is cut at 256 KB, and the tool adds a last line "[answer cut at 256 KB]".
+7. Errors come back as a tool error (the error mark of the library), not as a crash of the server:
+   - The daemon does not answer: "daemon not reachable at ADDRESS" with the address.
+   - Status 401 or 403: "the daemon refused the token".
+   - Each other status that is not 200: "daemon answered STATUS" with the number and the first 500 characters of the body.
+   The token is in no error text and in no log line.
+8. A new file in cmd/pilot with the command `pilot mcp` (the constructor newMcpCmd, added to the command list of the root command in `cmd/pilot/main.go`):
+   - The flag --url gives the address of the daemon. Without it, the environment value PILOT_MCP_URL applies. Without both, the address is gatewayBaseURL of the loaded config.
+   - The token is the environment value PILOT_MCP_TOKEN when it is set; else the token of cfg.GatewayAuthConfig() when that is not nil; else no token. The command has no flag for the token (a flag value shows in the process list).
+   - With --url or PILOT_MCP_URL, a config file that is absent is not an error.
+   - The command serves the MCP server on stdin and stdout until the client closes the stream.
+   - Only protocol messages go to stdout. Each log line and each message of the command goes to stderr. Check that the persistent pre-run of the root command prints nothing to stdout for this command.
+   - When the environment holds PILOT_EXECUTOR (the mark of an agent run of Pilot), the command ends with exit code 1 and the text "pilot mcp does not run inside a Pilot agent run" on stderr.
+9. The server name is "pilot" and its version is the version of the binary.
+10. `.agent/system/FEATURE-MATRIX.md`: a new row "MCP server (read tools)" with the command, the tool names and the rule that the command calls the daemon API only.
+11. Tests, table-driven:
+    - Package internal/mcpserver, with a fake daemon from httptest and the in-memory transports of the library (a real client session against the server). Test names begin with TestMCPServer. Cases: the tool list has exactly the 15 names of the table and each one has the read-only mark; pilot_status returns the body of the fake route; pilot_history with limit 3 sends the query value limit=3 and without limit sends no query value; pilot_execution with the id "abc" calls the right path; an id with a slash and an empty id give the tool error "invalid id" and the fake daemon gets no call; a set token arrives in the header Authorization and no token gives no such header; status 401 gives the text "the daemon refused the token"; status 500 gives the status number and the start of the body; a closed fake daemon gives the text "daemon not reachable at"; a body of 300 KB comes back cut with the last line; the token is in no error text.
+    - Package cmd/pilot: the order of the address sources (flag, environment, config); the order of the token sources; the refusal with PILOT_EXECUTOR set. Test names begin with TestMcpCmd.
+    - One test reads the import list of the package internal/mcpserver (go/parser or `go list`) and fails when it holds internal/memory or database/sql.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/mcpserver/ ./cmd/pilot/ -run 'MCPServer|McpCmd'` passes; paste the output into the PR body.
+- [ ] Put the token into the URL as a query value in place of the header -> the header case fails
+- [ ] Remove the check of the id -> the case of the id with a slash fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A tool that changes state (pause, upgrade, retry, approve, cancel). A tool that reads the daemon log file (a second issue adds a route and a tool). The docs routes tree, file and summary. An HTTP transport for the MCP server and a route on the gateway. A command that writes a client entry. A change of a gateway handler or of the auth middleware. A tunnel or an SSH call from the command. Prompts and resources of MCP.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M2 — repo: qf-studio/pilot — title: feat(gateway): a read-only route gives lines of the daemon log by time, level, component and ticket — each line is redacted again on read, and pilot mcp gets a tool for it
+
+probe: present qf-studio/pilot func[[:space:]]DefaultDaemonLogPath\(
+probe: present qf-studio/pilot func[[:space:]]RedactBytes\(
+probe: present qf-studio/pilot apiMux\.HandleFunc\("/api/v1/logs"
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleDaemonLo[g]\(
+
+Depends on: #{{M1}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{M1}} merged first (the package internal/mcpserver and its tool table).
+
+Navigator TASK-680. The daemon writes its log to a file (the default path comes from DefaultDaemonLogPath in `internal/logging/logging.go`; the config value logging.dashboard_log can name a different file or the word off; the function setupDashboardLogging in `cmd/pilot/main.go` applies it). Lines of the self-upgrade, of the poller, of the merge gates and of the dispatcher exist only in this file. The route /api/v1/logs serves a database table, a different set of data. An operator reads the file with a shell script today.
+
+Each line is one record of the text handler of log/slog: it starts with time=, then level=, then msg=, then more pairs of key and value (component=, task_id=, pr= and others). The time is in the RFC 3339 form with a fraction and the letter Z.
+
+The log writer masks secrets when it writes a line (the redacting writer in `internal/logging/logging.go`, with the functions of `internal/executor/secretpatterns/patterns.go`). Lines from before a secret value was registered can hold that value. For this reason the new route masks each line again when it reads.
+
+The route is on the API mux, behind the bearer middleware, as the other read routes. The caller gives no file path: the daemon reads only its own log file.
+
+## Scope
+
+1. The gateway server gets the path of the daemon log file from the start code, with a setter in the style of the other setters of the server. The start code in `cmd/pilot/main.go` passes the path that setupDashboardLogging uses. With the value off, or with no path, the route answers status 503 with the text "daemon log file not configured".
+2. `internal/gateway/server.go`: register GET /api/v1/daemon-log beside the route /api/v1/logs, with the handler handleDaemonLog. Put the handler in a new file of the package internal/gateway.
+3. Query values, all optional:
+   - since and until: a time in the RFC 3339 form. A value that does not parse gives status 400 with the text "malformed time". Without since, the start is 15 minutes before now.
+   - level: one of debug, info, warn, error (no difference between capital and small letters). The answer holds lines of this level and of each higher level. Another value gives 400 with the text "malformed level".
+   - component: an exact match with the value of the pair component=.
+   - task: an exact match with the value of the pair task_id=.
+   - contains: a plain text of at most 200 characters, not a pattern, with no difference between capital and small letters. A longer value gives 400.
+   - limit: a number from 1 to 500; without it, 100. Not a number or below 1 gives 400 with the text "malformed limit". A value above 500 means 500.
+4. The read: the handler opens the file for read only and reads at most the last 32 MB (a constant with a comment). It starts at the first full line inside that range. It does not follow a rotated file. It keeps the LAST limit lines that match, in the order of the file.
+5. The parse of a line reads the pairs time=, level=, msg=, component= and task_id=. A value in double quotes can hold spaces and escaped quotes. A line that has no pair time= at its start (a part of a panic text, for example) matches only a request with no filter of level, component or task, and it takes the time of the line before it.
+6. Each line of the answer goes through RedactBytes before it is written, and it is cut to 2000 characters (runes).
+7. The answer, written as JSON: lines (a list of texts, an empty list and not null when nothing matches), truncated (true when more lines matched than the limit, or when the range of 32 MB cut the search before the time since), from and to (the time of the first and of the last line of the answer, empty texts when the list is empty).
+8. Only GET; another method gives 405.
+9. The package internal/mcpserver: one new entry of the tool table with the name pilot_daemon_log, the route /api/v1/daemon-log and the arguments since, until, level, component, task, contains and limit, all optional. The description tells the agent that the default range is the last 15 minutes and that the answer holds the last lines that match.
+10. `.agent/system/FEATURE-MATRIX.md`: a new row "Daemon log read" with the route, the query values, the limits and the rule of the redaction on read; the row of the MCP server names the new tool.
+11. Tests, table-driven, with a log file that the test writes into a temporary directory:
+    - Test names begin with TestHandleDaemonLog. Cases: no filter gives the lines of the last 15 minutes; since and until cut the range; level warn gives lines of warn and error and no line of info; component and task match exactly (the component "auto" does not match "autopilot"); contains finds text in a different letter case; limit 2 with five matches gives the last two and truncated true; limit 0, limit "x", a bad time and a bad level give 400; a value in quotes with a space parses; a line with no time at its start is in the answer of a request with no filter and not in the answer of a request with level error; a line of 5000 characters is cut to 2000; a secret value that the test registers with RegisterSecretValues AFTER the line is in the file comes back masked; no log path gives 503; the method POST gives 405; a file that does not exist gives 200 with an empty list; a file larger than the read range starts at a full line (use a small range through a variable of the package that the test sets).
+    - The test of the tool list in the package internal/mcpserver expects 16 names. A new case proves that pilot_daemon_log sends each given argument as a query value.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/mcpserver/ -run 'DaemonLog|MCPServer'` passes; paste the output into the PR body.
+- [ ] Remove the call of RedactBytes on the read path -> the case of the secret that was registered late fails
+- [ ] Read from the start of the file in place of the last range -> the case of the large file fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A query value that names a file. A read of rotated files. A stream of new lines (follow mode). A pattern search. A change of the route /api/v1/logs or of the log writer. A change of the auth middleware. A tool that changes state.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+## Out of Scope
+
+- An auth system in the daemon: users, logins, OAuth, organisations. The founder decided against it on 2026-12-10.
+- A public endpoint, and a connector for a cloud client. This is a later decision with the console.
+- Control tools in this task. They are phase 4, a second task.
+- A stop of a run in progress. The daemon has no handle of a run.
+- A tool that reads a file by a path, a tool that returns config values, a tool that reads recordings.
+- The server as an MCP server of the agent runs of Pilot.
+- A change of the CLI read commands that open the SQLite file. They stay as they are.
+
+---
+
+## Technical Decisions
+
+| Decision | Options Considered | Chosen | Reasoning |
+|----------|-------------------|--------|-----------|
+| Where the MCP server lives first | A route on the gateway; a CLI command over stdio | The CLI command | A stdio command works with each local client, needs no new port and no new auth; the HTTP route comes in phase 3 |
+| What the command reads | The SQLite file and the log file; the daemon API | The daemon API only | One source of truth; no "empty ledger" error; the access rules of the API apply |
+| Remote daemon | A public endpoint; SSH to the host and the command there; a port forward and the command on the operator's machine | The port forward | The founder box has SSM and no public port; AWS IAM is the identity; the host needs no SSH server |
+| Auth | A new auth system; the layers that exist | The layers that exist | The OS user, the tunnel and the bearer token cover each first-version case; OAuth belongs to the console |
+| MCP library | A hand-written protocol; the official Go module; a community module | The official Go module at v1.9.1 | It has the stdio transport, test transports and the HTTP handler for phase 3; its Go version is the version of this repository |
+| Token source of the command | A flag; the environment and the config | The environment and the config | A flag value shows in the process list |
+| Tool shape | One tool with a route argument; one tool for each route | One for each route | The agent sees what exists; no caller-given path reaches the API |
+| Daemon log access | A tool that greps the file on the client side; a route on the daemon with redaction on read | The route | The command opens no file; old lines can hold a secret from before its value was registered |
+| Read and control | One token; two scopes from the start | One token now, a control token in phase 4 | Phase 1 has only read tools; the scope check has no caller today and gets one with the first control route |
+
+---
+
+## Verify
+
+```bash
+go build ./...
+go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -run 'MCPServer|McpCmd|DaemonLog'
+```
+
+---
+
+## Done
+
+- [ ] The legs M1 and M2 are merged and reviewed
+- [ ] A release holds them and the box runs it
+- [ ] The founder box proof of route step 2 is recorded here, with the two ports and the token state of the gateway
+- [ ] The acceptance criteria are checked on the box
+
+---
+
+## Refs
+
+- Research of 2026-12-10 (session report): MCP in the repository, the routes of the gateway and their auth, the CLI read commands, the control actions, the redaction of TASK-650
+- TASK-650 (secret exposure hardening): the redaction functions and the isolation of the agent user
+- The module github.com/modelcontextprotocol/go-sdk, v1.9.1
+
+---
+
+**Last Updated**: 2026-12-10
+
+## Refs
+
+(filled by the dispatch script)
