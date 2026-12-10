@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: 📝 **12-10: plan written with the founder's decisions; no ticket is filed. The two legs below wait for the founder's go.**
+**Status**: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -70,11 +70,11 @@
 ## Route
 
 ### Phase 1: Read tools over stdio
-- [ ] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (leg M1)
+- [ ] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (#6997)
 - [ ] 2. The founder box proof: a laptop session reads the box through an SSM port forward; the check also shows whether the gateway of the box has a token (operator and session, needs 1)
 
 ### Phase 2: The read gaps of the API
-- [ ] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (leg M2, needs 1)
+- [ ] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
 - [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (leg text after a short research, needs 1)
 - [ ] 5. Read routes and tools for alerts and for budget windows (leg text after step 1 is in use, needs 1)
 
@@ -93,7 +93,7 @@
 - [ ] The metrics port of the box scripts is 9091 and the default gateway port in the code is 9090; read the box config in step 2 and record the two ports
 
 ### Waits for you
-- [ ] The go for the legs M1 and M2
+- (nothing)
 
 ---
 
@@ -304,4 +304,5 @@ go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -r
 
 ## Refs
 
-(filled by the dispatch script)
+- M1 → https://github.com/qf-studio/pilot/issues/6997
+- M2 → https://github.com/qf-studio/pilot/issues/6998

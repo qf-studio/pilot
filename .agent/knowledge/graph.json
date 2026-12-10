@@ -3922,7 +3922,7 @@
       "TASK-680": {
         "path": ".agent/tasks/TASK-680-mcp-server-for-pilot.md",
         "title": "MCP server for Pilot \u2014 an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools",
-        "status": "unknown",
+        "status": "dispatched",
         "concepts": [
           "authentication",
           "database",
@@ -3933,6 +3933,10 @@
           "frontend",
           "knowledge",
           "api"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/6997",
+          "https://github.com/qf-studio/pilot/issues/6998"
         ]
       }
     },
