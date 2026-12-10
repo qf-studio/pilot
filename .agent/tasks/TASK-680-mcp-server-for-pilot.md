@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
+**Status**: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -74,7 +74,7 @@
 - [ ] 2. The founder box proof: a laptop session reads the box through an SSM port forward; the check also shows whether the gateway of the box has a token (operator and session, needs 1)
 
 ### Phase 2: The read gaps of the API
-- [ ] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
+- [x] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
 - [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (leg text after a short research, needs 1)
 - [ ] 5. Read routes and tools for alerts and for budget windows (leg text after step 1 is in use, needs 1)
 
@@ -285,7 +285,7 @@ go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -r
 
 ## Done
 
-- [ ] The legs M1 and M2 are merged and reviewed
+- [x] The legs M1 and M2 are merged and reviewed
 - [ ] A release holds them and the box runs it
 - [ ] The founder box proof of route step 2 is recorded here, with the two ports and the token state of the gateway
 - [ ] The acceptance criteria are checked on the box
