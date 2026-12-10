@@ -1880,6 +1880,10 @@ Examples:
 			// mirror the polling-mode wiring below or the routes 404 in
 			// this mode (the GH-4784 class; pilot#4835 §wiring precedent).
 			p.Gateway().SetDocsProjectPath(projectPath)
+			// GH-6998: GET /api/v1/daemon-log reads the file that the daemon
+			// log lands in (the path of setupDashboardLogging in dashboard
+			// mode); "" answers 503.
+			p.Gateway().SetDaemonLogPath(daemonLogPath(cfg, dashboardMode))
 
 			// GH-1935: Wire learning system into gateway mode (mirrors polling-mode wiring)
 			if gwStore != nil && (cfg.Memory.Learning == nil || cfg.Memory.Learning.Enabled) {
@@ -3469,6 +3473,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// GET /api/v1/docs/tree and /docs/file (polling mode). Must mirror
 		// the gateway-mode wiring above or the routes 404 in this mode.
 		gwServer.SetDocsProjectPath(projectPath)
+		// GH-6998: mirrors the gateway-mode wiring of /api/v1/daemon-log.
+		gwServer.SetDaemonLogPath(daemonLogPath(cfg, dashboardMode))
 		// GH-5758: polling mode with socket_mode off has no other click
 		// ingress — serve the interactions route on the background gateway,
 		// pointed at the same handler instance that sent the cards.
