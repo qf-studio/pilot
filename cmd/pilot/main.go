@@ -539,6 +539,7 @@ func main() {
 		newGhGuardCmd(),
 		newNavigatorCmd(),
 		newBillingModeCmd(),
+		newMcpCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
