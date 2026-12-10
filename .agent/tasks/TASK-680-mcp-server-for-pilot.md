@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
+**Status**: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -70,7 +70,7 @@
 ## Route
 
 ### Phase 1: Read tools over stdio
-- [ ] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (#6997)
+- [x] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (#6997)
 - [ ] 2. The founder box proof: a laptop session reads the box through an SSM port forward; the check also shows whether the gateway of the box has a token (operator and session, needs 1)
 
 ### Phase 2: The read gaps of the API
@@ -93,7 +93,7 @@
 - [ ] The metrics port of the box scripts is 9091 and the default gateway port in the code is 9090; read the box config in step 2 and record the two ports
 
 ### Waits for you
-- (nothing)
+- [ ] The go for a small ticket: the token of the config applies only when the address also comes from the config (review of PR 6999)
 
 ---
 

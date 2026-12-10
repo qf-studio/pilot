@@ -1,6 +1,6 @@
 # TASK-677: The limit of the size floor gate comes from config — a key with the default 500, and the value 1000 on the founder box
 
-**Status**: ⏳ **12-09 16:07Z: the release v2.337.0 (15:03Z) holds the key. The box config has `size_floor_threshold: 1000` since 09:14Z. The box still runs v2.336.0: its self-upgrade waits for a running ticket of a different project (log: "drain timed out — admission reopened, waiting for the running task to end", max_wait 6h). The value is active at the daemon start of v2.337.0. Open: the proof line `size_floor_threshold=1000` in the daemon log.** Before: ✅ **12-09 09:13Z: the ticket is merged and reviewed, no defect (PR 6982). Open: the release of 12-09 15:00Z, then the value 1000 in the box config.** Before: 🚀 **12-09 08:41Z: one ticket dispatched on the founder's decision (`pilot` + `no-decompose`): [#6980](https://github.com/qf-studio/pilot/issues/6980).** Open after it: the box config value 1000, after the release that holds the key.
+**Status**: ✅ **12-10 12:31Z: the box proof is done. The box runs v2.337.0 since 12-09 17:40Z. The daemon log shows the limit at the gate decision: `handleCIPassed: CI passed, determining next stage` with `size_floor_threshold=1000` for PR 631 of the console UI (12-10 11:41Z) and for PR 6999 of this repository (12:29Z). PR 6999 has about 655 added production lines (above the old limit 500) and merged alone at 12:30Z.** Before: ⏳ **12-09 16:07Z: the release v2.337.0 (15:03Z) holds the key. The box config has `size_floor_threshold: 1000` since 09:14Z. The box still runs v2.336.0: its self-upgrade waits for a running ticket of a different project (log: "drain timed out — admission reopened, waiting for the running task to end", max_wait 6h). The value is active at the daemon start of v2.337.0. Open: the proof line `size_floor_threshold=1000` in the daemon log.** Before: ✅ **12-09 09:13Z: the ticket is merged and reviewed, no defect (PR 6982). Open: the release of 12-09 15:00Z, then the value 1000 in the box config.** Before: 🚀 **12-09 08:41Z: one ticket dispatched on the founder's decision (`pilot` + `no-decompose`): [#6980](https://github.com/qf-studio/pilot/issues/6980).** Open after it: the box config value 1000, after the release that holds the key.
 **Created**: 2026-12-09
 **Assignee**: Navigator session (research, box step), then Pilot
 
@@ -37,7 +37,7 @@ The founder had this evidence at the decision: three held pull requests of the n
 - [ ] With no key in the config, a pull request with 501 added production lines waits for a person and one with 500 does not (the behaviour of today).
 - [ ] With `size_floor_threshold: 1000`, a pull request with 1000 added production lines merges alone and one with 1001 waits; the reason text says "> 1000 threshold".
 - [ ] A value of 0 or below works as 500.
-- [ ] On the box after the config step: the daemon log shows the limit 1000 at the first gate decision.
+- [x] On the box after the config step: the daemon log shows the limit 1000 at the first gate decision.
 
 ---
 
@@ -47,7 +47,7 @@ The founder had this evidence at the decision: three held pull requests of the n
 - [x] 1. The size floor gate reads its limit from the autopilot config; with no key the limit is 500 (#6980)
 
 ### Phase 2: The box
-- [ ] 2. The founder box gets the value 1000 in its config, after the release that holds the key (operator, needs 1)
+- [x] 2. The founder box gets the value 1000 in its config, after the release that holds the key (operator, needs 1)
 
 ### Side tracks
 - (none)
@@ -142,8 +142,8 @@ go test -race -count=1 ./internal/config/
 ## Done
 
 - [x] The ticket is merged and reviewed
-- [ ] A release holds it and the box runs it
-- [ ] The box config has `size_floor_threshold: 1000` below `orchestrator.autopilot`, and the daemon log shows the limit 1000 after the start
+- [x] A release holds it and the box runs it
+- [x] The box config has `size_floor_threshold: 1000` below `orchestrator.autopilot`, and the daemon log shows the limit 1000 after the start
 
 ---
 
