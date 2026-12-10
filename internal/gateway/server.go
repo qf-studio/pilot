@@ -142,6 +142,7 @@ type Server struct {
 	gitGraphFetcher          GitGraphFetcher           // Injected to avoid import cycle with internal/dashboard
 	gitGraphProjects         comms.ProjectSource       // Resolves ?project=<name> to a configured path; nil = no per-project graph
 	docsProjectPath          string                    // GH-5003: project worktree path backing /api/v1/docs/{tree,file}; "" until SetDocsProjectPath is called
+	daemonLogPath            string                    // GH-6998: the log file of this daemon behind /api/v1/daemon-log; "" = no file (503)
 	decisionRecorder         approval.DecisionRecorder // GH-4748: backs POST /api/v1/approvals/{requestId}/decision
 	learningStore            LearningStore             // GH-6011: backs POST /api/v1/learnings and reject reasons on approval decisions
 	learningProjects         comms.ProjectSource       // GH-6011: project registry that validates/keys learnings
@@ -288,6 +289,7 @@ func (s *Server) Start(ctx context.Context) error {
 	apiMux.HandleFunc("/api/v1/queue", s.handleDashboardQueue)
 	apiMux.HandleFunc("/api/v1/history", s.handleDashboardHistory)
 	apiMux.HandleFunc("/api/v1/logs", s.handleDashboardLogs)
+	apiMux.HandleFunc("/api/v1/daemon-log", s.handleDaemonLog) // GH-6998
 	apiMux.HandleFunc("/api/v1/gitgraph", s.handleGitGraph)
 	apiMux.HandleFunc("/api/v1/gitgraph/projects", s.handleGitGraphProjects)
 	apiMux.HandleFunc("GET /api/v1/approvals", s.handleApprovals)
@@ -549,6 +551,17 @@ func (s *Server) SetDocsProjectPath(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.docsProjectPath = path
+}
+
+// SetDaemonLogPath sets the log file of this daemon that
+// GET /api/v1/daemon-log reads (GH-6998). An empty path (the log goes to the
+// terminal only, or logging.dashboard_log is off) makes the route answer 503.
+// Must be called at BOTH daemon construction sites next to
+// SetDocsProjectPath.
+func (s *Server) SetDaemonLogPath(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.daemonLogPath = path
 }
 
 // Shutdown gracefully shuts down the server with a 30-second timeout.

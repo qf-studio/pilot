@@ -145,4 +145,18 @@ var tools = []toolSpec{
 		},
 		description: "A plain text search over the Navigator documents (.agent) of the docs project of the daemon: query, entries (path, type, kind, title and the first matched line as snippet, in path order) and truncated (true when more documents match). JSON object.",
 	},
+	{
+		name:  "pilot_daemon_log",
+		route: "/api/v1/daemon-log",
+		args: []toolArg{
+			{name: "since", kind: argText, description: "An RFC 3339 time, for example 2026-12-10T09:00:00Z: the start of the range. Without it, 15 minutes before now."},
+			{name: "until", kind: argText, description: "An RFC 3339 time: the end of the range. Without it, now."},
+			{name: "level", kind: argText, description: "debug, info, warn or error: lines of this level and of each higher level."},
+			{name: "component", kind: argText, description: "Only lines whose component= value is exactly this text, for example autopilot or poller."},
+			{name: "task", kind: argText, description: "Only lines whose task_id= value is exactly this text, for example GH-123."},
+			{name: "contains", kind: argText, description: "Only lines that hold this plain text (at most 200 characters, no pattern), matched without case."},
+			argLimit("lines (default 100, at most 500)"),
+		},
+		description: "Lines of the log file of the daemon (the self-upgrade, the poller, the merge gates and the dispatcher log only there), each one masked for secrets again on read. The default range is the last 15 minutes; the answer holds the LAST limit lines that match, in file order: lines, truncated (true when more lines matched or the read range of 32 MB ended after since), from and to (the time of the first and last line). A line without its own time (a part of a panic text) matches only with no level, component or task filter. JSON object; the daemon answers 503 when it writes no log file.",
+	},
 }
