@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
+**Status**: ✅ **12-11 13:10Z: the two follow-up tickets are merged and reviewed, no defect: the token of the config stays with the gateway of the config (#7003, PR 7006) and the start flag for the dashboard scope works in polling mode (#7004, PR 7007). Open: the release that holds them (the train of 12-11 15:00Z), the founder's go for the box start with `--dashboard-scope all`, then the later steps of the route.** Before: 🚀 **12-11 11:58Z: two follow-up tickets dispatched with the founder's go (`pilot` + `no-decompose`): the token of the config stays with the gateway of the config ([#7003](https://github.com/qf-studio/pilot/issues/7003)), and the start flag for the dashboard scope works in polling mode ([#7004](https://github.com/qf-studio/pilot/issues/7004)). The second ticket has a different shape than the question to the founder: the daemon has the flag `--dashboard-scope all` and a rule that a server with a project scope serves no other project, so the ticket brings the flag to polling mode and adds no query value.** Before: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -77,6 +77,9 @@
 - [x] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
 - [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (leg text after a short research, needs 1)
 - [ ] 5. Read routes and tools for alerts and for budget windows (leg text after step 1 is in use, needs 1)
+- [x] 5a. The command `pilot mcp` sends the token of the config only to the gateway of the config (#7003)
+- [x] 5b. The start flag for the dashboard scope works in polling mode, so a daemon with several projects can serve all of them in the queue, history and ticket routes (#7004)
+- [ ] 5c. The founder box starts with the scope all, after a check with the console session (operator, needs 5b)
 
 ### Phase 3: Easy set-up
 - [ ] 6. The command `pilot mcp install` writes the client entry; for a remote daemon the entry starts the tunnel and the server together (needs 2)
@@ -93,8 +96,7 @@
 - [x] The ports of the box (read 12-11): the gateway listens on 127.0.0.1:9091 (`gateway.port` of the box config); 9090 is the code default and no process listens there. The auth type of the box is `claude-code` (loopback callers only, no token); a call through the port forward arrives from loopback and gets status 200
 
 ### Waits for you
-- [ ] The go for a small ticket: the queue and history routes serve all projects of the daemon, or take the argument project (box proof of 12-11)
-- [ ] The go for a small ticket: the token of the config applies only when the address also comes from the config (review of PR 6999)
+- [ ] The go for the start of the founder box with the dashboard scope all, after #7004 is in a release (it changes the queue and history that the console reads)
 
 ---
 
@@ -260,6 +262,88 @@ A query value that names a file. A read of rotated files. A stream of new lines 
 
 ---
 
+### LEG M3 — repo: qf-studio/pilot — title: fix(cli): pilot mcp sends the token of the config only to the gateway of the config — with an address from the flag or the environment only PILOT_MCP_TOKEN applies
+
+probe: present qf-studio/pilot func[[:space:]]resolveMcpTarget\(flagURL
+probe: present qf-studio/pilot func[[:space:]]TestMcpCmdTokenOrder\(
+probe: absent  qf-studio/pilot func[[:space:]]TestMcpCmdConfigTokenStaysWithConfigAddres[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The command `pilot mcp` (the file `cmd/pilot/mcp.go`, GH-6997) is an MCP server that calls the API of a running daemon. The function resolveMcpTarget picks the address (the flag --url, then the environment value PILOT_MCP_URL, then the gateway of the config) and the token (the environment value PILOT_MCP_TOKEN, then the token of cfg.GatewayAuthConfig()).
+
+The defect: when the address comes from the flag or from the environment and PILOT_MCP_TOKEN is not set, the function loads the local config and sends its token to the given address. The token of the local daemon then goes to a different daemon (for example to a remote daemon behind a port forward, or to an address that a person typed wrong). A token belongs to one daemon.
+
+## Scope
+
+1. `cmd/pilot/mcp.go`, the function resolveMcpTarget: the token of the config applies only when the address also comes from the config. When the address comes from the flag or from PILOT_MCP_URL, the token is PILOT_MCP_TOKEN or no token, and the config file is not loaded at all.
+2. The long help text of the command says this rule in one sentence.
+3. The comment of resolveMcpTarget says the rule and the reason (a token belongs to one daemon).
+4. Tests in `cmd/pilot/mcp_test.go`, table-driven. Change the cases of TestMcpCmdTokenOrder that expect the old rule. A new test with the name TestMcpCmdConfigTokenStaysWithConfigAddress, with a config file that holds an api-token: the address from the flag and no PILOT_MCP_TOKEN gives an empty token; the address from PILOT_MCP_URL and no PILOT_MCP_TOKEN gives an empty token; the address from the flag with PILOT_MCP_TOKEN gives the environment token; no flag and no PILOT_MCP_URL gives the address of the config and the token of the config; no flag, no PILOT_MCP_URL and PILOT_MCP_TOKEN set gives the address of the config and the environment token; the address from the flag with a config file that does not parse gives no error (the file is not read).
+5. `.agent/system/FEATURE-MATRIX.md`: the row of the MCP server says the token rule in one sentence.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'McpCmd'` passes; paste the output into the PR body.
+- [ ] Load the config token for an address from the flag again -> the first case of the new test fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A flag for the token. A change of the address order. A change of the package internal/mcpserver or of a gateway handler. A token file.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M4 — repo: qf-studio/pilot — title: fix(start): the flag --dashboard-scope works in polling mode — with the value all the queue, history and ticket routes of the gateway serve every project of the daemon
+
+probe: present qf-studio/pilot func[[:space:]]scopedProjectPath\(scope,
+probe: present qf-studio/pilot gwServer\.SetDashboardProjectPath\(projectPath\)
+probe: present qf-studio/pilot func[[:space:]]runPollingMode\(cmd
+probe: absent  qf-studio/pilot gwServer\.SetDashboardProjectPath\(scopedProjectPat[h]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The gateway routes for the queue, the history, the metrics and one ticket (`internal/gateway/dashboard.go`, `internal/gateway/run_story.go`, `internal/gateway/events.go`) serve one project when the server has a project path (SetDashboardProjectPath), and every project when that path is empty. The start flag --dashboard-scope chooses this: the value project (the default) gives the project path, the value all gives the empty path. The function scopedProjectPath in `cmd/pilot/commands.go` maps the flag (GH-3534).
+
+The defect: only the gateway mode of the start command uses the flag. The function runPollingMode in `cmd/pilot/main.go` does not get the flag value and always calls SetDashboardProjectPath with the project path. A daemon that runs several projects in polling mode thus shows only one project in the queue and history routes, with each value of the flag. Found on 2026-12-11: an MCP client that read such a daemon got 50 queue rows of one project, and a ticket of a different project answered 404.
+
+The rule that stays: a server with a project path never serves a different project, whatever the caller asks. This issue changes no handler; it only brings the flag to the second start site.
+
+## Scope
+
+1. `cmd/pilot/main.go`: runPollingMode gets the value of the flag --dashboard-scope (a new argument, or the scoped path that the caller computes with scopedProjectPath). The gateway server of polling mode gets SetDashboardProjectPath with the result of scopedProjectPath, as the gateway mode does.
+2. Read each other use of the project path inside runPollingMode that feeds a dashboard view (the model of the terminal dashboard, the metrics of the dashboard). Give them the scoped path when the gateway mode gives its dashboard the scoped path, so the two modes behave the same. Do NOT change a use of the project path that is not a dashboard view (the executor, the poller, the docs routes, the git graph, the chat).
+3. With the default value project, the behaviour of polling mode does not change.
+4. The help text of the flag says: "Scope the dashboard and the gateway routes for queue, history, metrics and tickets: project (current project only) or all (all projects)". The docs file `docs/content/cli/commands.mdx` gets the same text in its row.
+5. Tests: the wiring is hard to reach in a unit test of the full start. Put the choice into a small function that both start sites call, and test it table-driven in `cmd/pilot/scope_test.go` (test name TestDashboardScopeBothModes or a case table in the existing test): the value all gives the empty path for both sites; the value project and the empty value give the project path. A test in the package internal/gateway with the name TestHandleDashboardQueue_AllProjects: a store with rows of two projects and a server with an empty project path gives the rows of both projects in the queue and in the history, and the ticket route finds a ticket of the second project with the query value project; the same server with the path of the first project gives only its rows and answers 404 for the ticket of the second project, also with the query value project.
+6. `.agent/system/FEATURE-MATRIX.md`: the row that names the flag --dashboard-scope, or the row of the dashboard routes when no row names the flag, says that the flag works in both start modes.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ -run 'Scope|DashboardQueue'` passes; paste the output into the PR body.
+- [ ] Give the gateway server of polling mode the project path with no call of the scope function -> the test of the two sites fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A query value that opens every project on a server with a project path. A change of a gateway handler or of a store query. A change of the default value of the flag. A config key for the scope. The start script of a host.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
 ## Out of Scope
 
 - An auth system in the daemon: users, logins, OAuth, organisations. The founder decided against it on 2026-12-10.
@@ -320,3 +404,5 @@ go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -r
 
 - M1 → https://github.com/qf-studio/pilot/issues/6997
 - M2 → https://github.com/qf-studio/pilot/issues/6998
+- M3 → https://github.com/qf-studio/pilot/issues/7003
+- M4 → https://github.com/qf-studio/pilot/issues/7004
