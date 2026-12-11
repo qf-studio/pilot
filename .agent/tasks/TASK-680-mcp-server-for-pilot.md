@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
+**Status**: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -70,11 +70,11 @@
 ## Route
 
 ### Phase 1: Read tools over stdio
-- [ ] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (#6997)
-- [ ] 2. The founder box proof: a laptop session reads the box through an SSM port forward; the check also shows whether the gateway of the box has a token (operator and session, needs 1)
+- [x] 1. The command `pilot mcp` gives an MCP client the read tools for the routes that exist: state, queue, history, runs, tickets, autopilot, usage, approvals, briefs, docs search (#6997)
+- [x] 2. The founder box proof: a laptop session reads the box through an SSM port forward; the check also shows whether the gateway of the box has a token (operator and session, needs 1)
 
 ### Phase 2: The read gaps of the API
-- [ ] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
+- [x] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
 - [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (leg text after a short research, needs 1)
 - [ ] 5. Read routes and tools for alerts and for budget windows (leg text after step 1 is in use, needs 1)
 
@@ -90,10 +90,24 @@
 - [ ] 10. Stop of a run that is in progress (the daemon needs a handle of the run first)
 
 ### Side tracks
-- [ ] The metrics port of the box scripts is 9091 and the default gateway port in the code is 9090; read the box config in step 2 and record the two ports
+- [x] The ports of the box (read 12-11): the gateway listens on 127.0.0.1:9091 (`gateway.port` of the box config); 9090 is the code default and no process listens there. The auth type of the box is `claude-code` (loopback callers only, no token); a call through the port forward arrives from loopback and gets status 200
 
 ### Waits for you
-- (nothing)
+- [ ] The go for a small ticket: the queue and history routes serve all projects of the daemon, or take the argument project (box proof of 12-11)
+- [ ] The go for a small ticket: the token of the config applies only when the address also comes from the config (review of PR 6999)
+
+---
+
+## Founder box proof (2026-12-11 11:23Z)
+
+The set-up: an SSM port forward from the local port 19091 to the port 9091 of the box (document AWS-StartPortForwardingSession), and the binary of main with `pilot mcp --url` on the local address. No token and no SSH server were necessary.
+
+- The server answers the handshake and lists 16 tools; each one has the read-only mark.
+- `pilot_status` gives the version 2.338.0 and the admission state. `pilot_task` gives the run story of GH-6998. `pilot_autopilot` gives the state of autopilot.
+- `pilot_daemon_log` with a time range and the component self-upgrade gives the upgrade lines of 12-10 15:07Z; with a text filter it gives the gate line with `size_floor_threshold=1000` of PR 6999.
+- A bad id gives the tool error "invalid id" with no call; a bad level gives "daemon answered 400: malformed level".
+- Not proved on the box: the secret canary (the session makes no write on the box; the unit test of PR 7001 covers it) and the refusal inside an agent run (the unit test of PR 6999 covers it).
+- **Gap found:** `pilot_queue` gives 50 rows, all of the project of the dashboard; a ticket that ran in a different project at the same time is not in the list. `pilot_history` has the same scope. `pilot_task` for a ticket of a different project answers 404 without the argument project.
 
 ---
 
@@ -285,9 +299,9 @@ go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -r
 
 ## Done
 
-- [ ] The legs M1 and M2 are merged and reviewed
+- [x] The legs M1 and M2 are merged and reviewed
 - [ ] A release holds them and the box runs it
-- [ ] The founder box proof of route step 2 is recorded here, with the two ports and the token state of the gateway
+- [x] The founder box proof of route step 2 is recorded here, with the two ports and the token state of the gateway
 - [ ] The acceptance criteria are checked on the box
 
 ---
