@@ -96,7 +96,7 @@ func TestMcpCmdTokenOrder(t *testing.T) {
 	}{
 		{name: "environment before config", env: map[string]string{mcpTokenEnv: mcpTestToken}, cfgPath: withToken, want: mcpTestToken},
 		{name: "config api-token", cfgPath: withToken, want: "config-token"},
-		{name: "config api-token with an address flag", flag: "http://127.0.0.1:7001", cfgPath: withToken, want: "config-token"},
+		{name: "config api-token stays home with an address flag", flag: "http://127.0.0.1:7001", cfgPath: withToken, want: ""},
 		{name: "config auth that is not an api-token", cfgPath: claudeCode, want: ""},
 		{name: "absent config", flag: "http://127.0.0.1:7001", cfgPath: absent, want: ""},
 	}
@@ -108,6 +108,46 @@ func TestMcpCmdTokenOrder(t *testing.T) {
 			}
 			if got.token != tt.want {
 				t.Errorf("token = %q, want %q", got.token, tt.want)
+			}
+		})
+	}
+}
+
+// TestMcpCmdConfigTokenStaysWithConfigAddress pins that the token of the
+// config goes only to the gateway of the config: a token belongs to one
+// daemon, and an address from the flag or PILOT_MCP_URL may be another one.
+func TestMcpCmdConfigTokenStaysWithConfigAddress(t *testing.T) {
+	withToken := mcpConfigFile(t, "auth:\n  type: api-token\n  token: config-token\n")
+	broken := filepath.Join(t.TempDir(), "broken.yaml")
+	if err := os.WriteFile(broken, []byte("gateway: [this is not: yaml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		flag      string
+		env       map[string]string
+		cfgPath   string
+		wantURL   string
+		wantToken string
+	}{
+		{name: "flag address without env token", flag: "http://127.0.0.1:7001", cfgPath: withToken, wantURL: "http://127.0.0.1:7001", wantToken: ""},
+		{name: "env address without env token", env: map[string]string{mcpURLEnv: "http://127.0.0.1:7002"}, cfgPath: withToken, wantURL: "http://127.0.0.1:7002", wantToken: ""},
+		{name: "flag address with env token", flag: "http://127.0.0.1:7001", env: map[string]string{mcpTokenEnv: mcpTestToken}, cfgPath: withToken, wantURL: "http://127.0.0.1:7001", wantToken: mcpTestToken},
+		{name: "config address with config token", cfgPath: withToken, wantURL: "http://127.0.0.2:9345", wantToken: "config-token"},
+		{name: "config address with env token", env: map[string]string{mcpTokenEnv: mcpTestToken}, cfgPath: withToken, wantURL: "http://127.0.0.2:9345", wantToken: mcpTestToken},
+		{name: "flag address with a config that does not parse", flag: "http://127.0.0.1:7001", cfgPath: broken, wantURL: "http://127.0.0.1:7001", wantToken: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveMcpTarget(tt.flag, tt.cfgPath, mcpEnv(tt.env))
+			if err != nil {
+				t.Fatalf("resolveMcpTarget: %v", err)
+			}
+			if got.baseURL != tt.wantURL {
+				t.Errorf("address = %q, want %q", got.baseURL, tt.wantURL)
+			}
+			if got.token != tt.wantToken {
+				t.Errorf("token = %q, want %q", got.token, tt.wantToken)
 			}
 		})
 	}

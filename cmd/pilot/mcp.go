@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/url"
 	"os"
 	"os/signal"
@@ -51,7 +50,9 @@ approvals, briefs, docs search) through the daemon API. No tool changes state,
 and the command opens no store, log file or project directory.
 
 The daemon address is --url, else PILOT_MCP_URL, else the gateway of the config.
-The token is PILOT_MCP_TOKEN, else the api-token of the config's auth block.
+The token is PILOT_MCP_TOKEN, else the api-token of the config's auth block;
+the token of the config goes only to the gateway of the config, so with --url
+or PILOT_MCP_URL the token is PILOT_MCP_TOKEN or none.
 For a daemon on a remote host, forward its gateway port to this machine and
 give the local address.
 
@@ -101,10 +102,12 @@ func prepareMcp(flagURL, cfgPath string, lookupEnv func(string) (string, bool)) 
 }
 
 // resolveMcpTarget picks the address (--url, then PILOT_MCP_URL, then the
-// gateway of the config) and the token (PILOT_MCP_TOKEN, then the api-token
-// of the config, else none). The config is loaded only when a value comes
-// from it; with an address from the flag or the environment an absent config
-// file is not an error.
+// gateway of the config) and the token (PILOT_MCP_TOKEN, else the api-token
+// of the config, else none). The token of the config goes only to the
+// gateway of the config: a token belongs to one daemon, and an address from
+// the flag or the environment may be another daemon (a port forward to a
+// remote host, a typo). With such an address the token is PILOT_MCP_TOKEN or
+// none, and the config file is not read at all.
 func resolveMcpTarget(flagURL, cfgPath string, lookupEnv func(string) (string, bool)) (mcpTarget, error) {
 	getenv := func(key string) string {
 		v, _ := lookupEnv(key)
@@ -114,14 +117,12 @@ func resolveMcpTarget(flagURL, cfgPath string, lookupEnv func(string) (string, b
 	if t.baseURL == "" {
 		t.baseURL = getenv(mcpURLEnv)
 	}
-	if t.baseURL == "" || t.token == "" {
-		cfg, err := loadMcpConfig(cfgPath, t.baseURL != "")
+	if t.baseURL == "" {
+		cfg, err := loadMcpConfig(cfgPath)
 		if err != nil {
 			return mcpTarget{}, err
 		}
-		if t.baseURL == "" {
-			t.baseURL = gatewayBaseURL(cfg)
-		}
+		t.baseURL = gatewayBaseURL(cfg)
 		if t.token == "" {
 			if auth := cfg.GatewayAuthConfig(); auth != nil {
 				t.token = auth.Token
@@ -136,16 +137,10 @@ func resolveMcpTarget(flagURL, cfgPath string, lookupEnv func(string) (string, b
 	return t, nil
 }
 
-// loadMcpConfig loads the config file. absentOK turns an absent file into
-// the defaults without reading it.
-func loadMcpConfig(cfgPath string, absentOK bool) (*config.Config, error) {
+// loadMcpConfig loads the config file; an absent file gives the defaults.
+func loadMcpConfig(cfgPath string) (*config.Config, error) {
 	if cfgPath == "" {
 		cfgPath = config.DefaultConfigPath()
-	}
-	if absentOK {
-		if _, err := os.Stat(cfgPath); errors.Is(err, fs.ErrNotExist) {
-			return config.DefaultConfig(), nil
-		}
 	}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
