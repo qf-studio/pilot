@@ -3936,7 +3936,9 @@
         ],
         "issues": [
           "https://github.com/qf-studio/pilot/issues/6997",
-          "https://github.com/qf-studio/pilot/issues/6998"
+          "https://github.com/qf-studio/pilot/issues/6998",
+          "https://github.com/qf-studio/pilot/issues/7003",
+          "https://github.com/qf-studio/pilot/issues/7004"
         ]
       }
     },
