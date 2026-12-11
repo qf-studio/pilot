@@ -1008,7 +1008,7 @@ Examples:
 
 			hasPollingAdapter := hasTelegram || hasGithubPolling
 			if noGateway || hasPollingAdapter {
-				return runPollingMode(cmd, cfg, startPreflight, projectPath, replace, dashboardMode, noGateway, allowArchived, bootReconcile)
+				return runPollingMode(cmd, cfg, startPreflight, projectPath, dashboardScope, replace, dashboardMode, noGateway, allowArchived, bootReconcile)
 			}
 
 			// Gateway mode does not replace a running daemon.
@@ -2063,7 +2063,7 @@ Examples:
 	}
 
 	cmd.Flags().BoolVar(&dashboardMode, "dashboard", false, "Show TUI dashboard for real-time task monitoring")
-	cmd.Flags().StringVar(&dashboardScope, "dashboard-scope", "project", "Scope dashboard metrics: project (current project only) or all (all projects)")
+	cmd.Flags().StringVar(&dashboardScope, "dashboard-scope", "project", "Scope the dashboard and the gateway routes for queue, history, metrics and tickets: project (current project only) or all (all projects)")
 	cmd.Flags().StringVarP(&projectPath, "project", "p", "", "Project path (default: config default or cwd)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "Kill existing bot instance before starting")
 	cmd.Flags().BoolVar(&noGateway, "no-gateway", false, "Run polling adapters only (no HTTP gateway)")
@@ -2642,7 +2642,7 @@ func approvalRepoResolver(cfg *config.Config, defaultProjectPath string) func(pr
 // dashboard to surface; may be nil.
 // startPreflight is the run_as_user preflight of the daemon start; with
 // replace it runs here (applyStartReadGuardConfig).
-func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(), projectPath string, replace, dashboardMode, noGateway, allowArchived bool, bootReconcile *upgrade.BootReconcileResult) error {
+func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(), projectPath, dashboardScope string, replace, dashboardMode, noGateway, allowArchived bool, bootReconcile *upgrade.BootReconcileResult) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -3456,7 +3456,10 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			gwServer.SetChatAPI(web.NewAPI(webCommsHandler, webMessenger))
 			logging.WithComponent("start").Info("Chat API enabled in polling mode")
 		}
-		gwServer.SetDashboardProjectPath(projectPath)
+		// GH-7004: --dashboard-scope applies here as in gateway mode — "all"
+		// gives the empty path, so the queue, history, metrics and ticket
+		// routes serve every project of the daemon.
+		gwServer.SetDashboardProjectPath(scopedProjectPath(dashboardScope, projectPath))
 		if cfg.Dashboard != nil {
 			gwServer.SetDashboardStatsWindowDays(cfg.Dashboard.StatsWindowDays)
 		}
@@ -3524,6 +3527,10 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			}
 		}
 		model := dashboard.NewModelWithOptions(version, store, autopilotController, upgradeRequestCh)
+		// Decision (GH-7004): the model keeps the unscoped path (git graph,
+		// project switch), as gateway mode does; its metrics scope comes from
+		// dashboard.metrics_scope_path in both modes. --dashboard-scope only
+		// reaches the gateway server above.
 		model.SetProjectPath(projectPath)
 		scope := ""
 		if cfg.Dashboard != nil {
