@@ -1,6 +1,6 @@
 # TASK-682: A web chat conversation keeps its context over a daemon restart — the session of each conversation is stored, and the console gets a signal when a context is new
 
-**Status**: 🚀 **12-12 12:36Z: two tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`): a lost chat session runs again with the full chat prompt and the context event gets `sessionReset` ([#7013](https://github.com/qf-studio/pilot/issues/7013)); the session of each web conversation is stored in SQLite ([#7014](https://github.com/qf-studio/pilot/issues/7014), after the first).** Before: 📝 12-12: plan written on the founder's request of 12-11.
+**Status**: 🚀 **12-12 13:20Z: the first ticket is merged and reviewed, no defect (#7013, PR 7018, merged 13:18Z): a lost chat session runs again with the full chat prompt, and the context event has `sessionReset`. The run gave the same rule to the Qwen backend. The second ticket (#7014, the stored session) is next.** Before: 🚀 **12-12 12:36Z: two tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`): a lost chat session runs again with the full chat prompt and the context event gets `sessionReset` ([#7013](https://github.com/qf-studio/pilot/issues/7013)); the session of each web conversation is stored in SQLite ([#7014](https://github.com/qf-studio/pilot/issues/7014), after the first).** Before: 📝 12-12: plan written on the founder's request of 12-11.
 **Created**: 2026-12-12
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -60,7 +60,7 @@ The research found a second defect behind the first. When a resumed session is n
 ## Route
 
 ### Phase 1: An honest reset
-- [ ] 1. A chat turn whose session is lost runs again with the full chat prompt, and the console gets the field `sessionReset` on the context event (#7013)
+- [x] 1. A chat turn whose session is lost runs again with the full chat prompt, and the console gets the field `sessionReset` on the context event (#7013)
 
 ### Phase 2: The stored session
 - [ ] 2. The session id and the project of each web conversation are stored in SQLite and used again after a restart (#7014, needs 1)
