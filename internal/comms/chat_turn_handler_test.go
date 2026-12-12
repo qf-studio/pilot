@@ -25,6 +25,8 @@ type webChatBackend struct {
 	usage *executor.BackendResult
 	// err, when set, fails every call.
 	err error
+	// errs fails call n with errs[n] when that entry is non-nil.
+	errs []error
 }
 
 func (b *webChatBackend) Name() string      { return "web-chat-fake" }
@@ -38,6 +40,9 @@ func (b *webChatBackend) Execute(_ context.Context, opts executor.ExecuteOptions
 	}
 	if b.err != nil {
 		return nil, b.err
+	}
+	if idx < len(b.errs) && b.errs[idx] != nil {
+		return nil, b.errs[idx]
 	}
 	res := &executor.BackendResult{Success: true, Output: "ok", SessionID: "sess-1"}
 	if u := b.usage; u != nil {
@@ -64,6 +69,8 @@ type webChatMessenger struct {
 	// and "text <body>".
 	timeline  []string
 	durations []int64
+	// contexts records every ContextCounts in arrival order.
+	contexts []ContextCounts
 }
 
 func (m *webChatMessenger) SendSubagent(_ context.Context, _, _ string, u SubagentUpdate) error {
@@ -74,6 +81,7 @@ func (m *webChatMessenger) SendSubagent(_ context.Context, _, _ string, u Subage
 
 func (m *webChatMessenger) SendContext(_ context.Context, _, _ string, c ContextCounts) error {
 	m.timeline = append(m.timeline, fmt.Sprintf("context %d/%d/%d", c.DocsRead, c.MemoriesRead, c.MemoriesCreated))
+	m.contexts = append(m.contexts, c)
 	return nil
 }
 
@@ -199,6 +207,46 @@ func TestWebChat_SessionIdChangeIsStored(t *testing.T) {
 	}
 	if b.calls[1].ResumeSessionID != "sess-1" || b.calls[2].ResumeSessionID != "sess-2" {
 		t.Errorf("resume ids = %q, %q; want sess-1, sess-2", b.calls[1].ResumeSessionID, b.calls[2].ResumeSessionID)
+	}
+}
+
+// TestWebChat_SessionResetReachesTheContextEvent covers GH-7013: the second
+// turn resumes sess-1; when that session is lost the turn runs fresh, the
+// context event says SessionReset and the new session id is stored.
+func TestWebChat_SessionResetReachesTheContextEvent(t *testing.T) {
+	lost := &executor.ClaudeCodeError{Type: executor.ErrorTypeSessionNotFound, Message: "gone"}
+	tests := []struct {
+		name        string
+		errs        []error
+		sessions    []string
+		wantReset   bool
+		wantSession string
+	}{
+		{name: "lost session", errs: []error{nil, lost}, sessions: []string{"sess-1", "", "sess-new"}, wantReset: true, wantSession: "sess-new"},
+		{name: "resumed session", sessions: []string{"sess-1", "sess-1"}, wantReset: false, wantSession: "sess-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &webChatBackend{errs: tt.errs, sessions: tt.sessions}
+			h, msgr := newWebChat(b, nil)
+			send(h, "web", "first")
+			send(h, "web", "second")
+			if len(msgr.contexts) != 2 {
+				t.Fatalf("context events = %d, want 2", len(msgr.contexts))
+			}
+			if msgr.contexts[0].SessionReset {
+				t.Error("first turn: SessionReset = true, want false")
+			}
+			if got := msgr.contexts[1].SessionReset; got != tt.wantReset {
+				t.Errorf("second turn: SessionReset = %v, want %v", got, tt.wantReset)
+			}
+			h.mu.Lock()
+			got := h.chatSessions["web:conv-1"]
+			h.mu.Unlock()
+			if got != tt.wantSession {
+				t.Errorf("stored session = %q, want %q", got, tt.wantSession)
+			}
+		})
 	}
 }
 

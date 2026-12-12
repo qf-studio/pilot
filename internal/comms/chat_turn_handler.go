@@ -131,7 +131,11 @@ func (h *Handler) handleChatTurn(ctx context.Context, contextID, threadID, text 
 	// writes no row.
 	h.recordChatTurn(contextID, projectPath, startedAt, result, err)
 
-	// A changed SessionID is the only reset signal on the Claude Code backend.
+	// A lost resumed session ran again fresh with the full chat prompt
+	// (GH-7013); the new SessionID replaces the stale one below.
+	if result.SessionReset {
+		h.log.Info("chat session reset", slog.String("context_id", contextID))
+	}
 	if result.SessionID != "" {
 		h.mu.Lock()
 		h.chatSessions[contextID] = result.SessionID
@@ -144,6 +148,7 @@ func (h *Handler) handleChatTurn(ctx context.Context, contextID, threadID, text 
 	if cs, ok := h.messenger.(ContextSender); ok && result.BackendRan {
 		_ = cs.SendContext(ctx, contextID, threadID, ContextCounts{
 			DocsRead: result.DocsRead, MemoriesRead: result.MemoriesRead, MemoriesCreated: 0,
+			SessionReset: result.SessionReset,
 		})
 	}
 	if err != nil {
