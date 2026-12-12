@@ -978,11 +978,58 @@ func (h *Handler) sendTaskResult(ctx context.Context, contextID, threadID, taskI
 
 func (h *Handler) getActiveProjectPath(contextID string) string {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if path, ok := h.activeProject[contextID]; ok {
+	path, ok := h.activeProject[contextID]
+	fallback := h.projectPath
+	h.mu.Unlock()
+	if ok {
 		return path
 	}
-	return h.projectPath
+	// GH-7014: after a restart a web conversation keeps the project of its
+	// stored chat session. The query runs outside the lock.
+	if !isWebContext(contextID) {
+		return fallback
+	}
+	if _, stored, found := h.storedChatSession(contextID); found {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if cur, ok := h.activeProject[contextID]; ok {
+			return cur
+		}
+		h.activeProject[contextID] = stored
+		return stored
+	}
+	return fallback
+}
+
+// isWebContext reports whether a context id belongs to the web chat; only
+// those conversations have a stored chat session (GH-7014).
+func isWebContext(contextID string) bool {
+	return strings.HasPrefix(contextID, "web:")
+}
+
+// storedChatSession reads the chat_sessions row of a conversation. A nil store
+// or a read error reports no row; the error is logged.
+func (h *Handler) storedChatSession(contextID string) (sessionID, projectPath string, found bool) {
+	if h.store == nil {
+		return "", "", false
+	}
+	sessionID, projectPath, found, err := h.store.GetChatSession(contextID)
+	if err != nil {
+		h.log.Warn("failed to read chat session", slog.String("context_id", contextID), slog.Any("error", err))
+		return "", "", false
+	}
+	return sessionID, projectPath, found
+}
+
+// clearStoredChatSession deletes the chat_sessions row of a conversation; an
+// error is logged and never fails the caller.
+func (h *Handler) clearStoredChatSession(contextID string) {
+	if h.store == nil {
+		return
+	}
+	if err := h.store.ClearChatSession(contextID); err != nil {
+		h.log.Warn("failed to clear chat session", slog.String("context_id", contextID), slog.Any("error", err))
+	}
 }
 
 // isCanaryProject reports whether path belongs to a canary-configured
@@ -1008,13 +1055,27 @@ func (h *Handler) SetActiveProject(contextID, projectName string) error {
 		return fmt.Errorf("project '%s' not found", projectName)
 	}
 	h.mu.Lock()
-	// Only drop the chat session when the project changes: the console sends
-	// projectId on every message.
-	if prev, ok := h.activeProject[contextID]; !ok || prev != proj.Path {
+	prev, ok := h.activeProject[contextID]
+	h.mu.Unlock()
+	// GH-7014: after a restart activeProject is empty; the project of the
+	// stored chat session is then the earlier path, so the first message of
+	// the console (which sends projectId on every message) keeps the session.
+	// The query runs outside the lock.
+	if !ok && isWebContext(contextID) {
+		_, prev, ok = h.storedChatSession(contextID)
+	}
+	// Only drop the chat session when the project changes, or when there is
+	// no earlier path at all.
+	drop := !ok || prev != proj.Path
+	h.mu.Lock()
+	if drop {
 		delete(h.chatSessions, contextID)
 	}
 	h.activeProject[contextID] = proj.Path
 	h.mu.Unlock()
+	if drop && isWebContext(contextID) {
+		h.clearStoredChatSession(contextID)
+	}
 	return nil
 }
 

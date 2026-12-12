@@ -606,6 +606,17 @@ func (s *Store) migrate() error {
 		// GH-5992: the full NOT-VERIFIED set of a post-merge review, as a JSON
 		// array ('' for a review that carries none).
 		`ALTER TABLE pr_reviews ADD COLUMN not_verified TEXT NOT NULL DEFAULT ''`,
+		// GH-7014: the Claude session of a web chat conversation, so a
+		// follow-up after a daemon restart resumes the earlier context. A
+		// session is valid only in the checkout it was made in, hence
+		// project_path. updated_at is RFC 3339 UTC text written by Go (not
+		// CURRENT_TIMESTAMP) so the expiry compare is text against text.
+		`CREATE TABLE IF NOT EXISTS chat_sessions (
+			context_id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL,
+			project_path TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
 	}
 
 	for _, migration := range migrations {
