@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -162,12 +163,14 @@ func cleanDraftsGoal(goal string) string {
 // consistent plan: each draft has a phase with a number >= 1 and a non-empty
 // name, one number has one name, and no draft is in a phase before a phase of
 // one of its deps in the list. Otherwise it drops the phase of each draft.
-// Kept names are trimmed and cut to maxDraftPhaseNameRunes. No other field of
-// a draft changes.
+// Before the check, mergeDraftPhases joins the phases with the same name into
+// one and numbers them from 1 with no gap (GH-7027). Kept names are trimmed
+// and cut to maxDraftPhaseNameRunes. No other field of a draft changes.
 //
 // Decision: phases are advisory, so an inconsistent set is dropped as a whole
 // rather than failing the reply or adding a shippable reason.
 func normalizeDraftPhases(drafts []TicketDraft) {
+	mergeDraftPhases(drafts)
 	if !draftPhasesConsistent(drafts) {
 		for i := range drafts {
 			drafts[i].Phase = nil
@@ -177,6 +180,60 @@ func normalizeDraftPhases(drafts []TicketDraft) {
 	for i := range drafts {
 		p := drafts[i].Phase
 		drafts[i].Phase = &DraftPhase{Number: p.Number, Name: cutRunes(strings.TrimSpace(p.Name), maxDraftPhaseNameRunes)}
+	}
+}
+
+// mergeDraftPhases treats a phase as a named group: phases whose names are
+// equal after a trim, in any letter case and with each run of space as one
+// space, become one phase with the lowest number of its members and the
+// trimmed name of the member with that number. The groups are then numbered
+// from 1 with no gap in the order of their lowest number; groups with the same
+// lowest number keep one number, so two different names on one number still
+// fail draftPhasesConsistent. It runs only when each draft has a phase with a
+// number >= 1 and a non-empty name, and it changes no other field.
+//
+// Decision: a model gave one phase per dependency level and reused one name
+// on two numbers (live run 2026-12-12); joining by name keeps the plan the
+// person asked for instead of dropping it or showing one name twice.
+func mergeDraftPhases(drafts []TicketDraft) {
+	type group struct {
+		number int
+		name   string
+	}
+	groups := make(map[string]*group, len(drafts))
+	keys := make([]string, len(drafts))
+	for i, d := range drafts {
+		if d.Phase == nil || d.Phase.Number < 1 {
+			return
+		}
+		name := strings.TrimSpace(d.Phase.Name)
+		if name == "" {
+			return
+		}
+		key := strings.ToLower(strings.Join(strings.Fields(name), " "))
+		keys[i] = key
+		if g, ok := groups[key]; !ok {
+			groups[key] = &group{number: d.Phase.Number, name: name}
+		} else if d.Phase.Number < g.number {
+			g.number, g.name = d.Phase.Number, name
+		}
+	}
+	lowest := make([]int, 0, len(groups))
+	seen := make(map[int]bool, len(groups))
+	for _, g := range groups {
+		if !seen[g.number] {
+			seen[g.number] = true
+			lowest = append(lowest, g.number)
+		}
+	}
+	sort.Ints(lowest)
+	renumber := make(map[int]int, len(lowest))
+	for i, n := range lowest {
+		renumber[n] = i + 1
+	}
+	for i := range drafts {
+		g := groups[keys[i]]
+		drafts[i].Phase = &DraftPhase{Number: renumber[g.number], Name: g.name}
 	}
 }
 
