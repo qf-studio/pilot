@@ -373,3 +373,72 @@ func TestDraftsBlock_PhaseNormalizeKeepsOtherFields(t *testing.T) {
 		t.Errorf("draft = %+v, want only the phase dropped", drafts[0])
 	}
 }
+
+// dropsAllPhases runs the list reply through the parser and fails when a
+// draft keeps a phase.
+func dropsAllPhases(t *testing.T, src []phaseDraft) {
+	t.Helper()
+	_, drafts, _, found, err := extractPilotDraftsBlock(phasedListReply(src...))
+	if !found || err != nil || len(drafts) != len(src) {
+		t.Fatalf("drafts=%+v found=%v err=%v", drafts, found, err)
+	}
+	for _, d := range drafts {
+		if d.Phase != nil {
+			t.Errorf("draft %s phase = %+v, want nil", d.ID, d.Phase)
+		}
+	}
+	checkDraftFieldsUnchanged(t, drafts, src)
+}
+
+// mutation pin: a number with two names, one of them a group that also has a lower number, is dropped -> this test fails
+func TestDraftsBlock_PhaseNumberWithTwoNamesOneMergedIsDropped(t *testing.T) {
+	dropsAllPhases(t, []phaseDraft{
+		{"a", "", `{number: 1, name: "X"}`},
+		{"b", "", `{number: 2, name: "X"}`},
+		{"c", "", `{number: 2, name: "Y"}`},
+	})
+}
+
+// mutation pin: two names on one number fail even when that number is the lowest of neither group -> this test fails
+func TestDraftsBlock_PhaseNumberWithTwoNamesNotLowestIsDropped(t *testing.T) {
+	dropsAllPhases(t, []phaseDraft{
+		{"a", "", `{number: 1, name: "X"}`},
+		{"b", "", `{number: 2, name: "Y"}`},
+		{"c", "", `{number: 3, name: "X"}`},
+		{"d", "", `{number: 3, name: "Y"}`},
+	})
+}
+
+// mutation pin: a draft with no phase stops the merge before any phase changes -> this test fails
+func TestMergeDraftPhases_DraftWithNoPhaseMergesNothing(t *testing.T) {
+	drafts := []TicketDraft{
+		{ID: "a", Phase: &DraftPhase{Number: 3, Name: " Base "}},
+		{ID: "b", Phase: &DraftPhase{Number: 5, Name: "base"}},
+		{ID: "c"},
+	}
+	mergeDraftPhases(drafts)
+	want := []*DraftPhase{{Number: 3, Name: " Base "}, {Number: 5, Name: "base"}, nil}
+	for i, d := range drafts {
+		if !reflect.DeepEqual(d.Phase, want[i]) {
+			t.Errorf("draft %s phase = %+v, want %+v", d.ID, d.Phase, want[i])
+		}
+	}
+}
+
+// mutation pin: names that are equal in their first maxDraftPhaseNameRunes runes are one group -> this test fails
+func TestDraftsBlock_PhaseNamesEqualAfterCutAreOnePhase(t *testing.T) {
+	prefix := strings.Repeat("é", maxDraftPhaseNameRunes)
+	_, drafts, _, found, err := extractPilotDraftsBlock(phasedListReply(
+		phaseDraft{"a", "", `{number: 1, name: "` + prefix + ` one"}`},
+		phaseDraft{"b", "a", `{number: 2, name: "` + prefix + ` two"}`},
+	))
+	if !found || err != nil || len(drafts) != 2 {
+		t.Fatalf("drafts=%+v found=%v err=%v", drafts, found, err)
+	}
+	want := DraftPhase{Number: 1, Name: prefix}
+	for _, d := range drafts {
+		if d.Phase == nil || *d.Phase != want {
+			t.Errorf("draft %s phase = %+v, want %+v", d.ID, d.Phase, want)
+		}
+	}
+}

@@ -184,13 +184,14 @@ func normalizeDraftPhases(drafts []TicketDraft) {
 }
 
 // mergeDraftPhases treats a phase as a named group: phases whose names are
-// equal after a trim, in any letter case and with each run of space as one
-// space, become one phase with the lowest number of its members and the
-// trimmed name of the member with that number. The groups are then numbered
-// from 1 with no gap in the order of their lowest number; groups with the same
-// lowest number keep one number, so two different names on one number still
-// fail draftPhasesConsistent. It runs only when each draft has a phase with a
-// number >= 1 and a non-empty name, and it changes no other field.
+// equal after a trim and a cut to maxDraftPhaseNameRunes, in any letter case
+// and with each run of space as one space, become one phase with the lowest
+// number of its members and the trimmed, cut name of the member with that
+// number. The groups are then numbered from 1 with no gap in the order of
+// their lowest number. It runs only when each draft has a phase with a number
+// >= 1 and a non-empty name and no number of the reply has two different
+// names; otherwise it changes nothing, so two different names on one number
+// fail draftPhasesConsistent. It changes no other field.
 //
 // Decision: a model gave one phase per dependency level and reused one name
 // on two numbers (live run 2026-12-12); joining by name keeps the plan the
@@ -202,15 +203,21 @@ func mergeDraftPhases(drafts []TicketDraft) {
 	}
 	groups := make(map[string]*group, len(drafts))
 	keys := make([]string, len(drafts))
+	keyOf := make(map[int]string, len(drafts))
 	for i, d := range drafts {
 		if d.Phase == nil || d.Phase.Number < 1 {
 			return
 		}
-		name := strings.TrimSpace(d.Phase.Name)
+		// The cut comes before the key, so names that show the same are one group.
+		name := cutRunes(strings.TrimSpace(d.Phase.Name), maxDraftPhaseNameRunes)
 		if name == "" {
 			return
 		}
 		key := strings.ToLower(strings.Join(strings.Fields(name), " "))
+		if prev, ok := keyOf[d.Phase.Number]; ok && prev != key {
+			return
+		}
+		keyOf[d.Phase.Number] = key
 		keys[i] = key
 		if g, ok := groups[key]; !ok {
 			groups[key] = &group{number: d.Phase.Number, name: name}
