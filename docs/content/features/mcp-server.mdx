@@ -22,6 +22,22 @@ The server speaks the protocol on stdin and stdout. It is a client of the daemon
 
 With the daemon on the same machine, the command finds the gateway in the config (`gateway.host` and `gateway.port` of `~/.pilot/config.yaml`, or the file of the global `--config` flag). No flag is needed.
 
+### 1. `pilot mcp install` (Recommended)
+
+```bash
+pilot mcp install
+```
+
+The command prints the `claude mcp add` command and a JSON entry for other clients, asks `Add the server pilot to Claude Code (scope user)? [y/N]` and on `y` runs `claude mcp add`. The entry names the absolute path of the binary, so the client finds it with any `PATH`. Add `--dry-run` to print only. For a remote daemon, give `--tunnel-command` or `--url` (see below), for example:
+
+```bash
+pilot mcp install --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
+```
+
+The entry never holds a token. When the daemon needs one, add `--token-env --dry-run`: the entry then names `PILOT_MCP_TOKEN` with the placeholder `SET_ME`, and you add it to the client by hand with the real value. See [`pilot mcp install`](/cli/commands#pilot-mcp-install) for each flag.
+
+### 2. The Entry by Hand
+
 Add the server to Claude Code:
 
 ```bash

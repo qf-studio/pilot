@@ -73,7 +73,8 @@ Examples of a tunnel command (9090 is the gateway port of the remote daemon):
   pilot mcp --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
   pilot mcp --tunnel-command 'aws ssm start-session --target INSTANCE_ID --document-name AWS-StartPortForwardingSession --parameters portNumber=9090,localPortNumber={port}'
 
-Example client entry:
+pilot mcp install builds the client entry and prints it or runs claude mcp
+add. Example client entry:
   {"command": "pilot", "args": ["mcp", "--url", "http://127.0.0.1:9090"],
    "env": {"PILOT_MCP_TOKEN": "..."}}`,
 		Args:         cobra.NoArgs,
@@ -115,6 +116,9 @@ Example client entry:
 	cmd.Flags().StringVar(&flagTunnel.command, "tunnel-command", "", "command that forwards the local port {port} to a remote daemon; started on a free port and stopped at the end (default: $"+mcpTunnelCommandEnv+")")
 	cmd.Flags().DurationVar(&flagTunnel.timeout, "tunnel-timeout", mcpTunnelDefaultTimeout, "how long to wait until the daemon answers through the tunnel")
 	cmd.Flags().StringVar(&flagTunnel.checkPath, "tunnel-remote-check", mcpTunnelDefaultCheck, "route that the wait for the tunnel calls; any HTTP answer counts")
+	// pilot mcp with no subcommand serves; an unknown word is the cobra
+	// error of cobra.NoArgs and starts no server.
+	cmd.AddCommand(newMcpInstallCmd())
 	return cmd
 }
 
