@@ -107,9 +107,7 @@ func (h *Handler) handleChatTurn(ctx context.Context, contextID, threadID, text 
 	defer release()
 
 	projectPath := h.getActiveProjectPath(contextID)
-	h.mu.Lock()
-	resume := h.chatSessions[contextID]
-	h.mu.Unlock()
+	resume := h.resumeChatSession(contextID, projectPath)
 
 	taskID := "chat-" + strings.TrimPrefix(contextID, "web:")
 	startedAt := time.Now()
@@ -140,6 +138,11 @@ func (h *Handler) handleChatTurn(ctx context.Context, contextID, threadID, text 
 		h.mu.Lock()
 		h.chatSessions[contextID] = result.SessionID
 		h.mu.Unlock()
+		if h.store != nil {
+			if err := h.store.SetChatSession(contextID, result.SessionID, projectPath); err != nil {
+				h.log.Warn("failed to store chat session", slog.String("context_id", contextID), slog.Any("error", err))
+			}
+		}
 	}
 	// The context event goes out before the reply or the failure notice so the
 	// UI has the counts when the text lands. Every turn that ran the backend
@@ -171,6 +174,31 @@ func (h *Handler) handleChatTurn(ctx context.Context, contextID, threadID, text 
 		draft = h.rewriteUntrackedRefs(ctx, contextID, threadID, draft, projectPath)
 		h.presentIssueCard(ctx, contextID, threadID, draft, projectPath)
 	}
+}
+
+// resumeChatSession returns the session id the turn resumes. After a restart
+// chatSessions is empty and the stored row is used (GH-7014), but only when it
+// was made in the same project: Claude Code finds a session below the working
+// directory of the run. A row of another project is cleared.
+func (h *Handler) resumeChatSession(contextID, projectPath string) string {
+	h.mu.Lock()
+	resume, ok := h.chatSessions[contextID]
+	h.mu.Unlock()
+	if ok {
+		return resume
+	}
+	stored, storedPath, found := h.storedChatSession(contextID)
+	if !found {
+		return ""
+	}
+	if storedPath != projectPath {
+		h.clearStoredChatSession(contextID)
+		return ""
+	}
+	h.mu.Lock()
+	h.chatSessions[contextID] = stored
+	h.mu.Unlock()
+	return stored
 }
 
 // ActionCreateTickets is the chat action that drafts tickets from a research
