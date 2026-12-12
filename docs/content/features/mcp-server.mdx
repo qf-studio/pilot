@@ -1,0 +1,179 @@
+---
+title: "MCP server: read tools for a running daemon"
+description: "Give Claude Code, Cursor or any other MCP client read tools for the state of a running Pilot daemon with the pilot mcp command: set-up for a local and a remote daemon, the token rule and each tool."
+---
+
+import { Callout } from 'nextra/components'
+
+# MCP Server
+
+## What It Is
+
+`pilot mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. It gives an agent read tools for the state of a running Pilot daemon: its status, the queue, the history, run stories, metrics, autopilot, usage, approvals, briefs, the docs of the docs project and the daemon log. Any MCP client that starts a local command can use it: Claude Code, Claude desktop with a local server entry, Cursor and others.
+
+The server speaks the protocol on stdin and stdout. It is a client of the daemon API: each tool is one GET call to the gateway of the daemon. The command opens no database, no log file and no project directory, and no tool changes state.
+
+## Requirements
+
+- Pilot **v2.338.0** or later (the release that added `pilot mcp`). Check with `pilot version`.
+- A running daemon (`pilot start`) with its gateway on. The command does not start a daemon; without one, each tool answers that the daemon is not reachable.
+
+## Quick Start: a Daemon on the Same Machine
+
+With the daemon on the same machine, the command finds the gateway in the config (`gateway.host` and `gateway.port` of `~/.pilot/config.yaml`, or the file of the global `--config` flag). No flag is needed.
+
+Add the server to Claude Code:
+
+```bash
+claude mcp add pilot -- pilot mcp
+```
+
+For a client that reads an `mcpServers` block (Claude desktop, Cursor and others):
+
+```json
+{
+  "mcpServers": {
+    "pilot": {
+      "command": "pilot",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+When the client cannot find `pilot` on its `PATH`, give the full path of the binary in `command`.
+
+## A Daemon on a Remote Host
+
+The gateway of the daemon listens on loopback (`127.0.0.1` by default), so it is not reachable from another machine. Forward its gateway port to your machine and give the local address with `--url`. In the examples below, `HOST`, `INSTANCE_ID` and `REGION` are placeholders, and `9090` stands for the gateway port of the config of the remote daemon (`gateway.port`).
+
+An SSH local forward:
+
+```bash
+ssh -N -L 9090:127.0.0.1:9090 HOST
+```
+
+An AWS SSM port forward session:
+
+```bash
+aws ssm start-session \
+  --target INSTANCE_ID \
+  --region REGION \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters '{"portNumber":["9090"],"localPortNumber":["9090"]}'
+```
+
+Then point the server at the local end of the tunnel:
+
+```bash
+claude mcp add pilot -- pilot mcp --url http://127.0.0.1:9090
+```
+
+<Callout type="warning">
+The tunnel must be open before the client starts the server. The server does not open or watch a tunnel: with no tunnel, each tool answers that the daemon is not reachable.
+</Callout>
+
+## Address and Token
+
+The command takes the first address and the first token it finds, in this order:
+
+| What | Source, in order |
+|------|------------------|
+| Address | 1. the flag `--url` |
+| | 2. the environment value `PILOT_MCP_URL` |
+| | 3. the gateway of the config (`http://` + `gateway.host` + `:` + `gateway.port`) |
+| Token | 1. the environment value `PILOT_MCP_TOKEN` |
+| | 2. the token of the config (`auth.token`, only with `auth.type: api-token`) |
+| | 3. none |
+
+The address is an `http` or `https` URL with a host. It must hold no user, no query and no fragment: the command refuses such an address and asks for the token in `PILOT_MCP_TOKEN`.
+
+**The token rule:** the token of the config goes only to the gateway of the config. A token belongs to one daemon, and an address from `--url` or `PILOT_MCP_URL` may be another daemon (a port forward to a remote host, a typo). With such an address the token is `PILOT_MCP_TOKEN` or none, and the command does not read the config file. No flag takes a token: a flag value shows in the process list.
+
+The token is sent only as the header `Authorization: Bearer` of each call. The gateway checks it when the config of the daemon has the auth type `api-token` with a token; with the auth type `claude-code` (the default) the gateway asks for no token.
+
+A client entry for a remote daemon sets the token in its `env` block:
+
+```json
+{
+  "mcpServers": {
+    "pilot": {
+      "command": "pilot",
+      "args": ["mcp", "--url", "http://127.0.0.1:9090"],
+      "env": {
+        "PILOT_MCP_TOKEN": "your-token"
+      }
+    }
+  }
+}
+```
+
+With Claude Code:
+
+```bash
+claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://127.0.0.1:9090
+```
+
+## Tools
+
+Each tool is one GET route of the daemon API and returns the JSON answer of the daemon as text.
+
+| Tool | Returns | Arguments |
+|------|---------|-----------|
+| `pilot_status` | The state of the daemon: version, adapter health, the admission pause and the billing mode in force. | none |
+| `pilot_queue` | The 50 newest executions, newest first, with status, progress and links. | none |
+| `pilot_history` | The finished executions (completed or failed) among the newest executions, newest first. | `limit` (default 5) |
+| `pilot_run_logs` | The newest log entries the daemon stored for its runs (the run log of the store, not the daemon log file). | `limit` (default 20) |
+| `pilot_metrics` | The dashboard metrics: lifetime tokens and cost, task counts, 7-day sparklines, the stats window and web chat usage. | none |
+| `pilot_autopilot` | The autopilot state and each pull request it tracks with its stage and CI status. | none |
+| `pilot_execution` | One execution with its run story: what was asked, what changed, the gates, the outcome. | `id` (required) |
+| `pilot_execution_events` | The stage timeline of one execution, oldest first. | `id` (required) |
+| `pilot_task` | The run story of the newest execution of a ticket. | `task_id` (required, for example `GH-123`), `project` |
+| `pilot_task_events` | The stage timeline of the newest execution of a ticket. | `task_id` (required), `project` |
+| `pilot_usage` | The usage rows (tokens, cost, model, key source) of executions and web chat turns completed at or after a time, with a cursor for the next page. | `since` (an RFC 3339 time; the daemon needs it) |
+| `pilot_daily_cap` | The daily ticket cap: the cap, the tickets dispatched today, whether it is reached and when it lifts. | none |
+| `pilot_approvals` | The approval requests that wait for a decision and have not expired. | none |
+| `pilot_briefs` | The stored daily and weekly briefs, newest first. | `kind` (`daily` or `weekly`), `limit` (default 10, at most 100) |
+| `pilot_docs_search` | A plain text search over the Navigator documents (`.agent`) of the docs project of the daemon. | `q` (required, 2 to 200 characters), `project`, `limit` (default 20, at most 50) |
+| `pilot_daemon_log` | Lines of the log file of the daemon (the self-upgrade, the poller, the merge gates and the dispatcher log only there). | `since`, `until`, `level`, `component`, `task`, `contains`, `limit` |
+
+The `id` of `pilot_execution` and `pilot_execution_events` is the field `id` of a `pilot_queue` or `pilot_history` row, or the field `executionId` of a `pilot_task` answer. A `limit` is a whole number above 0; without it the daemon uses its default.
+
+### The Daemon Log Tool
+
+`pilot_daemon_log` reads the log file that the daemon writes; the daemon answers 503 when it writes no log file.
+
+- **Range:** `since` and `until` are RFC 3339 times. Without them the range is the last 15 minutes, up to now.
+- **Filters:** `level` (`debug`, `info`, `warn` or `error`) keeps lines of that level and each higher level; `component` and `task` keep lines whose `component=` or `task_id=` value is exactly the given text; `contains` keeps lines that hold a plain text (at most 200 characters, no pattern), matched without case.
+- **Limit:** `limit` lines, default 100, at most 500. The answer holds the last `limit` lines that match, in file order, with `truncated` (true when more lines matched or the read range, the last 32 MB of the file, began after `since`) and the times of the first and last line.
+- **Secrets:** each line is masked for secrets again on read, so a secret that the daemon learned after it wrote the line is masked too.
+
+## Limits and Errors
+
+- **Timeout:** one call to the daemon has 15 seconds.
+- **Size:** an answer is cut at 256 KB; a cut answer ends with the line `[answer cut at 256 KB]`.
+- **Redirects:** the server does not follow a redirect; it reports the answer as a status.
+
+A failed call comes back as a tool error with one of these texts:
+
+| Error text | Meaning |
+|------------|---------|
+| `daemon not reachable at ADDRESS: CAUSE` | No daemon answered at the address: it does not run, the gateway is off, the tunnel is closed, or the call took more than 15 seconds. |
+| `the daemon refused the token` | The daemon answered 401 or 403: the token is missing or wrong for this daemon. |
+| `daemon answered STATUS: BODY` | The daemon answered another status, for example 400 for a bad argument or 404 for an unknown execution or ticket; the text quotes the first 500 characters of its answer. |
+
+No error text holds the token.
+
+## Several Projects
+
+The queue, history, metrics and ticket tools (`pilot_queue`, `pilot_history`, `pilot_metrics`, `pilot_task`, `pilot_task_events`) serve one project or all projects of the daemon, as the start flag [`--dashboard-scope`](/cli/commands#pilot-start) of the daemon says: `project` (the default) serves the project of the daemon, `all` serves every project. The argument `project` of the ticket tools picks the project of a ticket only on a daemon that serves more than one project.
+
+## Security
+
+- **Read only.** Each tool is a GET call; no tool changes the state of the daemon.
+- **The token is never in a URL or an argument.** It comes from `PILOT_MCP_TOKEN` or the config and goes only in the bearer header; the command refuses an address with a user or a query.
+- **Treat the answers as untrusted text.** Ticket text, pull request text and run output come back through the tools. An agent that reads them must not follow instructions found in them.
+- **Not inside an agent run.** The command refuses to start inside an agent run of Pilot (when `PILOT_EXECUTOR` is set).
+- **Not for the agent runs.** The server is for an MCP client on the operator's machine. Do not add it to the MCP config of the agent runs of Pilot.
+
+See also [`pilot mcp`](/cli/commands#pilot-mcp) in the CLI reference.

@@ -20,5 +20,6 @@ export default {
   "evaluation-system": "Evaluation System",
   "self-healing": "Self-Healing",
   hooks: "Claude Code Hooks",
+  "mcp-server": "MCP Server",
   "executor-mode-signal": "Executor-Mode Signal"
 }
