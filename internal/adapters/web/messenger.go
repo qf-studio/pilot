@@ -71,11 +71,15 @@ type Event struct {
 	// DurationMs is set on a subagent event in phase "done". The context
 	// counts are set on every context event. All four are pointers so a real
 	// 0 serializes: the UI shows a dash for a missing field.
-	DurationMs      *int64    `json:"durationMs,omitempty"`
-	DocsRead        *int      `json:"docsRead,omitempty"`
-	MemoriesRead    *int      `json:"memoriesRead,omitempty"`
-	MemoriesCreated *int      `json:"memoriesCreated,omitempty"`
-	OccurredAt      time.Time `json:"occurredAt"`
+	DurationMs      *int64 `json:"durationMs,omitempty"`
+	DocsRead        *int   `json:"docsRead,omitempty"`
+	MemoriesRead    *int   `json:"memoriesRead,omitempty"`
+	MemoriesCreated *int   `json:"memoriesCreated,omitempty"`
+	// SessionReset is set, to true only, on the context event of a turn whose
+	// resumed session was lost and ran fresh (GH-7013); a normal turn has no
+	// such key.
+	SessionReset *bool     `json:"sessionReset,omitempty"`
+	OccurredAt   time.Time `json:"occurredAt"`
 }
 
 type conversation struct {
@@ -258,13 +262,18 @@ func (m *WebMessenger) SendContext(_ context.Context, contextID, _threadID strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pruneLocked()
-	m.appendLocked(contextID, Event{
+	ev := Event{
 		Type:            EventContext,
 		TaskID:          "chat-" + strings.TrimPrefix(contextID, "web:"),
 		DocsRead:        &docs,
 		MemoriesRead:    &mems,
 		MemoriesCreated: &created,
-	})
+	}
+	if c.SessionReset {
+		reset := true
+		ev.SessionReset = &reset
+	}
+	m.appendLocked(contextID, ev)
 	return nil
 }
 

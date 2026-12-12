@@ -506,8 +506,9 @@ func (b *QwenCodeBackend) Execute(ctx context.Context, opts ExecuteOptions) (*Ba
 			slog.String("stderr", qcErr.Stderr),
 		)
 
-		// Fallback if --resume fails with session not found
-		if qcErr.Type == QwenErrorTypeSessionNotFound && opts.ResumeSessionID != "" {
+		// Fallback if --resume fails with session not found; NoResumeFallback
+		// hands the error back to the caller instead (GH-7013).
+		if qcErr.Type == QwenErrorTypeSessionNotFound && opts.ResumeSessionID != "" && !opts.NoResumeFallback {
 			b.log.Warn("qwen-code: session not found, retrying without --resume",
 				"session_id", opts.ResumeSessionID)
 			opts.ResumeSessionID = ""

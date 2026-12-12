@@ -59,6 +59,12 @@ type ExecuteOptions struct {
 	// eliminating context rebuild overhead (~40% token savings for self-review).
 	ResumeSessionID string
 
+	// NoResumeFallback, when true, makes the backend return the "session not
+	// found" error of a resume to the caller and not run again by itself
+	// without the resume (GH-7013). The caller then decides how to run a
+	// fresh session, e.g. with a full prompt instead of a follow-up text.
+	NoResumeFallback bool
+
 	// FromPR specifies a PR number to use for --from-pr session resumption (GH-1267).
 	// When set, uses --from-pr <N> to resume the session linked to that PR,
 	// giving Claude full context of what was previously changed.

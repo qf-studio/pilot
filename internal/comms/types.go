@@ -52,6 +52,9 @@ type ContextCounts struct {
 	DocsRead        int
 	MemoriesRead    int
 	MemoriesCreated int
+	// SessionReset is true when the resumed session of the conversation was
+	// lost and the turn ran in a fresh session with the full chat prompt.
+	SessionReset bool
 }
 
 // ContextSender is implemented by messengers that can deliver a turn's

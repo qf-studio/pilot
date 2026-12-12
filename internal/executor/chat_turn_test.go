@@ -234,6 +234,61 @@ func TestChatTurn_SessionNotFoundResets(t *testing.T) {
 	}
 }
 
+// lostSessionBackend fails its first call with a lost session and records
+// the options of each call; later calls succeed with session sess-fresh.
+type lostSessionBackend struct {
+	mu    sync.Mutex
+	calls []ExecuteOptions
+}
+
+func (b *lostSessionBackend) Name() string      { return "lost-session-fake" }
+func (b *lostSessionBackend) IsAvailable() bool { return true }
+
+func (b *lostSessionBackend) Execute(_ context.Context, opts ExecuteOptions) (*BackendResult, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, opts)
+	if len(b.calls) == 1 {
+		return nil, &ClaudeCodeError{Type: ErrorTypeSessionNotFound, Message: "Session not found for --from-pr or --resume"}
+	}
+	return &BackendResult{Success: true, Output: "fresh answer", SessionID: "sess-fresh"}, nil
+}
+
+// TestChatTurn_LostSessionRunsWithFullPrompt covers GH-7013: the turn asks
+// the backend not to fall back by itself, so a lost session comes back to
+// ExecuteChatTurn, which runs again with the full chat prompt.
+func TestChatTurn_LostSessionRunsWithFullPrompt(t *testing.T) {
+	b := &lostSessionBackend{}
+	res, err := newChatRunner(b).ExecuteChatTurn(context.Background(),
+		ChatTurn{ProjectPath: t.TempDir(), Text: "and the gateway?", ResumeSessionID: "stale"}, nil)
+	if err != nil {
+		t.Fatalf("ExecuteChatTurn: %v", err)
+	}
+	b.mu.Lock()
+	calls := append([]ExecuteOptions(nil), b.calls...)
+	b.mu.Unlock()
+	if len(calls) != 2 {
+		t.Fatalf("backend calls = %d, want 2", len(calls))
+	}
+	for i, c := range calls {
+		if !c.NoResumeFallback {
+			t.Errorf("call %d: NoResumeFallback = false, want true", i)
+		}
+	}
+	if calls[0].Prompt != "and the gateway?" || calls[0].ResumeSessionID != "stale" {
+		t.Errorf("first call: prompt = %q resume = %q, want the text of the person and resume stale", calls[0].Prompt, calls[0].ResumeSessionID)
+	}
+	if calls[1].ResumeSessionID != "" || !strings.Contains(calls[1].Prompt, chatPersonaLine) {
+		t.Errorf("second call: resume = %q, want a fresh run with the persona of the chat prompt", calls[1].ResumeSessionID)
+	}
+	if !res.SessionReset {
+		t.Error("SessionReset = false, want true")
+	}
+	if res.SessionID != "sess-fresh" {
+		t.Errorf("SessionID = %q, want sess-fresh", res.SessionID)
+	}
+}
+
 func TestChatTurn_TimeoutReturnsPartial(t *testing.T) {
 	b := &chatFakeBackend{block: true}
 	res, err := newChatRunner(b).ExecuteChatTurn(context.Background(),
