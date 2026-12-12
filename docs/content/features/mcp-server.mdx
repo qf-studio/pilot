@@ -145,7 +145,7 @@ The `id` of `pilot_execution` and `pilot_execution_events` is the field `id` of 
 
 - **Range:** `since` and `until` are RFC 3339 times. Without them the range is the last 15 minutes, up to now.
 - **Filters:** `level` (`debug`, `info`, `warn` or `error`) keeps lines of that level and each higher level; `component` and `task` keep lines whose `component=` or `task_id=` value is exactly the given text; `contains` keeps lines that hold a plain text (at most 200 characters, no pattern), matched without case.
-- **Limit:** `limit` lines, default 100, at most 500. The answer holds the last `limit` lines that match, in file order, with `truncated` (true when more lines matched or the read range of 32 MB ended after `since`) and the times of the first and last line.
+- **Limit:** `limit` lines, default 100, at most 500. The answer holds the last `limit` lines that match, in file order, with `truncated` (true when more lines matched or the read range, the last 32 MB of the file, began after `since`) and the times of the first and last line.
 - **Secrets:** each line is masked for secrets again on read, so a secret that the daemon learned after it wrote the line is masked too.
 
 ## Limits and Errors
