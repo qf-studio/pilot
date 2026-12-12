@@ -129,12 +129,29 @@ func TestWebChat_StoredSessionOfOtherProjectIsNotUsed(t *testing.T) {
 	}
 }
 
+// watchReads makes every chat_sessions read of h go through reader (or the
+// store when reader is nil) and returns the read count.
+func watchReads(h *Handler, reader func(string) (string, string, bool, error)) *int {
+	n := new(int)
+	h.chatSessionReader = func(contextID string) (string, string, bool, error) {
+		*n++
+		if reader != nil {
+			return reader(contextID)
+		}
+		return h.store.GetChatSession(contextID)
+	}
+	return n
+}
+
+// mutation pin: the nil-store test watches for a chat_sessions read instead of only checking h.store != nil -> this test fails
 func TestWebChat_NilStoreBehavesAsBefore(t *testing.T) {
+	stale := func(string) (string, string, bool, error) { return "sess-old", "/work/beta", true, nil }
 	b := &webChatBackend{}
 	h := newStoredWebChat(nil, b)
 	if h.store != nil {
 		t.Fatal("handler has a store, want nil")
 	}
+	reads := watchReads(h, stale)
 	setProject(t, h, "alpha")
 	send(h, "web", "first")
 	send(h, "web", "second")
@@ -144,9 +161,160 @@ func TestWebChat_NilStoreBehavesAsBefore(t *testing.T) {
 
 	// A restart with no store starts fresh.
 	b2 := &webChatBackend{}
-	send(newStoredWebChat(nil, b2), "web", "third")
+	h2 := newStoredWebChat(nil, b2)
+	reads2 := watchReads(h2, stale)
+	send(h2, "web", "third")
 	if len(b2.calls) != 1 || b2.calls[0].ResumeSessionID != "" {
 		t.Errorf("resume after restart = %q, want empty", b2.calls[0].ResumeSessionID)
+	}
+	if *reads != 0 || *reads2 != 0 {
+		t.Errorf("chat_sessions reads = %d and %d, want none without a store", *reads, *reads2)
+	}
+}
+
+// mutation pin: storedChatSession returns early on a nil store, before any read -> this test fails
+func TestWebChat_NilStoreReadsNoRow(t *testing.T) {
+	h := newStoredWebChat(nil, &webChatBackend{})
+	reads := watchReads(h, func(string) (string, string, bool, error) { return "sess-old", "/work/beta", true, nil })
+	if sid, path, found := h.storedChatSession(storedConv); found || sid != "" || path != "" {
+		t.Errorf("storedChatSession = %q, %q, %v; want no row", sid, path, found)
+	}
+	if got := h.getActiveProjectPath(storedConv); got != "/work/alpha" {
+		t.Errorf("getActiveProjectPath = %q, want the default /work/alpha", got)
+	}
+	setProject(t, h, "beta")
+	if *reads != 0 {
+		t.Errorf("chat_sessions reads = %d, want none without a store", *reads)
+	}
+}
+
+// mutation pin: SetActiveProject reads activeProject and chatSessions again after the store read -> this test fails
+func TestWebChat_SetActiveProjectKeepsSessionWrittenDuringRead(t *testing.T) {
+	tests := []struct {
+		name string
+		// gap runs between the store read of SetActiveProject and its lock.
+		gap         func(t *testing.T, h *Handler)
+		project     string
+		wantSession string
+		wantPath    string
+	}{
+		{
+			name: "another request set the project and a turn ran",
+			gap: func(t *testing.T, h *Handler) {
+				setProject(t, h, "beta")
+				send(h, "web", "question")
+			},
+			project: "beta", wantSession: "sess-gap", wantPath: "/work/beta",
+		},
+		{
+			name: "a turn ran on the default project",
+			gap: func(t *testing.T, h *Handler) {
+				send(h, "web", "question")
+			},
+			project: "alpha", wantSession: "sess-gap", wantPath: "/work/alpha",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newSessionStore(t)
+			h := newStoredWebChat(store, &webChatBackend{sessions: []string{"sess-gap"}})
+			inGap := false
+			watchReads(h, func(contextID string) (string, string, bool, error) {
+				sid, path, found, err := store.GetChatSession(contextID)
+				if !inGap {
+					inGap = true
+					tt.gap(t, h)
+					inGap = false
+				}
+				return sid, path, found, err
+			})
+			setProject(t, h, tt.project)
+			if sid, path, found := storedRow(t, store); !found || sid != tt.wantSession || path != tt.wantPath {
+				t.Errorf("row = %q, %q, %v; want %s, %s kept", sid, path, found, tt.wantSession, tt.wantPath)
+			}
+			if got := h.chatSessions[storedConv]; got != tt.wantSession {
+				t.Errorf("chat session in memory = %q, want %s kept", got, tt.wantSession)
+			}
+		})
+	}
+}
+
+// mutation pin: a failed chat_sessions read makes SetActiveProject delete the stored row -> this test fails
+func TestWebChat_SetActiveProjectReadErrorKeepsRow(t *testing.T) {
+	store := newSessionStore(t)
+	if err := store.SetChatSession(storedConv, "sess-1", "/work/beta"); err != nil {
+		t.Fatalf("SetChatSession: %v", err)
+	}
+	b := &webChatBackend{sessions: []string{"sess-2"}}
+	h := newStoredWebChat(store, b)
+	watchReads(h, func(string) (string, string, bool, error) { return "", "", false, errors.New("database is locked") })
+	setProject(t, h, "beta")
+	if sid, path, found := storedRow(t, store); !found || sid != "sess-1" || path != "/work/beta" {
+		t.Fatalf("row after a failed read = %q, %q, %v; want sess-1, /work/beta kept", sid, path, found)
+	}
+
+	// The next read works: the turn resumes the kept session.
+	h.chatSessionReader = nil
+	send(h, "web", "question")
+	if len(b.calls) != 1 || b.calls[0].ResumeSessionID != "sess-1" {
+		t.Errorf("resume = %+v, want sess-1", b.calls)
+	}
+}
+
+// mutation pin: handleCreateTickets reads the chat_sessions row through getActiveProjectPath -> this test fails
+func TestCreateTickets_ReadsNoChatSessionRow(t *testing.T) {
+	store := newSessionStore(t)
+	if err := store.SetChatSession(storedConv, "sess-1", "/work/beta"); err != nil {
+		t.Fatalf("SetChatSession: %v", err)
+	}
+	b := &webChatBackend{outputs: []string{twoDraftsReply}, sessions: []string{"drafts-sess"}}
+	h, msgr := newDraftsChat(t, b, 0, nil, store)
+	reads := watchReads(h, nil)
+	createTickets(h, "conv-1", "report")
+	if len(msgr.drafts) != 1 {
+		t.Fatalf("drafts events = %d, want 1", len(msgr.drafts))
+	}
+	if *reads != 0 {
+		t.Errorf("chat_sessions reads = %d, want none for a drafting turn", *reads)
+	}
+	if sid, path, found := storedRow(t, store); !found || sid != "sess-1" || path != "/work/beta" {
+		t.Errorf("row = %q, %q, %v; want sess-1, /work/beta untouched", sid, path, found)
+	}
+}
+
+// mutation pin: the create_tickets request of the web API (SetActiveProject, then the drafting turn) treats the stored row like a normal project change -> this test fails
+func TestCreateTickets_AfterRestartSetProjectLikeProjectChange(t *testing.T) {
+	tests := []struct {
+		name      string
+		project   string
+		wantFound bool
+	}{
+		{name: "same project keeps the row", project: "beta", wantFound: true},
+		{name: "other project clears the row", project: "alpha", wantFound: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newSessionStore(t)
+			if err := store.SetChatSession(storedConv, "sess-1", "/work/beta"); err != nil {
+				t.Fatalf("SetChatSession: %v", err)
+			}
+			b := &webChatBackend{outputs: []string{twoDraftsReply}, sessions: []string{"drafts-sess"}}
+			h := newStoredWebChat(store, b)
+			reads := watchReads(h, nil)
+			// The order of internal/adapters/web/api.go Dispatch.
+			setProject(t, h, tt.project)
+			createTickets(h, "conv-1", "report")
+			if len(b.calls) != 1 || b.calls[0].ResumeSessionID != "" {
+				t.Fatalf("drafting calls = %+v, want one fresh turn", b.calls)
+			}
+			if *reads != 1 {
+				t.Errorf("chat_sessions reads = %d, want 1 (SetActiveProject only)", *reads)
+			}
+			sid, _, found := storedRow(t, store)
+			if found != tt.wantFound || (found && sid != "sess-1") {
+				t.Errorf("row = %q, %v; want found=%v with sess-1", sid, found, tt.wantFound)
+			}
+		})
 	}
 }
 

@@ -145,6 +145,9 @@ func (a *API) Dispatch(dispatchCtx context.Context, req DispatchRequest) (seq in
 	}
 
 	contextID := contextIDPrefix + req.ConversationID
+	// Decision: create_tickets sets the project here like a chat message, so
+	// after a restart it reads the stored chat session and clears it only on
+	// a project change; the drafting turn itself reads no row (GH-7021).
 	if req.ProjectID != "" {
 		if err := a.handler.SetActiveProject(contextID, req.ProjectID); err != nil {
 			return 0, fmt.Errorf("%w: %s", ErrUnknownProject, req.ProjectID)

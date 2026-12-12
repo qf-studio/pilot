@@ -66,6 +66,10 @@ type Handler struct {
 	taskIDPrefix   string
 	log            *slog.Logger
 
+	// chatSessionReader, when set, replaces store.GetChatSession; tests use
+	// it to watch or fail reads of chat_sessions (GH-7021).
+	chatSessionReader func(contextID string) (sessionID, projectPath string, found bool, err error)
+
 	activeProject map[string]string       // contextID -> projectPath
 	pendingTasks  map[string]*PendingTask // contextID -> pending task
 	pendingIssues map[string]*IssueDraft  // contextID -> in-progress issue draft
@@ -977,17 +981,14 @@ func (h *Handler) sendTaskResult(ctx context.Context, contextID, threadID, taskI
 // ---------- project management ----------
 
 func (h *Handler) getActiveProjectPath(contextID string) string {
-	h.mu.Lock()
-	path, ok := h.activeProject[contextID]
-	fallback := h.projectPath
-	h.mu.Unlock()
+	path, ok := h.memoryActiveProjectPath(contextID)
 	if ok {
 		return path
 	}
 	// GH-7014: after a restart a web conversation keeps the project of its
 	// stored chat session. The query runs outside the lock.
 	if !isWebContext(contextID) {
-		return fallback
+		return path
 	}
 	if _, stored, found := h.storedChatSession(contextID); found {
 		h.mu.Lock()
@@ -998,7 +999,19 @@ func (h *Handler) getActiveProjectPath(contextID string) string {
 		h.activeProject[contextID] = stored
 		return stored
 	}
-	return fallback
+	return path
+}
+
+// memoryActiveProjectPath returns the active path of a conversation from
+// memory, or the default path with set false. It reads no chat_sessions row
+// (GH-7021).
+func (h *Handler) memoryActiveProjectPath(contextID string) (path string, set bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if path, ok := h.activeProject[contextID]; ok {
+		return path, true
+	}
+	return h.projectPath, false
 }
 
 // isWebContext reports whether a context id belongs to the web chat; only
@@ -1010,15 +1023,27 @@ func isWebContext(contextID string) bool {
 // storedChatSession reads the chat_sessions row of a conversation. A nil store
 // or a read error reports no row; the error is logged.
 func (h *Handler) storedChatSession(contextID string) (sessionID, projectPath string, found bool) {
+	sessionID, projectPath, found, _ = h.readStoredChatSession(contextID)
+	return sessionID, projectPath, found
+}
+
+// readStoredChatSession is storedChatSession that also returns the read error,
+// so a caller can tell "no row" from "the row was not read" (GH-7021). A nil
+// store reads nothing and reports no row without an error.
+func (h *Handler) readStoredChatSession(contextID string) (sessionID, projectPath string, found bool, err error) {
 	if h.store == nil {
-		return "", "", false
+		return "", "", false, nil
 	}
-	sessionID, projectPath, found, err := h.store.GetChatSession(contextID)
+	read := h.store.GetChatSession
+	if h.chatSessionReader != nil {
+		read = h.chatSessionReader
+	}
+	sessionID, projectPath, found, err = read(contextID)
 	if err != nil {
 		h.log.Warn("failed to read chat session", slog.String("context_id", contextID), slog.Any("error", err))
-		return "", "", false
+		return "", "", false, err
 	}
-	return sessionID, projectPath, found
+	return sessionID, projectPath, found, nil
 }
 
 // clearStoredChatSession deletes the chat_sessions row of a conversation; an
@@ -1056,24 +1081,36 @@ func (h *Handler) SetActiveProject(contextID, projectName string) error {
 	}
 	h.mu.Lock()
 	prev, ok := h.activeProject[contextID]
+	sess, hadSess := h.chatSessions[contextID]
 	h.mu.Unlock()
 	// GH-7014: after a restart activeProject is empty; the project of the
 	// stored chat session is then the earlier path, so the first message of
 	// the console (which sends projectId on every message) keeps the session.
 	// The query runs outside the lock.
+	var readErr error
 	if !ok && isWebContext(contextID) {
-		_, prev, ok = h.storedChatSession(contextID)
+		_, prev, ok, readErr = h.readStoredChatSession(contextID)
+	}
+	h.mu.Lock()
+	// GH-7021: a turn may run while the lock is released for the read. When
+	// it set the path, that path is the earlier one; when it stored a new
+	// session without setting a path, it ran on the default path.
+	if cur, set := h.activeProject[contextID]; set {
+		prev, ok, readErr = cur, true, nil
+	} else if now, has := h.chatSessions[contextID]; has != hadSess || now != sess {
+		prev, ok, readErr = h.projectPath, true, nil
 	}
 	// Only drop the chat session when the project changes, or when there is
 	// no earlier path at all.
 	drop := !ok || prev != proj.Path
-	h.mu.Lock()
 	if drop {
 		delete(h.chatSessions, contextID)
 	}
 	h.activeProject[contextID] = proj.Path
 	h.mu.Unlock()
-	if drop && isWebContext(contextID) {
+	// GH-7021: a failed read keeps the row, since it was never read; a row of
+	// another project is still never resumed (resumeChatSession checks it).
+	if drop && readErr == nil && isWebContext(contextID) {
 		h.clearStoredChatSession(contextID)
 	}
 	return nil

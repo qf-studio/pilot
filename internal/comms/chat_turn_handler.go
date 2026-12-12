@@ -262,7 +262,9 @@ func (h *Handler) handleCreateTickets(ctx context.Context, contextID, threadID, 
 	}
 	defer release()
 
-	projectPath := h.getActiveProjectPath(contextID)
+	// GH-7021: the drafting turn reads no chat_sessions row; the web API sets
+	// the project before the action runs.
+	projectPath, _ := h.memoryActiveProjectPath(contextID)
 	taskID := "drafts-" + strings.TrimPrefix(contextID, "web:")
 	progress := func(line string) {
 		_, _ = h.messenger.SendProgress(ctx, contextID, "", taskID, "drafting", 0, line)
