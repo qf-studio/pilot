@@ -234,11 +234,15 @@ func buildMcpInstallEntry(opts mcpInstallOptions, binary, cfgPath string) (mcpIn
 // mcpInstallClaudeArgs is the argument list of claude for the entry. The two
 // hyphens keep the flags of pilot mcp away from claude.
 func mcpInstallClaudeArgs(opts mcpInstallOptions, entry mcpInstallEntry) []string {
-	args := []string{"mcp", "add", "--scope", opts.scope}
+	// Decision: the option -e of claude takes a list of values, so it comes
+	// after the server name: before the name it takes the name as a second
+	// value and claude fails with "Invalid environment variable format"
+	// (GH-7028; the order of the help text of claude mcp add).
+	args := []string{"mcp", "add", "--scope", opts.scope, opts.name}
 	if v, ok := entry.Env[mcpTokenEnv]; ok {
 		args = append(args, "-e", mcpTokenEnv+"="+v)
 	}
-	args = append(args, opts.name, "--", entry.Command)
+	args = append(args, "--", entry.Command)
 	return append(args, entry.Args...)
 }
 

@@ -342,9 +342,11 @@ No flag takes a token. With `--tunnel-command` the address is `http://127.0.0.1:
 claude mcp add pilot -- pilot mcp
 
 # A remote daemon through a tunnel that pilot mcp opens and stops (HOST is a placeholder)
+# The token value goes into your shell history; to avoid this, give PILOT_MCP_TOKEN=SET_ME and set the real value in the config of the client
 claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
 
 # A remote daemon behind a port forward to local port 9090 that you open by hand
+# The token value goes into your shell history; to avoid this, give PILOT_MCP_TOKEN=SET_ME and set the real value in the config of the client
 claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://127.0.0.1:9090
 ```
 
