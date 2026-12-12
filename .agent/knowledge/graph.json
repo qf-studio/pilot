@@ -3940,6 +3940,39 @@
           "https://github.com/qf-studio/pilot/issues/7003",
           "https://github.com/qf-studio/pilot/issues/7004"
         ]
+      },
+      "TASK-681": {
+        "path": ".agent/tasks/TASK-681-drafts-event-goal-and-phase.md",
+        "title": "The ticket drafts of the chat carry a goal and a named phase \u2014 two optional fields of the drafts event for the roadmap of the console",
+        "status": "dispatched",
+        "concepts": [
+          "knowledge",
+          "deployment",
+          "api",
+          "context",
+          "testing"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7010"
+        ]
+      },
+      "TASK-682": {
+        "path": ".agent/tasks/TASK-682-web-chat-context-over-a-restart.md",
+        "title": "A web chat conversation keeps its context over a daemon restart \u2014 the session of each conversation is stored, and the console gets a signal when a context is new",
+        "status": "dispatched",
+        "concepts": [
+          "frontend",
+          "database",
+          "knowledge",
+          "api",
+          "testing",
+          "context",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7013",
+          "https://github.com/qf-studio/pilot/issues/7014"
+        ]
       }
     },
     "memories": {
@@ -15593,6 +15626,66 @@
       "from": "TASK-680",
       "to": "workflow",
       "type": "implements"
+    },
+    {
+      "from": "TASK-681",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-681",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-681",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-681",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-681",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "frontend",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-682",
+      "to": "knowledge",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15800,7 +15893,9 @@
       "TASK-675",
       "TASK-676",
       "TASK-679",
-      "TASK-680"
+      "TASK-680",
+      "TASK-681",
+      "TASK-682"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16264,7 +16359,9 @@
       "TASK-677",
       "TASK-678",
       "TASK-679",
-      "TASK-680"
+      "TASK-680",
+      "TASK-681",
+      "TASK-682"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16374,7 +16471,8 @@
       "TASK-650",
       "TASK-674",
       "TASK-678",
-      "TASK-680"
+      "TASK-680",
+      "TASK-682"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16611,7 +16709,9 @@
       "TASK-677",
       "TASK-678",
       "TASK-679",
-      "TASK-680"
+      "TASK-680",
+      "TASK-681",
+      "TASK-682"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16881,7 +16981,8 @@
       "TASK-649",
       "TASK-651",
       "TASK-676",
-      "TASK-680"
+      "TASK-680",
+      "TASK-682"
     ],
     "gateway": [
       "TASK-01",
@@ -17167,7 +17268,9 @@
       "TASK-674",
       "TASK-675",
       "TASK-678",
-      "TASK-680"
+      "TASK-680",
+      "TASK-681",
+      "TASK-682"
     ],
     "labels": [
       "mem-100",
@@ -17798,7 +17901,9 @@
       "TASK-677",
       "TASK-678",
       "TASK-679",
-      "TASK-680"
+      "TASK-680",
+      "TASK-681",
+      "TASK-682"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18599,10 +18704,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-10T11:42:22.283171+00:00",
+  "last_updated": "2026-12-12T08:55:06.834329+00:00",
   "stats": {
-    "total_nodes": 894,
-    "total_edges": 1010,
+    "total_nodes": 896,
+    "total_edges": 1022,
     "memory_count": 491
   },
   "metadata": {
