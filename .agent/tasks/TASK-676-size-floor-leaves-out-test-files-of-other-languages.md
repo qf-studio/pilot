@@ -1,6 +1,6 @@
 # TASK-676: The size floor gate leaves out test files of other languages — spec files, test files and the directory `__tests__` count as tests, as Go test files do
 
-**Status**: ✅ **12-09 00:37Z: the ticket is merged and reviewed, no defect (PR 6978). Open: the release of 12-09 and the proof on the box.** Before: 🚀 **12-08 23:12Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6975](https://github.com/qf-studio/pilot/issues/6975).**
+**Status**: ✅ **12-12 19:23Z: released in v2.337.0 (12-09 15:03Z). The box runs v2.339.0 since 12-12 15:21Z. Open: the box proof with a console pull request of more than the limit in added lines, most of them in spec files, that merges alone.** Before: ✅ **12-09 00:37Z: the ticket is merged and reviewed, no defect (PR 6978). Open: the release of 12-09 and the proof on the box.** Before: 🚀 **12-08 23:12Z: one ticket dispatched with the founder's go (`pilot` + `no-decompose`): [#6975](https://github.com/qf-studio/pilot/issues/6975).**
 **Created**: 2026-12-08
 **Assignee**: Navigator session (research), then Pilot
 
