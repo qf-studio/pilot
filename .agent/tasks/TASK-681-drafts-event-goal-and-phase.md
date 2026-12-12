@@ -1,6 +1,6 @@
 # TASK-681: The ticket drafts of the chat carry a goal and a named phase — two optional fields of the drafts event for the roadmap of the console
 
-**Status**: 🚀 **12-12 08:52Z: one ticket dispatched with the founder's go of 12-11 (`pilot` + `no-decompose`): the goal and the named phase in the drafts event ([#7010](https://github.com/qf-studio/pilot/issues/7010)).** The console session has the field names.
+**Status**: ✅ **12-12 09:37Z: the ticket is merged and reviewed, no defect (#7010, PR 7012). Open: the release that holds it, the release number for the console session, a look at the box log for "the drafts block was not valid" after the release.** Before: 🚀 **12-12 08:52Z: one ticket dispatched with the founder's go of 12-11 (`pilot` + `no-decompose`): the goal and the named phase in the drafts event ([#7010](https://github.com/qf-studio/pilot/issues/7010)).** The console session has the field names.
 **Created**: 2026-12-12
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -51,7 +51,7 @@
 ## Route
 
 ### Phase 1: The fields
-- [ ] 1. The drafting turn gives a goal for the full set and a named phase for each draft, as optional fields of the drafts event (#7010)
+- [x] 1. The drafting turn gives a goal for the full set and a named phase for each draft, as optional fields of the drafts event (#7010)
 
 ### Side tracks
 - [ ] The console reads the two fields for its roadmap and keeps its own derivation as the fallback (the console session; its repository)
@@ -156,7 +156,7 @@ go test -race -count=1 ./internal/comms/ ./internal/adapters/web/ -run 'Draft|Cr
 
 ## Done
 
-- [ ] The leg G1 is merged and reviewed
+- [x] The leg G1 is merged and reviewed
 - [ ] A release holds it and the box runs it
 - [ ] The console session has the release number
 
