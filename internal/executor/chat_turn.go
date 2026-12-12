@@ -261,12 +261,15 @@ func (r *Runner) executeChatTurn(ctx context.Context, turn ChatTurn, onProgress 
 			Prompt:          prompt,
 			ProjectPath:     turn.ProjectPath,
 			ResumeSessionID: resume,
-			AllowedTools:    ChatReadOnlyTools,
-			DisallowedTools: chatDeniedTools,
-			WriteBoundary:   WriteBoundaryDenyAll,
-			MaxTurns:        maxTurns,
-			Model:           r.chatTurnModel(),
-			EventHandler:    handler,
+			// GH-7013: a lost session comes back here, so the fresh run gets
+			// the full chat prompt and the result says SessionReset.
+			NoResumeFallback: true,
+			AllowedTools:     ChatReadOnlyTools,
+			DisallowedTools:  chatDeniedTools,
+			WriteBoundary:    WriteBoundaryDenyAll,
+			MaxTurns:         maxTurns,
+			Model:            r.chatTurnModel(),
+			EventHandler:     handler,
 		}
 		type outcome struct {
 			res *BackendResult

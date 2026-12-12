@@ -1685,6 +1685,72 @@ exit 2
 	}
 }
 
+// TestClaudeCodeResumeFallbackOff covers GH-7013: with NoResumeFallback the
+// "session not found" error of a resume goes back to the caller after one
+// spawn; without it the GH-2377 fallback spawns a second time.
+func TestClaudeCodeResumeFallbackOff(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake-CLI test relies on shell scripts; skipping on windows")
+	}
+	tests := []struct {
+		name       string
+		noFallback bool
+		wantCalls  int
+	}{
+		{name: "fallback off", noFallback: true, wantCalls: 1},
+		{name: "fallback on", noFallback: false, wantCalls: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			logFile := tmpDir + "/calls.log"
+			script := tmpDir + "/fake-claude"
+			body := `#!/bin/sh
+printf '%s\n' "$*" >> ` + logFile + `
+COUNT=$(wc -l < ` + logFile + ` | tr -d ' ')
+if [ "$COUNT" = "1" ]; then
+  echo "No conversation found with session ID: abc-123" >&2
+  exit 1
+fi
+echo "fake retry stderr" >&2
+exit 2
+`
+			if err := os.WriteFile(script, []byte(body), 0755); err != nil {
+				t.Fatalf("write script: %v", err)
+			}
+
+			backend := NewClaudeCodeBackend(&ClaudeCodeConfig{Command: script})
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := backend.Execute(ctx, ExecuteOptions{
+				Prompt:           "hello",
+				ProjectPath:      tmpDir,
+				ResumeSessionID:  "abc-123",
+				NoResumeFallback: tt.noFallback,
+				EventHandler:     func(BackendEvent) {},
+			})
+			if err == nil {
+				t.Fatal("expected error from fake CLI, got nil")
+			}
+			if tt.noFallback {
+				var ccErr *ClaudeCodeError
+				if !errors.As(err, &ccErr) || ccErr.Type != ErrorTypeSessionNotFound {
+					t.Errorf("err = %v, want a ClaudeCodeError of type %s", err, ErrorTypeSessionNotFound)
+				}
+			}
+
+			data, readErr := os.ReadFile(logFile)
+			if readErr != nil {
+				t.Fatalf("read log: %v", readErr)
+			}
+			lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+			if len(lines) != tt.wantCalls {
+				t.Fatalf("CLI invocations = %d, want %d: %q", len(lines), tt.wantCalls, lines)
+			}
+		})
+	}
+}
+
 // TestClaudeCodeBackendEmptyModelLogsAndOmitsFlag covers GH-3754: when
 // ExecuteOptions.Model is empty, the backend must not pass --model to the
 // worker (so it falls through to the worker's own default) and must log

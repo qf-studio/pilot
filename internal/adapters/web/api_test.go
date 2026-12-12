@@ -514,6 +514,41 @@ func TestMessenger_SendSubagentDurationOnlyOnDone(t *testing.T) {
 	}
 }
 
+// TestMessenger_SendContextSessionReset covers GH-7013: the key sessionReset
+// is on the context event of a reset turn only.
+func TestMessenger_SendContextSessionReset(t *testing.T) {
+	tests := []struct {
+		name    string
+		reset   bool
+		wantKey bool
+	}{
+		{name: "reset turn", reset: true, wantKey: true},
+		{name: "normal turn", reset: false, wantKey: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMessenger()
+			if err := m.SendContext(context.Background(), "web:conv-1", "", comms.ContextCounts{SessionReset: tt.reset}); err != nil {
+				t.Fatal(err)
+			}
+			events, _ := m.Events("web:conv-1", 0)
+			if len(events) != 1 {
+				t.Fatalf("events = %d, want 1", len(events))
+			}
+			b, err := json.Marshal(events[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantKey && !strings.Contains(string(b), `"sessionReset":true`) {
+				t.Errorf("JSON = %s, want \"sessionReset\":true", b)
+			}
+			if !tt.wantKey && strings.Contains(string(b), "sessionReset") {
+				t.Errorf("JSON = %s, want no sessionReset key", b)
+			}
+		})
+	}
+}
+
 func TestMessenger_SendContextSerializesZeroCounts(t *testing.T) {
 	m := NewMessenger()
 	if err := m.SendContext(context.Background(), "web:conv-1", "", comms.ContextCounts{}); err != nil {

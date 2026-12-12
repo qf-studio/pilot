@@ -517,7 +517,9 @@ func (b *ClaudeCodeBackend) Execute(ctx context.Context, opts ExecuteOptions) (*
 	// Self-review reuses the main-execution session ID to save tokens
 	// (GH-1265); when CC has evicted that session, drop --resume and
 	// run a fresh session rather than silently skipping self-review.
-	if err != nil && opts.ResumeSessionID != "" {
+	// GH-7013: NoResumeFallback hands the error back to the caller, which
+	// builds the prompt of a fresh session itself (chat turns).
+	if err != nil && opts.ResumeSessionID != "" && !opts.NoResumeFallback {
 		if ccErr, ok := err.(*ClaudeCodeError); ok && ccErr.Type == ErrorTypeSessionNotFound {
 			b.log.Warn("Session not found for --resume, retrying without it",
 				slog.String("session_id", opts.ResumeSessionID),
