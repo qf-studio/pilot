@@ -85,6 +85,7 @@
 - [x] 5d. The public docs site gets a page for the MCP server and a section for the command; a test keeps the tool list of the page complete (#7015)
 - [ ] 6a. `pilot mcp` opens its own tunnel to a remote daemon from a tunnel command with a free local port, and stops it at the end (#7016, needs 5d)
 - [ ] 6b. `pilot mcp install` adds the server to an MCP client: it prints the entry or runs the add command of Claude Code (#7017, needs 6a)
+- [ ] 6c. Three review points of the set-up tickets: the env option of the printed command after the server name, no signal to an ended process group, a docs sentence on a token in the shell history (leg M8, needs 6b)
 - [ ] 7. HTTP `/mcp` on the gateway for a client that cannot start a command; the route does not exist with an empty token (needs 1)
 
 ### Phase 4: Control tools (a second task, after one week of use of phase 1)
@@ -98,6 +99,7 @@
 - [x] The ports of the box (read 12-11): the gateway listens on 127.0.0.1:9091 (`gateway.port` of the box config); 9090 is the code default and no process listens there. The auth type of the box is `claude-code` (loopback callers only, no token); a call through the port forward arrives from loopback and gets status 200
 
 ### Waits for you
+- [ ] The go for the leg M8 (three review points of the MCP set-up tickets; one is a defect of the printed command with --token-env)
 - (nothing)
 
 ---
@@ -531,6 +533,52 @@ Facts for the design:
 ## Out of scope
 
 A write of a client config file by Pilot. A client other than Claude Code in the run mode (the JSON form serves them). A removal or an update of an entry. A token value in an entry. Code that knows AWS or SSH. A change of the server, of the tunnel code or of the package internal/mcpserver.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M8 — repo: qf-studio/pilot — title: fix(cli): three review points of the MCP set-up — the env option of the printed claude command comes after the server name, the tunnel stop signals no ended process group, and the docs warn about a token in the shell history
+
+probe: present qf-studio/pilot func[[:space:]]mcpInstallClaudeArgs\(opts
+probe: present qf-studio/pilot func[[:space:]]\(t[[:space:]]\*mcpTunnel\)[[:space:]]stop\(\)
+probe: absent  qf-studio/pilot func[[:space:]]TestMcpInstallEnvOptionAfterTheNam[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The reviews of the pull requests of GH-7015, GH-7016 and GH-7017 left three small points.
+
+Point 1, a defect. The function mcpInstallClaudeArgs in `cmd/pilot/mcp_install.go` builds the argument list of the command claude mcp add. With the flag --token-env it puts the option -e with PILOT_MCP_TOKEN before the server name. The option -e of claude takes a list of values, so it takes the server name as a second value, and the command fails with "Invalid environment variable format". A run with the real command on 2026-12-12 proved it: the order "claude mcp add --scope SCOPE NAME -e KEY=value -- COMMAND ARGS" works (it is the order of the help text of claude), the order with -e before the name fails. Only the printed line is wrong: the run mode does not call claude with --token-env.
+
+Point 2, a guard. The method stop of the tunnel in `cmd/pilot/mcp_tunnel.go` sends a signal to the process group of the tunnel also when the tunnel process ended before the stop. When the shell and each child of it are gone, the system can give the same group id to a different process group, and the signal then reaches a process that is not the tunnel.
+
+Point 3, docs. The page of the MCP server (`docs/content/features/mcp-server.mdx`) shows the command claude mcp add with a token value in the option --env. That value goes into the shell history of the person. The page says in a different place that no flag of pilot mcp takes a token for that reason.
+
+## Scope
+
+1. `cmd/pilot/mcp_install.go`, mcpInstallClaudeArgs: the list is mcp, add, --scope, SCOPE, NAME, then for the token the option -e with its value, then the two hyphens, the binary and its arguments. The JSON entry does not change.
+2. `cmd/pilot/mcp_tunnel.go`, the method stop: when the channel exited AND the channel outputDone are both closed at the start of the stop, send no signal. In each other case the stop works as today (a member of the group can still run while the output pipe is open).
+3. `docs/content/features/mcp-server.mdx` and the section of pilot mcp in `docs/content/cli/commands.mdx`: at each example that gives a token value on a command line, one sentence: the value goes into the shell history; to avoid this, add the entry with the placeholder and set the value in the config of the client. Each example of claude mcp add in the two files has the server name before the option --env or -e.
+4. Tests:
+   - `cmd/pilot/mcp_install_test.go`: a new test with the name TestMcpInstallEnvOptionAfterTheName: with --token-env and --dry-run the printed line for Claude Code has the server name before -e, and the two hyphens after the value of -e; the same assert on the list of mcpInstallClaudeArgs. Change each existing case that expects the old order.
+   - The test file of the tunnel for unix: a new case with a name that begins with TestMcpTunnelStop: a tunnel command that ends by itself after it answered one time; after its end and the close of its output, the stop sends no signal (replace the signal function with a variable of the package that the test can watch, or count the calls in a test hook; do not start a real second process group to prove it).
+   - A test that reads the two docs files and fails when a line holds the text "claude mcp add" with an option -e or --env before the server name pilot.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `GOOS=windows go build ./cmd/pilot/` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/mcpserver/ -run 'McpInstall|McpTunnel|MCPServer'` passes; paste the output into the PR body.
+- [ ] Put the option -e before the name again -> the test TestMcpInstallEnvOptionAfterTheName fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the run mode of the install command. A change of the tunnel start or of the wait. A new flag. A token store. The package internal/mcpserver, except a docs test when it fits there better.
 
 ## Refs
 
