@@ -1,6 +1,6 @@
 # TASK-682: A web chat conversation keeps its context over a daemon restart — the session of each conversation is stored, and the console gets a signal when a context is new
 
-**Status**: 📝 **12-12: plan written on the founder's request of 12-11 ("plan 2"); no ticket is filed. The two legs below wait for the founder's go.**
+**Status**: 🚀 **12-12 12:36Z: two tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`): a lost chat session runs again with the full chat prompt and the context event gets `sessionReset` ([#7013](https://github.com/qf-studio/pilot/issues/7013)); the session of each web conversation is stored in SQLite ([#7014](https://github.com/qf-studio/pilot/issues/7014), after the first).** Before: 📝 12-12: plan written on the founder's request of 12-11.
 **Created**: 2026-12-12
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -60,10 +60,10 @@ The research found a second defect behind the first. When a resumed session is n
 ## Route
 
 ### Phase 1: An honest reset
-- [ ] 1. A chat turn whose session is lost runs again with the full chat prompt, and the console gets the field `sessionReset` on the context event (leg S1)
+- [ ] 1. A chat turn whose session is lost runs again with the full chat prompt, and the console gets the field `sessionReset` on the context event (#7013)
 
 ### Phase 2: The stored session
-- [ ] 2. The session id and the project of each web conversation are stored in SQLite and used again after a restart (leg S2, needs 1)
+- [ ] 2. The session id and the project of each web conversation are stored in SQLite and used again after a restart (#7014, needs 1)
 
 ### Phase 3: Proof
 - [ ] 3. Box proof: a conversation, a daemon restart by the next self-upgrade, a follow-up question that uses the earlier turn; the log shows a resume and no reset (operator and session, with the console session, needs 2)
@@ -73,7 +73,7 @@ The research found a second defect behind the first. When a resumed session is n
 - [ ] The console stores the events that it shows, because the event list of the daemon is in memory (the console session)
 
 ### Waits for you
-- [ ] The go for the legs S1 and S2
+- (nothing)
 
 ---
 
@@ -260,4 +260,5 @@ go test -race -count=1 ./internal/executor/ ./internal/memory/ ./internal/comms/
 
 ## Refs
 
-(filled by the dispatch script)
+- S1 → https://github.com/qf-studio/pilot/issues/7013
+- S2 → https://github.com/qf-studio/pilot/issues/7014

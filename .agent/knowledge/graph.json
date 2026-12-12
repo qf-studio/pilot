@@ -3959,7 +3959,7 @@
       "TASK-682": {
         "path": ".agent/tasks/TASK-682-web-chat-context-over-a-restart.md",
         "title": "A web chat conversation keeps its context over a daemon restart \u2014 the session of each conversation is stored, and the console gets a signal when a context is new",
-        "status": "unknown",
+        "status": "dispatched",
         "concepts": [
           "frontend",
           "database",
@@ -3968,6 +3968,10 @@
           "testing",
           "context",
           "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7013",
+          "https://github.com/qf-studio/pilot/issues/7014"
         ]
       }
     },
