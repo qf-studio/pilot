@@ -246,20 +246,42 @@ func (t *mcpTunnel) watch(stderr io.Writer) {
 	_, _ = io.WriteString(stderr, mcpTunnelLinePrefix+"the tunnel command ended\n")
 }
 
+// mcpTunnelSendSignal sends the signals of the stop; a test replaces it to
+// count them.
+var mcpTunnelSendSignal = mcpTunnelSignal
+
 // stop ends the process group of the tunnel: a terminate signal, then a kill
 // after mcpTunnelKillAfter when the process or a member of its group (the
 // holders of the output pipe) still runs. It is safe to call more than once.
 func (t *mcpTunnel) stop() {
 	t.stopOnce.Do(func() {
 		close(t.stopping)
-		_ = mcpTunnelSignal(t.cmd, false)
+		// Decision: a tunnel whose process ended and whose output pipe closed
+		// has no member left, and the system can give its group id to another
+		// process group: the stop sends no signal then. While the pipe is
+		// open a member of the group can still run, so the stop signals it.
+		if mcpTunnelClosed(t.exited) && mcpTunnelClosed(t.outputDone) {
+			<-t.watchDone
+			return
+		}
+		_ = mcpTunnelSendSignal(t.cmd, false)
 		if !mcpTunnelWaitAll(mcpTunnelKillAfter, t.exited, t.outputDone) {
-			_ = mcpTunnelSignal(t.cmd, true)
+			_ = mcpTunnelSendSignal(t.cmd, true)
 			<-t.exited
 			mcpTunnelWaitAll(mcpTunnelOutputWait, t.outputDone)
 		}
 		<-t.watchDone
 	})
+}
+
+// mcpTunnelClosed reports whether ch is closed, without a wait.
+func mcpTunnelClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 // mcpTunnelWaitAll waits until each channel is closed or d passes; it

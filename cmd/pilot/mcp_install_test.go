@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -238,9 +239,114 @@ func TestMcpInstallPrintedCommandParses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sh -c: %v", err)
 	}
-	want := []string{"mcp", "add", "--scope", "project", "-e", mcpTokenEnv + "=" + mcpInstallTokenValue, "box", "--", binary, "mcp", "--tunnel-command", tunnel}
+	want := []string{"mcp", "add", "--scope", "project", "box", "-e", mcpTokenEnv + "=" + mcpInstallTokenValue, "--", binary, "mcp", "--tunnel-command", tunnel}
 	if gotArgs := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"); !reflect.DeepEqual(gotArgs, want) {
 		t.Errorf("shell arguments = %q, want %q", gotArgs, want)
+	}
+}
+
+// TestMcpInstallEnvOptionAfterTheName pins the order of claude mcp add
+// (GH-7028): the option -e takes a list of values, so before the server name
+// it takes the name as a value and claude fails. The name comes first, then
+// -e with its value, then the two hyphens.
+func TestMcpInstallEnvOptionAfterTheName(t *testing.T) {
+	mcpInstallNoExecutor(t)
+	binary := mcpInstallBinaryPath(t)
+	envArg := mcpTokenEnv + "=" + mcpInstallTokenValue
+	checkOrder := func(t *testing.T, what string, args []string) {
+		t.Helper()
+		name, env, dashes := -1, -1, -1
+		for i, a := range args {
+			switch {
+			case a == "box" && name < 0:
+				name = i
+			case a == "-e" && env < 0:
+				env = i
+			case a == "--" && dashes < 0:
+				dashes = i
+			}
+		}
+		if name < 0 || env < 0 || dashes < 0 {
+			t.Fatalf("%s = %q, want the name box, -e and --", what, args)
+		}
+		if name > env {
+			t.Errorf("%s = %q: the option -e comes before the server name", what, args)
+		}
+		if env+1 >= len(args) || args[env+1] != envArg {
+			t.Errorf("%s = %q, want %s after -e", what, args, envArg)
+		}
+		if dashes != env+2 {
+			t.Errorf("%s = %q, want -- right after the value of -e", what, args)
+		}
+	}
+
+	var out, errOut bytes.Buffer
+	root := mcpRoot(t, strings.NewReader(""), &out, &errOut, "mcp", "install", "--dry-run", "--token-env", "--name", "box", "--url", "http://127.0.0.1:9090")
+	if err := root.Execute(); err != nil {
+		t.Fatalf("pilot mcp install: %v", err)
+	}
+	line, _ := mcpInstallSplit(t, out.String())
+	rest, ok := strings.CutPrefix(line, "claude ")
+	if !ok {
+		t.Fatalf("line = %q, want it to start with claude", line)
+	}
+	// The arguments before the binary hold no space, so the fields of the
+	// line are the arguments up to the two hyphens.
+	fields := strings.Fields(rest)
+	if i := slices.Index(fields, "--"); i >= 0 {
+		fields = fields[:i+1]
+	}
+	checkOrder(t, "printed line", fields)
+
+	opts := mcpInstallOptions{name: "box", scope: mcpInstallDefaultScope, url: "http://127.0.0.1:9090", tokenEnv: true}
+	entry, err := buildMcpInstallEntry(opts, binary, "")
+	if err != nil {
+		t.Fatalf("buildMcpInstallEntry: %v", err)
+	}
+	args := mcpInstallClaudeArgs(opts, entry)
+	checkOrder(t, "mcpInstallClaudeArgs", args)
+	want := []string{"mcp", "add", "--scope", mcpInstallDefaultScope, "box", "-e", envArg, "--", binary, "mcp", "--url", "http://127.0.0.1:9090"}
+	if !reflect.DeepEqual(args, want) {
+		t.Errorf("mcpInstallClaudeArgs = %q, want %q", args, want)
+	}
+}
+
+// TestMcpInstallDocsEnvOptionAfterTheName reads the two docs pages of the
+// MCP server and fails on an example of claude mcp add that gives the option
+// -e or --env before the server name pilot (GH-7028).
+func TestMcpInstallDocsEnvOptionAfterTheName(t *testing.T) {
+	files := []string{
+		filepath.Join("..", "..", "docs", "content", "features", "mcp-server.mdx"),
+		filepath.Join("..", "..", "docs", "content", "cli", "commands.mdx"),
+	}
+	isEnv := func(a string) bool {
+		return a == "-e" || a == "--env" || strings.HasPrefix(a, "-e=") || strings.HasPrefix(a, "--env=")
+	}
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		examples := 0
+		for n, line := range strings.Split(string(body), "\n") {
+			_, after, ok := strings.Cut(line, "claude mcp add")
+			if !ok {
+				continue
+			}
+			examples++
+			for _, a := range strings.Fields(after) {
+				if a == "pilot" || a == "--" {
+					break
+				}
+				if isEnv(a) {
+					t.Errorf("%s:%d: the option %s comes before the server name pilot: %q", file, n+1, a, line)
+					break
+				}
+			}
+		}
+		if examples == 0 {
+			t.Errorf("%s holds no line with claude mcp add", file)
+		}
 	}
 }
 

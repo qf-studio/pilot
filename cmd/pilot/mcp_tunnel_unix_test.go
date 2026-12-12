@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +40,8 @@ const mcpTunnelHelperLife = 60 * time.Second
 //	                                  127.0.0.1:PORT; end after LIFE_MS (0: mcpTunnelHelperLife)
 //	forward PORT TARGET PIDFILE       write the pid to PIDFILE and copy each TCP
 //	                                  connection on 127.0.0.1:PORT to TARGET
+//	once PORT                         answer 404 "helper port PORT" on 127.0.0.1:PORT
+//	                                  one time, then end
 func TestMcpTunnelHelperProcess(t *testing.T) {
 	if os.Getenv(mcpTunnelHelperEnv) != "1" {
 		t.Skip("helper process of the tunnel tests")
@@ -92,6 +96,28 @@ func TestMcpTunnelHelperProcess(t *testing.T) {
 				go mcpTunnelHelperCopy(c, args[2])
 			}
 		}()
+	case "once":
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "helper:", err)
+			os.Exit(3)
+		}
+		answered := make(chan struct{})
+		var once sync.Once
+		go func() {
+			_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("helper port " + args[1]))
+				once.Do(func() { close(answered) })
+			}))
+		}()
+		select {
+		case <-answered:
+			// Time for the answer to leave before the end.
+			time.Sleep(100 * time.Millisecond)
+		case <-time.After(life):
+		}
+		os.Exit(0)
 	default:
 		os.Exit(2)
 	}
@@ -259,6 +285,68 @@ func TestMcpTunnelStopEndsChild(t *testing.T) {
 	})
 	if !free {
 		t.Fatalf("port %s is still in use after the stop (%v): the child of the tunnel command survived", port, lastErr)
+	}
+}
+
+// mcpTunnelCountSignals replaces the signal function of the stop with a
+// double that counts each call and sends the signal.
+func mcpTunnelCountSignals(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	calls := &atomic.Int32{}
+	prev := mcpTunnelSendSignal
+	mcpTunnelSendSignal = func(cmd *exec.Cmd, kill bool) error {
+		calls.Add(1)
+		return prev(cmd, kill)
+	}
+	t.Cleanup(func() { mcpTunnelSendSignal = prev })
+	return calls
+}
+
+// TestMcpTunnelStopSendsNoSignalAfterTheEnd pins GH-7028: once the tunnel
+// process ended and its output pipe closed, no member of its group is left
+// and the system can give the group id to another process group, so the stop
+// sends no signal.
+func TestMcpTunnelStopSendsNoSignalAfterTheEnd(t *testing.T) {
+	calls := mcpTunnelCountSignals(t)
+	errOut := &mcpTestBuffer{}
+	_, stop, err := mcpTunnelStart(t, mcpTunnelHelper("once", "{port}"), 20*time.Second, errOut)
+	if err != nil {
+		t.Fatalf("startMcpTunnel: %v (stderr %q)", err, errOut.String())
+	}
+	// The watch writes this line once the process ended, after the output
+	// pipe closed.
+	if !mcpTunnelEventually(15*time.Second, func() bool {
+		return strings.Contains(errOut.String(), "tunnel: the tunnel command ended\n")
+	}) {
+		t.Fatalf("stderr = %q, want the line of the ended tunnel", errOut.String())
+	}
+	done := make(chan struct{})
+	go func() {
+		stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stop of an ended tunnel did not return")
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("the stop sent %d signals to the group of an ended tunnel, want none", n)
+	}
+}
+
+// TestMcpTunnelStopSignalsRunningTunnel is the other side of the guard: a
+// tunnel that still runs gets the terminate signal of the stop.
+func TestMcpTunnelStopSignalsRunningTunnel(t *testing.T) {
+	calls := mcpTunnelCountSignals(t)
+	errOut := &mcpTestBuffer{}
+	_, stop, err := mcpTunnelStart(t, mcpTunnelHelper("http", "{port}", "0", "0"), 20*time.Second, errOut)
+	if err != nil {
+		t.Fatalf("startMcpTunnel: %v (stderr %q)", err, errOut.String())
+	}
+	stop()
+	if n := calls.Load(); n < 1 {
+		t.Errorf("the stop of a running tunnel sent %d signals, want at least one", n)
 	}
 }
 

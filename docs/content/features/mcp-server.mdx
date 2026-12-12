@@ -81,12 +81,16 @@ claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- \
   pilot mcp --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
 ```
 
+The token value on this command line goes into your shell history; to avoid this, add the entry with the placeholder (`--env PILOT_MCP_TOKEN=SET_ME`) and set the real value in the config of the client.
+
 An AWS SSM port forward session:
 
 ```bash
 claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- \
   pilot mcp --tunnel-command 'aws ssm start-session --target INSTANCE_ID --region REGION --document-name AWS-StartPortForwardingSession --parameters portNumber=9090,localPortNumber={port}'
 ```
+
+The token value on this command line goes into your shell history; to avoid this, add the entry with the placeholder (`--env PILOT_MCP_TOKEN=SET_ME`) and set the real value in the config of the client.
 
 The same as a client entry:
 
@@ -186,6 +190,8 @@ With Claude Code:
 ```bash
 claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://127.0.0.1:9090
 ```
+
+The token value on this command line goes into your shell history; to avoid this, add the entry with the placeholder (`--env PILOT_MCP_TOKEN=SET_ME`) and set the real value in the config of the client.
 
 ## Tools
 
