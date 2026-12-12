@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: ✅ **12-11 15:11Z: release v2.338.1 (12-11 15:04Z) holds the two follow-up tickets, and the box runs it. The box proof of the scope is done with no operator step: the start script of the box already had `--dashboard-scope all` (polling mode did not use it before), and after the upgrade the queue route gives rows of three projects. Open: the later steps of the route (the upgrade state in the state answer, alerts and budget routes, the set-up command, HTTP `/mcp`, control tools).** Before: ✅ **12-11 13:10Z: the two follow-up tickets are merged and reviewed, no defect: the token of the config stays with the gateway of the config (#7003, PR 7006) and the start flag for the dashboard scope works in polling mode (#7004, PR 7007). Open: the release that holds them (the train of 12-11 15:00Z), the founder's go for the box start with `--dashboard-scope all`, then the later steps of the route.** Before: 🚀 **12-11 11:58Z: two follow-up tickets dispatched with the founder's go (`pilot` + `no-decompose`): the token of the config stays with the gateway of the config ([#7003](https://github.com/qf-studio/pilot/issues/7003)), and the start flag for the dashboard scope works in polling mode ([#7004](https://github.com/qf-studio/pilot/issues/7004)). The second ticket has a different shape than the question to the founder: the daemon has the flag `--dashboard-scope all` and a rule that a server with a project scope serves no other project, so the ticket brings the flag to polling mode and adds no query value.** Before: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
+**Status**: 🚀 **12-12 12:40Z: three tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`), in this order: the page of the MCP server on the public docs site ([#7015](https://github.com/qf-studio/pilot/issues/7015)); `pilot mcp` opens its own tunnel from a tunnel command ([#7016](https://github.com/qf-studio/pilot/issues/7016)); `pilot mcp install` adds the server to an MCP client ([#7017](https://github.com/qf-studio/pilot/issues/7017)).** The founder's laptop has the server in Claude Code since 12-12 (the release binary v2.338.1 and a local helper that opens the tunnel). Before: ✅ **12-11 15:11Z: release v2.338.1 (12-11 15:04Z) holds the two follow-up tickets, and the box runs it. The box proof of the scope is done with no operator step: the start script of the box already had `--dashboard-scope all` (polling mode did not use it before), and after the upgrade the queue route gives rows of three projects. Open: the later steps of the route (the upgrade state in the state answer, alerts and budget routes, the set-up command, HTTP `/mcp`, control tools).** Before: ✅ **12-11 13:10Z: the two follow-up tickets are merged and reviewed, no defect: the token of the config stays with the gateway of the config (#7003, PR 7006) and the start flag for the dashboard scope works in polling mode (#7004, PR 7007). Open: the release that holds them (the train of 12-11 15:00Z), the founder's go for the box start with `--dashboard-scope all`, then the later steps of the route.** Before: 🚀 **12-11 11:58Z: two follow-up tickets dispatched with the founder's go (`pilot` + `no-decompose`): the token of the config stays with the gateway of the config ([#7003](https://github.com/qf-studio/pilot/issues/7003)), and the start flag for the dashboard scope works in polling mode ([#7004](https://github.com/qf-studio/pilot/issues/7004)). The second ticket has a different shape than the question to the founder: the daemon has the flag `--dashboard-scope all` and a rule that a server with a project scope serves no other project, so the ticket brings the flag to polling mode and adds no query value.** Before: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -82,7 +82,9 @@
 - [x] 5c. The founder box serves all projects in the queue, history and ticket routes (no operator step was necessary: its start command already had the flag)
 
 ### Phase 3: Easy set-up
-- [ ] 6. The command `pilot mcp install` writes the client entry; for a remote daemon the entry starts the tunnel and the server together (needs 2)
+- [ ] 5d. The public docs site gets a page for the MCP server and a section for the command; a test keeps the tool list of the page complete (#7015)
+- [ ] 6a. `pilot mcp` opens its own tunnel to a remote daemon from a tunnel command with a free local port, and stops it at the end (#7016, needs 5d)
+- [ ] 6b. `pilot mcp install` adds the server to an MCP client: it prints the entry or runs the add command of Claude Code (#7017, needs 6a)
 - [ ] 7. HTTP `/mcp` on the gateway for a client that cannot start a command; the route does not exist with an empty token (needs 1)
 
 ### Phase 4: Control tools (a second task, after one week of use of phase 1)
@@ -344,6 +346,198 @@ A query value that opens every project on a server with a project path. A change
 
 ---
 
+### LEG M7 — repo: qf-studio/pilot — title: docs(mcp): a page for the MCP server on the docs site — what it is, each tool, the set-up for a local and a remote daemon, the token rule; a test keeps the tool list of the page complete
+
+probe: present qf-studio/pilot func[[:space:]]newMcpCmd\(\)
+probe: present qf-studio/pilot name:[[:space:]]+"pilot_daemon_log"
+probe: absent  qf-studio/pilot func[[:space:]]TestMCPServerDocsListEachToo[l]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The daemon has an MCP server since v2.338.0: the command `pilot mcp` (`cmd/pilot/mcp.go`) serves read tools on stdin and stdout and calls the API of a running daemon; the tool table is in `internal/mcpserver/tools.go`. The public docs site (the directory docs/content, Nextra pages in MDX) does not name the feature: no page, no section in `docs/content/cli/commands.mdx`, no entry in `docs/content/features/_meta.js`. The only description is one row of `.agent/system/FEATURE-MATRIX.md`, which is not public docs.
+
+Read the code before you write. Each statement of the page must be true for the code of this checkout: `cmd/pilot/mcp.go` (the flags, the environment values, the order of the address sources, the token rule, the refusal inside an agent run), `internal/mcpserver/tools.go` (each tool, its route and its arguments), `internal/mcpserver/caller.go` (the timeout, the size limit of an answer, the error texts) and `internal/gateway/auth.go` (the auth types of the gateway). Do not describe a flag or a subcommand that the code does not have.
+
+## Scope
+
+1. A new page in the directory docs/content/features with the file name mcp-server.mdx, and an entry in `docs/content/features/_meta.js` with the key mcp-server and the title "MCP Server", after the entry of the hooks page. Follow the front matter and the heading style of `docs/content/features/hot-upgrade.mdx`.
+2. The sections of the page, in this order:
+   - What it is: an MCP server that gives an agent (Claude Code, Claude desktop with a local server entry, Cursor and each other MCP client that starts a local command) read tools for the state of a running daemon. It is a client of the daemon API; it opens no database and no log file; no tool changes state.
+   - Requirements: the version of Pilot that has the command (v2.338.0), and a daemon that runs.
+   - Quick start for a daemon on the same machine: the command to add the server to Claude Code (claude mcp add with the name pilot, two hyphens, then pilot mcp), and the JSON entry for a client that reads an mcpServers block.
+   - A daemon on a remote host: the daemon listens on loopback; forward its gateway port to the local machine and give the local address with the flag --url. Two examples with placeholder words (HOST, INSTANCE_ID, REGION, the gateway port of the config): an SSH local forward and an AWS SSM port forward session. State that the tunnel must be open before the client starts the server.
+   - Address and token: a table of the sources in their order (the flag, PILOT_MCP_URL, the gateway of the config; PILOT_MCP_TOKEN, the token of the config). State the rule that the token of the config goes only to the gateway of the config, and that no flag takes a token. Show how a client entry sets PILOT_MCP_TOKEN in its env block, with a placeholder value.
+   - Tools: a table with one row for each tool of the tool table: the name, what it returns in one sentence, its arguments. Then a short note for the daemon log tool: the default range, the filters, the limit, and that each line is masked for secrets again on read.
+   - Limits and errors: the timeout of one call, the size limit of an answer and its last line, and the tool error texts with their meaning (the daemon is not reachable; the daemon refused the token; the daemon answered a status).
+   - Several projects: the queue, history and ticket tools serve one project or all, as the start flag --dashboard-scope of the daemon says; link the flag in `docs/content/cli/commands.mdx`.
+   - Security: read only; the token is never in a URL or an argument; ticket text and run output come back through the tools, so treat the answers as untrusted text; the command refuses to start inside an agent run of Pilot; the server is not for the MCP config of the agent runs.
+3. `docs/content/cli/commands.mdx`: a new section for the command pilot mcp, in the shape of the other command sections (synopsis, a flag table, the environment values, one example), with a link to the new page. Place it in the alphabetical position that the file uses, or after the section of the command pilot logs when the file is not alphabetical.
+4. `README.md`: when the file has a feature list, one line for the MCP server with a link to the page. When it has none, do not change the file.
+5. A new test in the package internal/mcpserver with the name TestMCPServerDocsListEachTool: it reads the new page (a path relative to the package directory) and fails with the list of missing names when a tool name of the tool table is not in the page. The test also fails when the page holds a text of the shape pilot_ followed by a word that is not a tool of the table (a tool that the page names and the code does not have). It skips with a clear message only when the directory docs does not exist beside the module root.
+6. `.agent/system/FEATURE-MATRIX.md`: the row of the MCP server gets the path of the docs page.
+7. Use plain text for a placeholder; no real host name, account, instance id or token. A token example is the text your-token.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/mcpserver/ -run 'MCPServer'` passes; paste the output into the PR body.
+- [ ] Remove one tool row from the page -> the test TestMCPServerDocsListEachTool fails and names the tool
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the code of the command or of the tool table. A flag or a subcommand that does not exist yet (a tunnel command, an install subcommand); later issues add them and update the page. A page for an HTTP transport. Screenshots. A blog text.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M5 — repo: qf-studio/pilot — title: feat(cli): pilot mcp opens its own tunnel to a remote daemon — the flag --tunnel-command starts a port forward on a free local port and stops it at the end
+
+probe: present qf-studio/pilot func[[:space:]]resolveMcpTarget\(flagURL
+probe: present qf-studio/pilot func[[:space:]]serveMcp\(ctx
+probe: present qf-studio/pilot func[[:space:]]checkMcpURL\(raw
+probe: absent  qf-studio/pilot func[[:space:]]startMcpTunne[l]\(
+
+Depends on: #{{M7}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{M7}} merged first (the docs page of the MCP server and the section of the command in the CLI docs).
+
+Navigator TASK-680. The command `pilot mcp` (`cmd/pilot/mcp.go`) is an MCP server on stdin and stdout that calls the API of a running daemon. For a daemon on a remote host the person opens a port forward by hand today (for example an AWS SSM session, an SSH local forward or a kubectl port-forward) and gives the command the local address with the flag --url. An MCP client starts the command by itself, so the manual step fails each time the person forgets the tunnel.
+
+This issue lets the command own the tunnel. The person gives the tunnel command one time, as a text with the placeholder {port}. The command picks a free local port, starts the tunnel, waits until the daemon answers, serves, and stops the tunnel when it ends. Each MCP client thus has its own tunnel on its own port; two clients do not share or break a tunnel.
+
+Only protocol messages go to stdout of `pilot mcp`. The tunnel process must never write to that stdout.
+
+The package internal/executor has a pattern for a child process in its own process group (`internal/executor/process_group.go`). The release builds a Windows binary; the code of this issue must compile there.
+
+## Scope
+
+1. `cmd/pilot/mcp.go`: a new flag --tunnel-command (a text) and the environment value PILOT_MCP_TUNNEL_COMMAND as its fallback. Rules:
+   - The flag --tunnel-command and an address (the flag --url or PILOT_MCP_URL) together are an error with the text "use --url or --tunnel-command, not both".
+   - The text must hold the placeholder {port} at least one time, else the error is "the tunnel command needs the placeholder {port}".
+   - With a tunnel command the daemon address is http://127.0.0.1:PORT with the chosen port, the config file is not read, and the token is PILOT_MCP_TOKEN or none (the rule of an address from the flag).
+   - Two more flags: --tunnel-timeout (a duration, default 30s, the wait for the daemon) and --tunnel-remote-check (a route path, default /api/v1/status, the route that the wait calls).
+2. A new function with the name startMcpTunnel (in a new file of cmd/pilot, with the helpers that it needs):
+   - It picks a free local port: listen on 127.0.0.1:0, read the port, close the listener.
+   - It replaces each {port} in the text and starts the result with the shell of the system (sh -c on unix). The process gets its own process group where the system has that concept. Its stdin is empty. Its stdout and stderr go to the stderr of `pilot mcp`, each line with the prefix "tunnel: ".
+   - It calls the check route on the local address each 500 ms until an HTTP answer of ANY status arrives (the token is not sent in this check), the timeout ends, or the tunnel process ends. A timeout gives the error "no answer from the daemon through the tunnel after DURATION". An early end of the process gives the error "the tunnel command ended with STATUS before the daemon answered".
+   - It returns the address and a stop function. The stop function ends the process group (a terminate signal, then a kill after 3 seconds) and is safe to call two times.
+   - On a system with no process groups the stop function kills the process only. Put the system-specific part into files with build tags, as the package internal/executor does.
+3. The run of the command: with a tunnel command, start the tunnel before serveMcp and call the stop function when serveMcp returns, also on a signal and on an error. When the tunnel process ends while the server runs, one line "tunnel: the tunnel command ended" goes to stderr; the server keeps its stream open, and a later tool call gives the existing tool error "daemon not reachable at ADDRESS".
+4. The refusal inside an agent run (PILOT_EXECUTOR) comes before each tunnel step.
+5. The long help text of the command gets one example with an SSH local forward and one with an AWS SSM port forward, both with {port}. Use the placeholder words HOST and INSTANCE_ID; no real name.
+6. Docs: `.agent/system/FEATURE-MATRIX.md`, the row of the MCP server, names the flag and the rule "one tunnel for each client, stopped at the end". The section of the command pilot mcp in `docs/content/cli/commands.mdx` gets the new flags and the environment value. The page of the MCP server in the features directory of the docs site (the file with the name mcp-server.mdx) gets the tunnel command as the first way to reach a remote daemon, with the two examples; the manual port forward with --url stays as the second way.
+7. Tests (unix only where they start a shell; a build tag or a skip on other systems):
+   - Test names begin with TestMcpTunnel. The tunnel command of the tests is a small shell text or a helper process of the test binary that listens on the given port and answers HTTP.
+   - Cases: the placeholder is replaced and the daemon address has the chosen port; a tunnel that answers after one second works; a command that never listens gives the timeout error within the given short timeout; a command that exits at once gives the early-end error with its status; the stop function ends a tunnel that started a child of its own (the port is free again after the stop); the stop function called two times does not fail; a line that the tunnel writes to its stdout arrives on the stderr of the command with the prefix and NOT on its stdout.
+   - Cases of the flags: a tunnel command with --url is the error; a tunnel command with PILOT_MCP_URL is the error; a text with no placeholder is the error; with a tunnel command the token of a config file is not used and PILOT_MCP_TOKEN is used; PILOT_EXECUTOR set refuses before a process starts (the test command writes a marker file; the file must not exist).
+   - One end-to-end case in the style of TestMcpCmdServesToolsOnStdio: a fake daemon from httptest, a tunnel command that forwards the chosen port to it (a helper process of the test binary that copies TCP), the tool pilot_status returns the body of the fake daemon, and after the client closes the stream the helper process is gone.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `GOOS=windows go build ./cmd/pilot/` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'McpTunnel|McpCmd'` passes; paste the output into the PR body.
+- [ ] Give the tunnel process the stdout of the command -> the case of the tunnel line fails
+- [ ] Remove the stop of the process group -> the case of the tunnel with a child fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Code that knows AWS, SSH or a cloud provider. A tunnel that several clients share. A restart of a tunnel that ended. A store of the tunnel command in the Pilot config. A subcommand that writes a client entry (a second issue adds it). A change of the package internal/mcpserver or of a gateway handler.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M6 — repo: qf-studio/pilot — title: feat(cli): pilot mcp install adds the Pilot server to an MCP client — it prints the entry or runs claude mcp add, for a local daemon, an address or a tunnel command
+
+probe: present qf-studio/pilot func[[:space:]]newMcpCmd\(\)
+probe: present qf-studio/pilot func[[:space:]]newTaskCancelCmd\(\)
+probe: absent  qf-studio/pilot func[[:space:]]newMcpInstallCm[d]\(
+
+Depends on: #{{M5}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{M5}} merged first (the flag --tunnel-command of `pilot mcp`).
+
+Navigator TASK-680. The command `pilot mcp` (`cmd/pilot/mcp.go`) is an MCP server on stdin and stdout. A person adds it to an MCP client by hand today: an entry with the command, its arguments and its environment. This issue adds the subcommand `pilot mcp install`, which builds that entry and either prints it or gives it to Claude Code with its own command `claude mcp add`.
+
+Facts for the design:
+- `claude mcp add` has this form: `claude mcp add [options] NAME COMMAND [ARGS...]`, with the option --scope (local, user or project), the option -e KEY=value for an environment value, and two hyphens before a command that has flags of its own.
+- A token must not go into an argument: an argument shows in the process list and in the shell history. The entry never holds a token value. When the daemon needs a token, the entry names PILOT_MCP_TOKEN and the person sets its value.
+- The command of the entry is the absolute path of the running binary (os.Executable with symbolic links resolved), because the client can have a different PATH.
+- No code in this repository writes a config file of an MCP client, and this issue adds none. The only write goes through `claude mcp add`.
+- The command `pilot task` in `cmd/pilot/commands.go` is the precedent for a command that runs by itself and also has a subcommand (newTaskCancelCmd).
+- The parent `pilot mcp` has its own persistent pre-run that sends the logs to stderr. Cobra runs only the nearest persistent pre-run, so the subcommand gets the pre-run of the parent; this is acceptable.
+
+## Scope
+
+1. A new file of cmd/pilot with the constructor newMcpInstallCmd; newMcpCmd adds it as a subcommand. `pilot mcp` with no subcommand serves as before. `pilot mcp` with an unknown word gives the cobra error for an unknown command and does not start the server; pin this with a test.
+2. Flags of `pilot mcp install`:
+   - --url ADDRESS: the entry gets the arguments mcp --url ADDRESS. The address goes through checkMcpURL.
+   - --tunnel-command TEXT: the entry gets the arguments mcp --tunnel-command TEXT. The text must hold {port}. Not together with --url.
+   - With neither, the entry gets the argument mcp only (a daemon on this machine, the address and the token come from the config when the server starts). When the global flag --config was given, the entry also gets --config with the absolute path.
+   - --name NAME: the name of the server in the client, default pilot. Only letters, digits, hyphen and underscore, 1 to 40 characters.
+   - --scope SCOPE: local, user or project, default user. Another value is an error.
+   - --token-env: the entry names the environment value PILOT_MCP_TOKEN with the placeholder value SET_ME (for --dry-run output) and the run mode refuses with the text "set the token in the client entry by hand: PILOT_MCP_TOKEN"; see point 4.
+   - --dry-run: print only, run nothing.
+   - --yes: run with no question.
+3. The print (always shown, also before a run), on stdout:
+   - one line with the command for Claude Code, with each argument quoted for a POSIX shell (a function with tests; an argument with a space, a single quote, a double quote or a brace must come back as the same argument from a shell);
+   - a JSON object for other clients, with the keys command, args and, only with --token-env, env; printed with indentation, and valid JSON.
+   No token value is in the output in any mode.
+4. The run mode (no --dry-run):
+   - It looks up the binary claude with exec.LookPath. When it is absent, the command prints the two forms of point 3 and ends with exit code 0 and one line on stderr: "claude is not on the PATH; add the entry by hand".
+   - Without --yes it asks one question on stderr ("Add the server NAME to Claude Code (scope SCOPE)? [y/N]") and reads one line from stdin; only y or yes (no difference between capital and small letters) goes on. When stdin is not a terminal and --yes is absent, it does not ask: it prints the two forms and ends with exit code 0.
+   - It runs: claude mcp add --scope SCOPE NAME -- BINARY ARGS. The output of that command goes to the stdout and stderr of the person. An exit status that is not 0 becomes the error of the command, with the status.
+   - With --token-env the run mode does not call claude (point 2); the person adds the entry by hand, so no token placeholder goes into a real client config.
+   - The runner of the external command is a function value of the package that a test can replace; the test double records the full argument list.
+5. The refusal inside an agent run (PILOT_EXECUTOR) applies to install too.
+6. Docs: `.agent/system/FEATURE-MATRIX.md` (a new row "MCP client set-up" below the row of the MCP server) and `docs/content/cli/commands.mdx` (a section for `pilot mcp install` below the section of `pilot mcp`, with the three cases: a local daemon, an address, a tunnel command). The quick start of the page of the MCP server in the features directory of the docs site (the file with the name mcp-server.mdx) uses `pilot mcp install` first and keeps the manual entry as the second way.
+7. Tests, table-driven, test names that begin with TestMcpInstall:
+   - The argument list of the entry for the three cases, with and without --config; the binary path is absolute.
+   - --url with --tunnel-command is an error; a tunnel text with no placeholder is an error; a bad name and a bad scope are errors; a bad address is the error of checkMcpURL.
+   - The shell quote function: a table of arguments (a plain word, a space, a single quote, a double quote, braces, a dollar sign, an empty text); each quoted form, given to sh -c with printf, returns the first argument (unix only).
+   - The JSON output parses and holds the same command and args as the entry; with --token-env it holds env with PILOT_MCP_TOKEN and the value SET_ME; without it there is no key env.
+   - --dry-run calls the runner zero times.
+   - --yes with a claude binary on the PATH (a shim directory in PATH, as the tests of the gh guard do) calls the runner one time with exactly: mcp, add, --scope, user, pilot, the two hyphens, the binary path and the arguments.
+   - No claude on the PATH: exit code 0, the two forms on stdout, the stderr line, the runner not called.
+   - The answer n, and an empty answer, to the question: the runner is not called. The answer y: called one time.
+   - A runner that fails with status 3: the command returns an error that names the status.
+   - --token-env without --dry-run: the runner is not called and the text of point 2 is on stderr.
+   - PILOT_EXECUTOR set: the command refuses, the runner is not called.
+   - `pilot mcp nonsense` returns an error and does not start the server (no protocol line on stdout).
+   - No output of any case holds the text of a token that the test puts into the config file and into PILOT_MCP_TOKEN.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'McpInstall|McpCmd|McpTunnel'` passes; paste the output into the PR body.
+- [ ] Print the arguments with no shell quote -> the case of the argument with a space fails
+- [ ] Call claude also with --dry-run -> the dry-run case fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A write of a client config file by Pilot. A client other than Claude Code in the run mode (the JSON form serves them). A removal or an update of an entry. A token value in an entry. Code that knows AWS or SSH. A change of the server, of the tunnel code or of the package internal/mcpserver.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
 ## Out of Scope
 
 - An auth system in the daemon: users, logins, OAuth, organisations. The founder decided against it on 2026-12-10.
@@ -406,3 +600,6 @@ go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -r
 - M2 → https://github.com/qf-studio/pilot/issues/6998
 - M3 → https://github.com/qf-studio/pilot/issues/7003
 - M4 → https://github.com/qf-studio/pilot/issues/7004
+- M7 → https://github.com/qf-studio/pilot/issues/7015
+- M5 → https://github.com/qf-studio/pilot/issues/7016
+- M6 → https://github.com/qf-studio/pilot/issues/7017
