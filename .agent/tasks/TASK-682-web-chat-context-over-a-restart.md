@@ -1,6 +1,6 @@
 # TASK-682: A web chat conversation keeps its context over a daemon restart — the session of each conversation is stored, and the console gets a signal when a context is new
 
-**Status**: 🚀 **12-12 12:36Z: two tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`): a lost chat session runs again with the full chat prompt and the context event gets `sessionReset` ([#7013](https://github.com/qf-studio/pilot/issues/7013)); the session of each web conversation is stored in SQLite ([#7014](https://github.com/qf-studio/pilot/issues/7014), after the first).** Before: 📝 12-12: plan written on the founder's request of 12-11.
+**Status**: ✅ **12-12 15:24Z: released in v2.339.0 (12-12 15:18Z); the founder box runs it and has the table `chat_sessions` after the migration. The release also holds a follow-up of the daemon's own post-merge review of PR 7020 (#7021, PR 7023, six minor points: a race in SetActiveProject while the lock is released for the store read; a failed read no longer clears the row; the drafting turn reads no row). The session review of PR 7020 did not find these points. Open: the box proof needs a box with the web chat on; the founder box has none, so the console session runs it on the canary or a hosted box.** Before: ✅ **12-12 14:01Z: both tickets are merged and reviewed, no defect: the honest reset (#7013, PR 7018) and the stored session (#7014, PR 7020, merged 13:58Z). Open: the release that holds them (the train of 12-12 15:00Z), the box proof with the console session (a conversation, a restart, a follow-up question), the two points that are not verified.** Before: 🚀 **12-12 13:20Z: the first ticket is merged and reviewed, no defect (#7013, PR 7018, merged 13:18Z): a lost chat session runs again with the full chat prompt, and the context event has `sessionReset`. The run gave the same rule to the Qwen backend. The second ticket (#7014, the stored session) is next.** Before: 🚀 **12-12 12:36Z: two tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`): a lost chat session runs again with the full chat prompt and the context event gets `sessionReset` ([#7013](https://github.com/qf-studio/pilot/issues/7013)); the session of each web conversation is stored in SQLite ([#7014](https://github.com/qf-studio/pilot/issues/7014), after the first).** Before: 📝 12-12: plan written on the founder's request of 12-11.
 **Created**: 2026-12-12
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -60,10 +60,10 @@ The research found a second defect behind the first. When a resumed session is n
 ## Route
 
 ### Phase 1: An honest reset
-- [ ] 1. A chat turn whose session is lost runs again with the full chat prompt, and the console gets the field `sessionReset` on the context event (#7013)
+- [x] 1. A chat turn whose session is lost runs again with the full chat prompt, and the console gets the field `sessionReset` on the context event (#7013)
 
 ### Phase 2: The stored session
-- [ ] 2. The session id and the project of each web conversation are stored in SQLite and used again after a restart (#7014, needs 1)
+- [x] 2. The session id and the project of each web conversation are stored in SQLite and used again after a restart (#7014, needs 1)
 
 ### Phase 3: Proof
 - [ ] 3. Box proof: a conversation, a daemon restart by the next self-upgrade, a follow-up question that uses the earlier turn; the log shows a resume and no reset (operator and session, with the console session, needs 2)
@@ -241,8 +241,8 @@ go test -race -count=1 ./internal/executor/ ./internal/memory/ ./internal/comms/
 
 ## Done
 
-- [ ] The legs S1 and S2 are merged and reviewed
-- [ ] A release holds them and a box runs it
+- [x] The legs S1 and S2 are merged and reviewed
+- [x] A release holds them and a box runs it
 - [ ] The box proof of route step 3 is recorded here, with the answers to the two points that are not verified
 - [ ] The console session has the field name and the release number
 

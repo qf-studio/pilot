@@ -1,6 +1,6 @@
 # TASK-681: The ticket drafts of the chat carry a goal and a named phase — two optional fields of the drafts event for the roadmap of the console
 
-**Status**: ✅ **12-12 09:37Z: the ticket is merged and reviewed, no defect (#7010, PR 7012). Open: the release that holds it, the release number for the console session, a look at the box log for "the drafts block was not valid" after the release.** Before: 🚀 **12-12 08:52Z: one ticket dispatched with the founder's go of 12-11 (`pilot` + `no-decompose`): the goal and the named phase in the drafts event ([#7010](https://github.com/qf-studio/pilot/issues/7010)).** The console session has the field names.
+**Status**: ✅ **12-12 15:24Z: released in v2.339.0 (12-12 15:18Z); the founder box runs it. The console session has the release number and runs its live look. The founder box has no web chat, so the look at the log for a drafts block that is not valid is on the console side.** Before: ✅ **12-12 09:37Z: the ticket is merged and reviewed, no defect (#7010, PR 7012). Open: the release that holds it, the release number for the console session, a look at the box log for "the drafts block was not valid" after the release.** Before: 🚀 **12-12 08:52Z: one ticket dispatched with the founder's go of 12-11 (`pilot` + `no-decompose`): the goal and the named phase in the drafts event ([#7010](https://github.com/qf-studio/pilot/issues/7010)).** The console session has the field names.
 **Created**: 2026-12-12
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -53,11 +53,13 @@
 ### Phase 1: The fields
 - [x] 1. The drafting turn gives a goal for the full set and a named phase for each draft, as optional fields of the drafts event (#7010)
 
+- [ ] 2. Drafts with the same phase name become one phase, and the prompt asks for named groups (leg G2; found in the live look of the console session on 12-12)
+
 ### Side tracks
 - [ ] The console reads the two fields for its roadmap and keeps its own derivation as the fallback (the console session; its repository)
 
 ### Waits for you
-- (nothing)
+- [ ] The go for the leg G2
 
 ---
 
@@ -125,6 +127,64 @@ A phase or a goal that changes the kind, the shippable verdict or the order of t
 
 ---
 
+### LEG G2 — repo: qf-studio/pilot — title: fix(chat): a phase of the ticket drafts is a named group — drafts with the same phase name become one phase, and the prompt asks for groups, not for one phase for each dependency level
+
+probe: present qf-studio/pilot func[[:space:]]normalizeDraftPhases\(drafts
+probe: present qf-studio/pilot func[[:space:]]draftPhasesConsistent\(drafts
+probe: absent  qf-studio/pilot func[[:space:]]TestDraftsBlock_PhaseSameNameIsOnePhas[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-681. The drafting turn of the web chat (the action create_tickets) gives each ticket draft an optional phase with a number and a name (GH-7010). The prompt ticketDraftingPrompt is in `internal/comms/chat_turn_handler.go`; the function normalizeDraftPhases in `internal/comms/pilot_drafts_block.go` keeps the phases of a reply only when they are a consistent set, else it drops the phase of each draft.
+
+A live run on 2026-12-12 showed a fault. A person asked for two named phases: "Library" for the drafts d1 and d2, "Command" for d3 and d4, where d2 needs d1. The model gave d1 the phase 1 "Library", d2 the phase 2 "Library", d3 the phase 3 "Command" and d4 the phase 4 "Docs": one number for each dependency level, and the name "Library" with two numbers. The check of today accepts this set, because it tests only that one number has one name. The console then shows "Phase 1 · Library" and "Phase 2 · Library".
+
+Two causes: the prompt line of the phase says "a draft is never in a phase before a phase of one of its deps" and "drafts that can run at the same time share a phase", which reads as one phase for each dependency level; and the check does not test that one name has one number.
+
+The rule that stays: phases are advisory. A phase set that is not usable is dropped as a whole; it never changes the kind or the shippable verdict of a draft, and it never fails the reply. The JSON names (phase, number, name) do not change.
+
+## Scope
+
+1. `internal/comms/chat_turn_handler.go`, the prompt ticketDraftingPrompt: replace the rule line of the phase with this meaning, in plain words: a phase is a named group of drafts, one step of the plan; the drafts of one phase can need each other; the number is the order of the groups and starts at 1; one name has one number and one number has one name; no draft is in a group before the group of one of its deps; use the phases that the report or the person names, else a small number of groups, and do not make one phase for each draft or for each dependency level; give a phase to each draft or to no draft. The example block shows two drafts in the same phase where the second needs the first.
+2. `internal/comms/pilot_drafts_block.go`, normalizeDraftPhases: a new merge step BEFORE the consistency check, only when each draft has a phase with a number of 1 or above and a name that is not empty after a trim:
+   - Two phases are the same group when their names are equal after a trim, with no difference between capital and small letters, and with each run of space taken as one space.
+   - Each group gets the lowest number of its members and the name of the member with that lowest number (trimmed).
+   - The groups are then numbered again from 1 with no gap, in the order of their lowest number.
+   - After the merge the existing check runs as it is (one number has one name; no draft is before the phase of a dep of the list). When it fails, the phase of each draft is dropped, as today.
+   A set where two DIFFERENT names have the same number is still dropped; the merge does not join different names.
+3. The step never changes another field of a draft, and it never returns an error.
+4. Docs: the sentence on the phase in `.agent/system/FEATURE-MATRIX.md` (the row of the web chat API) and in `.agent/system/side-chat-navigator.md` says that drafts with the same phase name are one phase and that the numbers have no gap.
+5. Tests in `internal/comms/pilot_drafts_block_test.go`, table-driven, with these cases at least; the test of the first case has the name TestDraftsBlock_PhaseSameNameIsOnePhase:
+   - The live case: d1 {1, Library}, d2 {2, Library} with dep d1, d3 {3, Command} with deps d1 and d2, d4 {4, Docs} with dep d3 gives d1 and d2 the phase {1, Library}, d3 {2, Command}, d4 {3, Docs}.
+   - Names that differ only in letter case or in space ("Library", " library ", "LIBRARY") are one phase; the kept name is the one of the lowest number.
+   - A set that is already correct (numbers 1, 1, 2) does not change.
+   - Numbers with a gap (1, 3, 7 with three names) become 1, 2, 3.
+   - The same name on both sides of a different phase where the merge breaks the order (d1 {1, A}, d2 {2, B} with dep d1, d3 {3, A} with dep d2) drops the phase of each draft.
+   - Two different names with one number drop all (as today).
+   - One draft with no phase drops all, and no merge runs (as today).
+   - In each case the id, title, body, labels and deps of each draft are as in the reply.
+6. The existing tests of the phases in the packages internal/comms and internal/adapters/web pass; change an expected value only where this issue changes the rule, and name each such change in the PR body.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/comms/ ./internal/adapters/web/ -run 'Draft|CreateTickets|Messenger'` passes; paste the output into the PR body.
+- [ ] Remove the merge step -> the test TestDraftsBlock_PhaseSameNameIsOnePhase fails
+- [ ] Join two different names that share a number -> the case of two names with one number fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the JSON names or of the goal. A phase rule that changes the kind or the shippable verdict. A retry of the drafting turn. A merge of names that are only similar (a spelling difference, a synonym). The console repository.
+
+## Refs
+
+- Navigator TASK-681 in this repo
+
+---
+
 ## Out of Scope
 
 - The console side: the read of the two fields and the fallback.
@@ -157,8 +217,8 @@ go test -race -count=1 ./internal/comms/ ./internal/adapters/web/ -run 'Draft|Cr
 ## Done
 
 - [x] The leg G1 is merged and reviewed
-- [ ] A release holds it and the box runs it
-- [ ] The console session has the release number
+- [x] A release holds it and the box runs it
+- [x] The console session has the release number
 
 ---
 
