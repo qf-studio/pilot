@@ -321,14 +321,18 @@ Starts a Model Context Protocol server on stdin and stdout and serves until the 
 | Flag | Description |
 |------|-------------|
 | `--url` | Address of the daemon gateway, for example `http://127.0.0.1:9090` (default: `$PILOT_MCP_URL`, else the gateway of the config) |
+| `--tunnel-command` | A command that forwards a local port to a remote daemon, with the placeholder `{port}` for the local port (default: `$PILOT_MCP_TUNNEL_COMMAND`). The command picks a free local port, starts the tunnel, waits until the daemon answers and stops the tunnel when it ends: one tunnel for each client. Not together with `--url` or `PILOT_MCP_URL` |
+| `--tunnel-timeout` | How long to wait until the daemon answers through the tunnel (default `30s`) |
+| `--tunnel-remote-check` | The route that the wait for the tunnel calls; any HTTP answer counts (default `/api/v1/status`) |
 
-No flag takes a token.
+No flag takes a token. With `--tunnel-command` the address is `http://127.0.0.1:` and the chosen port, the config file is not read, and the token is `PILOT_MCP_TOKEN` or none. The output of the tunnel goes to stderr, each line with the prefix `tunnel: `.
 
 ### Environment
 
 | Variable | Description |
 |----------|-------------|
 | `PILOT_MCP_URL` | Address of the daemon gateway when `--url` is not given |
+| `PILOT_MCP_TUNNEL_COMMAND` | The tunnel command when `--tunnel-command` is not given |
 | `PILOT_MCP_TOKEN` | Bearer token for the daemon. Without it, the token of the config is used only when the address is the gateway of the config |
 
 ### Examples
@@ -337,7 +341,10 @@ No flag takes a token.
 # Add the server for the daemon on this machine to Claude Code
 claude mcp add pilot -- pilot mcp
 
-# A remote daemon behind a port forward to local port 9090
+# A remote daemon through a tunnel that pilot mcp opens and stops (HOST is a placeholder)
+claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
+
+# A remote daemon behind a port forward to local port 9090 that you open by hand
 claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://127.0.0.1:9090
 ```
 

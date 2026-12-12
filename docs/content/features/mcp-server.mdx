@@ -45,7 +45,63 @@ When the client cannot find `pilot` on its `PATH`, give the full path of the bin
 
 ## A Daemon on a Remote Host
 
-The gateway of the daemon listens on loopback (`127.0.0.1` by default), so it is not reachable from another machine. Forward its gateway port to your machine and give the local address with `--url`. In the examples below, `HOST`, `INSTANCE_ID` and `REGION` are placeholders, and `9090` stands for the gateway port of the config of the remote daemon (`gateway.port`).
+The gateway of the daemon listens on loopback (`127.0.0.1` by default), so it is not reachable from another machine. There are two ways to reach it. In the examples below, `HOST`, `INSTANCE_ID` and `REGION` are placeholders, and `9090` stands for the gateway port of the config of the remote daemon (`gateway.port`).
+
+### 1. The Tunnel Command (Recommended)
+
+Give `pilot mcp` the command of the port forward with `--tunnel-command` (or the environment value `PILOT_MCP_TUNNEL_COMMAND`), with the placeholder `{port}` where the local port goes. The server then owns the tunnel:
+
+1. It picks a free local port and replaces each `{port}` with it.
+2. It starts the command with the shell of the system (`sh -c` on Linux and macOS), in a process group of its own, with an empty stdin.
+3. It calls `--tunnel-remote-check` (default `/api/v1/status`) on the local port each 500 ms until the daemon answers with any HTTP status, for at most `--tunnel-timeout` (default `30s`).
+4. It serves, and stops the tunnel (the whole process group) when it ends: when the client closes the stream, on a signal or on an error.
+
+Each MCP client starts its own server, so each client has its own tunnel on its own port; two clients do not share or break a tunnel. You do not open anything by hand before the client starts.
+
+An SSH local forward:
+
+```bash
+claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- \
+  pilot mcp --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
+```
+
+An AWS SSM port forward session:
+
+```bash
+claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- \
+  pilot mcp --tunnel-command 'aws ssm start-session --target INSTANCE_ID --region REGION --document-name AWS-StartPortForwardingSession --parameters portNumber=9090,localPortNumber={port}'
+```
+
+The same as a client entry:
+
+```json
+{
+  "mcpServers": {
+    "pilot": {
+      "command": "pilot",
+      "args": ["mcp", "--tunnel-command", "ssh -N -L {port}:127.0.0.1:9090 HOST"],
+      "env": {
+        "PILOT_MCP_TOKEN": "your-token"
+      }
+    }
+  }
+}
+```
+
+Rules of the tunnel command:
+
+- **Not together with an address.** `--tunnel-command` with `--url` or `PILOT_MCP_URL` is the error `use --url or --tunnel-command, not both`.
+- **The placeholder is required.** A text without `{port}` is the error `the tunnel command needs the placeholder {port}`.
+- **The token rule of an address from the flag.** The address is `http://127.0.0.1:` and the chosen port, the config file is not read, and the token is `PILOT_MCP_TOKEN` or none. The check of step 3 sends no token.
+- **Output on stderr.** The output of the tunnel goes to the stderr of the server, each line with the prefix `tunnel: `; stdout carries only protocol messages.
+- **No restart.** When the tunnel ends while the server runs, the server writes `tunnel: the tunnel command ended` to stderr and keeps its stream open; each later tool call answers `daemon not reachable at ADDRESS`. Restart the server in the client.
+- **Errors at the start.** With no answer in time the server ends with `no answer from the daemon through the tunnel after DURATION`; a tunnel that ends before the daemon answered gives `the tunnel command ended with STATUS before the daemon answered`.
+
+On Windows the command runs in `cmd.exe`, and the stop ends the tunnel process only (no process group).
+
+### 2. A Port Forward That You Open
+
+Forward the gateway port to your machine yourself and give the local address with `--url`.
 
 An SSH local forward:
 
@@ -70,7 +126,7 @@ claude mcp add pilot -- pilot mcp --url http://127.0.0.1:9090
 ```
 
 <Callout type="warning">
-The tunnel must be open before the client starts the server. The server does not open or watch a tunnel: with no tunnel, each tool answers that the daemon is not reachable.
+With `--url` the tunnel must be open before the client starts the server. The server does not open or watch that tunnel: with no tunnel, each tool answers that the daemon is not reachable. The tunnel command of the first way has no such step.
 </Callout>
 
 ## Address and Token
@@ -82,13 +138,14 @@ The command takes the first address and the first token it finds, in this order:
 | Address | 1. the flag `--url` |
 | | 2. the environment value `PILOT_MCP_URL` |
 | | 3. the gateway of the config (`http://` + `gateway.host` + `:` + `gateway.port`) |
+| | With a tunnel command (`--tunnel-command` or `PILOT_MCP_TUNNEL_COMMAND`): `http://127.0.0.1:` and the port of the tunnel, never together with 1 or 2 |
 | Token | 1. the environment value `PILOT_MCP_TOKEN` |
 | | 2. the token of the config (`auth.token`, only with `auth.type: api-token`) |
 | | 3. none |
 
 The address is an `http` or `https` URL with a host. It must hold no user, no query and no fragment: the command refuses such an address and asks for the token in `PILOT_MCP_TOKEN`.
 
-**The token rule:** the token of the config goes only to the gateway of the config. A token belongs to one daemon, and an address from `--url` or `PILOT_MCP_URL` may be another daemon (a port forward to a remote host, a typo). With such an address the token is `PILOT_MCP_TOKEN` or none, and the command does not read the config file. No flag takes a token: a flag value shows in the process list.
+**The token rule:** the token of the config goes only to the gateway of the config. A token belongs to one daemon, and an address from `--url`, `PILOT_MCP_URL` or a tunnel command may be another daemon (a port forward to a remote host, a typo). With such an address the token is `PILOT_MCP_TOKEN` or none, and the command does not read the config file. No flag takes a token: a flag value shows in the process list.
 
 The token is sent only as the header `Authorization: Bearer` of each call. The gateway checks it when the config of the daemon has the auth type `api-token` with a token; with the auth type `claude-code` (the default) the gateway asks for no token.
 

@@ -31,14 +31,17 @@ const (
 // errMcpInAgentRun refuses pilot mcp inside an agent run of Pilot.
 var errMcpInAgentRun = errors.New("pilot mcp does not run inside a Pilot agent run")
 
-// mcpTarget is the daemon that pilot mcp calls.
+// mcpTarget is the daemon that pilot mcp calls. With a tunnel the address
+// is set when the tunnel starts.
 type mcpTarget struct {
 	baseURL string
 	token   string
+	tunnel  mcpTunnelConfig
 }
 
 func newMcpCmd() *cobra.Command {
 	var flagURL string
+	var flagTunnel mcpTunnelConfig
 
 	cmd := &cobra.Command{
 		Use:   "mcp",
@@ -53,8 +56,22 @@ The daemon address is --url, else PILOT_MCP_URL, else the gateway of the config.
 The token is PILOT_MCP_TOKEN, else the api-token of the config's auth block;
 the token of the config goes only to the gateway of the config, so with --url
 or PILOT_MCP_URL the token is PILOT_MCP_TOKEN or none.
-For a daemon on a remote host, forward its gateway port to this machine and
-give the local address.
+
+For a daemon on a remote host, give --tunnel-command (else
+PILOT_MCP_TUNNEL_COMMAND): a command that forwards a local port to the gateway
+port of the daemon, with the placeholder {port} for the local port. The command
+picks a free local port, starts the tunnel, waits until the daemon answers on
+--tunnel-remote-check (up to --tunnel-timeout), serves, and stops the tunnel
+when it ends: one tunnel for each client. The address is then
+http://127.0.0.1:{port}, the config file is not read, and the token is
+PILOT_MCP_TOKEN or none. The output of the tunnel goes to stderr, each line
+with the prefix "tunnel: ". --tunnel-command and an address (--url or
+PILOT_MCP_URL) together are an error. Without a tunnel command, forward the
+port by hand and give the local address with --url.
+
+Examples of a tunnel command (9090 is the gateway port of the remote daemon):
+  pilot mcp --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST'
+  pilot mcp --tunnel-command 'aws ssm start-session --target INSTANCE_ID --document-name AWS-StartPortForwardingSession --parameters portNumber=9090,localPortNumber={port}'
 
 Example client entry:
   {"command": "pilot", "args": ["mcp", "--url", "http://127.0.0.1:9090"],
@@ -71,19 +88,33 @@ Example client entry:
 			_ = setReadGuardConfigFromFile(cfgFile)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, err := prepareMcp(flagURL, cfgFile, os.LookupEnv)
+			target, err := prepareMcp(flagURL, flagTunnel, cfgFile, os.LookupEnv)
 			if err != nil {
 				return err
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			// Only protocol messages go to stdout; every message of the
-			// command goes to stderr.
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "pilot mcp: serving read tools for the daemon at %s on stdin and stdout\n", target.baseURL)
+			// command and of the tunnel goes to stderr.
+			stderr := &mcpLockedWriter{w: cmd.ErrOrStderr()}
+			if target.tunnel.command != "" {
+				baseURL, stopTunnel, err := startMcpTunnel(ctx, target.tunnel, stderr)
+				if err != nil {
+					return err
+				}
+				// The deferred stop also runs after a signal (serveMcp
+				// returns when ctx ends) and after an error of serveMcp.
+				defer stopTunnel()
+				target.baseURL = baseURL
+			}
+			_, _ = fmt.Fprintf(stderr, "pilot mcp: serving read tools for the daemon at %s on stdin and stdout\n", target.baseURL)
 			return serveMcp(ctx, target, cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVar(&flagURL, "url", "", "address of the daemon gateway, for example http://127.0.0.1:9090 (default: $"+mcpURLEnv+", else the gateway of the config)")
+	cmd.Flags().StringVar(&flagTunnel.command, "tunnel-command", "", "command that forwards the local port {port} to a remote daemon; started on a free port and stopped at the end (default: $"+mcpTunnelCommandEnv+")")
+	cmd.Flags().DurationVar(&flagTunnel.timeout, "tunnel-timeout", mcpTunnelDefaultTimeout, "how long to wait until the daemon answers through the tunnel")
+	cmd.Flags().StringVar(&flagTunnel.checkPath, "tunnel-remote-check", mcpTunnelDefaultCheck, "route that the wait for the tunnel calls; any HTTP answer counts")
 	return cmd
 }
 
@@ -93,10 +124,21 @@ func mcpLogsToStderr() {
 	_ = logging.Init(&logging.Config{Level: "warn", Format: "text", Output: "stderr"})
 }
 
-// prepareMcp refuses an agent run and resolves the daemon to call.
-func prepareMcp(flagURL, cfgPath string, lookupEnv func(string) (string, bool)) (mcpTarget, error) {
+// prepareMcp refuses an agent run and resolves the daemon to call. The
+// refusal comes before each tunnel step. With a tunnel command the token
+// follows the rule of an address from the flag: PILOT_MCP_TOKEN or none, and
+// the config file is not read.
+func prepareMcp(flagURL string, flagTunnel mcpTunnelConfig, cfgPath string, lookupEnv func(string) (string, bool)) (mcpTarget, error) {
 	if _, ok := lookupEnv(mcpExecutorEnv); ok {
 		return mcpTarget{}, errMcpInAgentRun
+	}
+	tunnel, err := resolveMcpTunnel(flagURL, flagTunnel, lookupEnv)
+	if err != nil {
+		return mcpTarget{}, err
+	}
+	if tunnel.command != "" {
+		token, _ := lookupEnv(mcpTokenEnv)
+		return mcpTarget{token: strings.TrimSpace(token), tunnel: tunnel}, nil
 	}
 	return resolveMcpTarget(flagURL, cfgPath, lookupEnv)
 }

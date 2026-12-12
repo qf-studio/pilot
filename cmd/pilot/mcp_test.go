@@ -217,7 +217,7 @@ func TestMcpCmdRefusesAgentRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := prepareMcp("", filepath.Join(t.TempDir(), "absent.yaml"), mcpEnv(tt.env))
+			_, err := prepareMcp("", mcpTunnelConfig{}, filepath.Join(t.TempDir(), "absent.yaml"), mcpEnv(tt.env))
 			if !errors.Is(err, errMcpInAgentRun) {
 				t.Errorf("err = %v, want %v", err, errMcpInAgentRun)
 			}
