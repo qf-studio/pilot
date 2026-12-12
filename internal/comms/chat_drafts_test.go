@@ -17,6 +17,7 @@ type draftsMessenger struct {
 	webChatMessenger
 	phases []string
 	drafts [][]TicketDraft
+	goals  []string
 	order  []string
 }
 
@@ -26,8 +27,9 @@ func (m *draftsMessenger) SendProgress(ctx context.Context, c, r, taskID, phase 
 	return m.webChatMessenger.SendProgress(ctx, c, r, taskID, phase, p, detail)
 }
 
-func (m *draftsMessenger) SendDrafts(_ context.Context, _, _ string, d []TicketDraft) error {
+func (m *draftsMessenger) SendDrafts(_ context.Context, _, _, goal string, d []TicketDraft) error {
 	m.drafts = append(m.drafts, d)
+	m.goals = append(m.goals, goal)
 	m.order = append(m.order, "drafts")
 	return nil
 }
@@ -210,5 +212,68 @@ func TestCreateTickets_MessengerWithoutDraftsSenderGetsText(t *testing.T) {
 	createTickets(h, "c1", "report")
 	if len(msgr.messages) == 0 || !strings.Contains(msgr.messages[0], "d1 [ticket]") || !strings.Contains(msgr.messages[0], "d2 [epic]") {
 		t.Errorf("messages = %q, want a text listing of both drafts", msgr.messages)
+	}
+}
+
+// phasedDraftsReply is the mapping form with a goal and a phase on each draft;
+// phase1 and phase2 are the phase lines of d1 and d2 (see yamlPhase).
+func phasedDraftsReply(phase1, phase2 string) string {
+	return "Two tickets.\n\n```pilot-drafts\n" +
+		"goal: \"Validate widget input end to end.\"\n" +
+		"drafts:\n" +
+		"  - id: d1\n    title: \"fix(x): validate widget input\"\n    deps: []\n" + phase1 + "    body: |\n" +
+		"      ## Context\n" +
+		"      The widget in `internal/x/widget.go:10` never validates its input, which lets bad config through.\n" +
+		"      ## Acceptance\n" +
+		"      - [ ] `go test ./internal/x/ -run TestWidget` passes; paste the output into the PR body.\n" +
+		"      ## Implementation\n      Validate it.\n      ## Refs\n      - report\n" +
+		"  - id: d2\n    title: \"test(x): cover widget validation\"\n    deps: [d1]\n" + phase2 + "    body: |\n" +
+		"      ## Context\n" +
+		"      The widget in `internal/x/widget.go:10` has no test for its input validation.\n" +
+		"      ## Acceptance\n" +
+		"      - [ ] `go test ./internal/x/ -run TestWidgetValidation` passes; paste the output into the PR body.\n" +
+		"      ## Implementation\n      Cover it.\n      ## Refs\n      - report\n" +
+		"```"
+}
+
+func yamlPhase(n int, name string) string {
+	return fmt.Sprintf("    phase:\n      number: %d\n      name: %q\n", n, name)
+}
+
+func TestCreateTickets_GoalAndPhasesReachTheSender(t *testing.T) {
+	out := phasedDraftsReply(yamlPhase(1, "Validate"), yamlPhase(2, "Cover"))
+	h, msgr := newDraftsChat(t, &webChatBackend{outputs: []string{out}}, 0, nil, nil)
+	createTickets(h, "c1", "report")
+
+	if len(msgr.drafts) != 1 || len(msgr.drafts[0]) != 2 {
+		t.Fatalf("drafts events = %+v, want one event with two drafts", msgr.drafts)
+	}
+	if len(msgr.goals) != 1 || msgr.goals[0] != "Validate widget input end to end." {
+		t.Errorf("goals = %q, want the goal of the reply", msgr.goals)
+	}
+	want := []DraftPhase{{Number: 1, Name: "Validate"}, {Number: 2, Name: "Cover"}}
+	for i, d := range msgr.drafts[0] {
+		if d.Phase == nil || *d.Phase != want[i] {
+			t.Errorf("draft %s phase = %+v, want %+v", d.ID, d.Phase, want[i])
+		}
+	}
+}
+
+func TestCreateTickets_BadPhasesKeepKindAndShippable(t *testing.T) {
+	// d2 depends on d1 but sits in an earlier phase: the phases are dropped.
+	out := phasedDraftsReply(yamlPhase(2, "Validate"), yamlPhase(1, "Cover"))
+	h, msgr := newDraftsChat(t, &webChatBackend{outputs: []string{out}}, 0, nil, nil)
+	createTickets(h, "c1", "report")
+
+	if len(msgr.drafts) != 1 || len(msgr.drafts[0]) != 2 {
+		t.Fatalf("drafts events = %+v, want one event with two drafts", msgr.drafts)
+	}
+	for _, d := range msgr.drafts[0] {
+		if d.Kind != DraftKindTicket || !d.Shippable.OK || len(d.Shippable.Reasons) != 0 {
+			t.Errorf("draft %s = kind %q shippable %+v, want a shippable ticket with no reasons", d.ID, d.Kind, d.Shippable)
+		}
+		if d.Phase != nil {
+			t.Errorf("draft %s phase = %+v, want nil", d.ID, d.Phase)
+		}
 	}
 }

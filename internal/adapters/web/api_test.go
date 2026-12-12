@@ -428,12 +428,60 @@ func TestAPI_Dispatch_CreateTicketsValidation(t *testing.T) {
 func TestMessenger_SendDraftsAppendsOneDraftsEvent(t *testing.T) {
 	m := NewMessenger()
 	d := comms.TicketDraft{ID: "d1", Title: "fix(x): y", Labels: []string{}, Deps: []string{}, Kind: comms.DraftKindEpic}
-	if err := m.SendDrafts(context.Background(), "web:c1", "", []comms.TicketDraft{d}); err != nil {
+	if err := m.SendDrafts(context.Background(), "web:c1", "", "", []comms.TicketDraft{d}); err != nil {
 		t.Fatal(err)
 	}
 	events, _ := m.Events("web:c1", 0)
 	if len(events) != 1 || events[0].Type != EventDrafts || len(events[0].Drafts) != 1 || events[0].Drafts[0].ID != "d1" {
 		t.Fatalf("events = %+v, want one drafts event", events)
+	}
+}
+
+func TestMessenger_SendDraftsGoalAndPhaseJSON(t *testing.T) {
+	tests := []struct {
+		name    string
+		goal    string
+		phase   *comms.DraftPhase
+		want    []string
+		notWant []string
+	}{
+		{
+			name:  "goal and phases",
+			goal:  "Ship the widget.",
+			phase: &comms.DraftPhase{Number: 2, Name: "Build"},
+			want:  []string{`"goal":"Ship the widget."`, `"phase":{"number":2,"name":"Build"}`},
+		},
+		{
+			name:    "empty goal and nil phases",
+			notWant: []string{`"goal"`, `"phase"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMessenger()
+			d := comms.TicketDraft{ID: "d1", Title: "fix(x): y", Labels: []string{}, Deps: []string{}, Kind: comms.DraftKindTicket, Phase: tt.phase}
+			if err := m.SendDrafts(context.Background(), "web:c1", "", tt.goal, []comms.TicketDraft{d}); err != nil {
+				t.Fatal(err)
+			}
+			events, _ := m.Events("web:c1", 0)
+			if len(events) != 1 {
+				t.Fatalf("events = %+v, want one drafts event", events)
+			}
+			raw, err := json.Marshal(events[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(string(raw), w) {
+					t.Errorf("JSON = %s, want %s", raw, w)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(string(raw), w) {
+					t.Errorf("JSON = %s, want no %s", raw, w)
+				}
+			}
+		})
 	}
 }
 

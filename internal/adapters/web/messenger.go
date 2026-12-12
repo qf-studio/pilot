@@ -66,6 +66,8 @@ type Event struct {
 	MessageRef string    `json:"messageRef,omitempty"`
 	// Drafts carries the tickets drafted from a research report (type "drafts").
 	Drafts []comms.TicketDraft `json:"drafts,omitempty"`
+	// Goal is the advisory aim of the drafts, set only on a drafts event.
+	Goal string `json:"goal,omitempty"`
 	// DurationMs is set on a subagent event in phase "done". The context
 	// counts are set on every context event. All four are pointers so a real
 	// 0 serializes: the UI shows a dash for a missing field.
@@ -223,13 +225,14 @@ func (m *WebMessenger) SendResult(_ context.Context, contextID, _threadID, taskI
 	return nil
 }
 
-// SendDrafts appends one drafts event carrying every drafted ticket with its
-// kind and shippable verdict. It satisfies comms.DraftsSender.
-func (m *WebMessenger) SendDrafts(_ context.Context, contextID, _threadID string, drafts []comms.TicketDraft) error {
+// SendDrafts appends one drafts event carrying the goal and every drafted
+// ticket with its kind, shippable verdict and phase. It satisfies
+// comms.DraftsSender.
+func (m *WebMessenger) SendDrafts(_ context.Context, contextID, _threadID, goal string, drafts []comms.TicketDraft) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pruneLocked()
-	m.appendLocked(contextID, Event{Type: EventDrafts, Drafts: drafts})
+	m.appendLocked(contextID, Event{Type: EventDrafts, Drafts: drafts, Goal: goal})
 	return nil
 }
 

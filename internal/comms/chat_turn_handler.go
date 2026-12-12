@@ -179,30 +179,37 @@ const MaxDraftReportBytes = 64 * 1024
 // follows it. Body rules mirror .agent/sops/onboarding/new-project-issue-authoring.md.
 const ticketDraftingPrompt = `You are drafting GitHub issues from the research report below. This is read-only: do not edit files and do not file anything. Use the read-only tools to check every file and symbol you cite against the checkout.
 
-Reply with a short note, then ONE fenced block named pilot-drafts holding a YAML list of drafts. Each draft has the keys id, title, labels, body and deps:
+Reply with a short note, then ONE fenced block named pilot-drafts holding a YAML mapping with the keys goal and drafts. drafts is a list; each draft has the keys id, title, labels, body, deps and phase:
 
+- goal: one sentence that says what the full set of drafts achieves
 - id: a short unique slug (for example d1, d2).
 - title: a conventional-commit title, type(scope): description.
 - labels: a list of label names (may be empty).
 - body: a literal block with exactly these H2 sections, in order: "## Context", "## Acceptance", "## Implementation", "## Refs". Cite evidence as file:line inside backticks. Only backtick paths that exist in the checkout; write other paths as plain text. Under "## Acceptance" write checkbox bullets; at least one must be a backticked command from go, make, npm, npx, bun, bunx, pnpm, yarn, pytest or cargo followed by "passes; paste the output into the PR body" (one command span per bullet, no shell operators), or a mutation pin of the form "<change> -> <TestName> fails".
 - deps: a list of ids of OTHER drafts in this block that must land first (ids only, never issue numbers).
+- phase: number and name of the step of the plan that the draft belongs to; number starts at 1; drafts that can run at the same time share a phase; a draft is never in a phase before a phase of one of its deps; give a phase to each draft or to no draft
 
 One draft is one PR-sized change. If part of the report is bigger than that, still emit it as one draft; do not split it further.
 
 ` + "```pilot-drafts" + `
-- id: d1
-  title: "feat(scope): add the thing"
-  labels: [enhancement]
-  deps: []
-  body: |
-    ## Context
-    ...
-    ## Acceptance
-    - [ ] ` + "`go test ./internal/x/`" + ` passes; paste the output into the PR body.
-    ## Implementation
-    ...
-    ## Refs
-    ...
+goal: "Make the thing work end to end."
+drafts:
+  - id: d1
+    title: "feat(scope): add the thing"
+    labels: [enhancement]
+    deps: []
+    phase:
+      number: 1
+      name: "Foundation"
+    body: |
+      ## Context
+      ...
+      ## Acceptance
+      - [ ] ` + "`go test ./internal/x/`" + ` passes; paste the output into the PR body.
+      ## Implementation
+      ...
+      ## Refs
+      ...
 ` + "```" + `
 
 The report:
@@ -240,7 +247,7 @@ func (h *Handler) handleCreateTickets(ctx context.Context, contextID, threadID, 
 		return
 	}
 
-	reply, drafts, found, blockErr := extractPilotDraftsBlock(result.Text)
+	reply, drafts, goal, found, blockErr := extractPilotDraftsBlock(result.Text)
 	switch {
 	case !found:
 		send("Ticket drafting failed: the reply had no pilot-drafts block.")
@@ -252,7 +259,7 @@ func (h *Handler) handleCreateTickets(ctx context.Context, contextID, threadID, 
 	checkDrafts(drafts, projectPath)
 
 	if ds, ok := h.messenger.(DraftsSender); ok {
-		_ = ds.SendDrafts(ctx, contextID, threadID, drafts)
+		_ = ds.SendDrafts(ctx, contextID, threadID, goal, drafts)
 	} else {
 		var b strings.Builder
 		for _, d := range drafts {
