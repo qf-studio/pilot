@@ -220,7 +220,7 @@ Reply with a short note, then ONE fenced block named pilot-drafts holding a YAML
 - labels: a list of label names (may be empty).
 - body: a literal block with exactly these H2 sections, in order: "## Context", "## Acceptance", "## Implementation", "## Refs". Cite evidence as file:line inside backticks. Only backtick paths that exist in the checkout; write other paths as plain text. Under "## Acceptance" write checkbox bullets; at least one must be a backticked command from go, make, npm, npx, bun, bunx, pnpm, yarn, pytest or cargo followed by "passes; paste the output into the PR body" (one command span per bullet, no shell operators), or a mutation pin of the form "<change> -> <TestName> fails".
 - deps: a list of ids of OTHER drafts in this block that must land first (ids only, never issue numbers).
-- phase: number and name of the step of the plan that the draft belongs to; number starts at 1; drafts that can run at the same time share a phase; a draft is never in a phase before a phase of one of its deps; give a phase to each draft or to no draft
+- phase: number and name of the group of drafts that the draft belongs to. A phase is a named group of drafts, one step of the plan; the drafts of one phase can need each other. number is the order of the groups and starts at 1; one name has one number and one number has one name. No draft is in a group before the group of one of its deps. Use the phases that the report or the person names, else a small number of groups; do not make one phase for each draft or for each dependency level. Give a phase to each draft or to no draft.
 
 One draft is one PR-sized change. If part of the report is bigger than that, still emit it as one draft; do not split it further.
 
@@ -239,6 +239,22 @@ drafts:
       ...
       ## Acceptance
       - [ ] ` + "`go test ./internal/x/`" + ` passes; paste the output into the PR body.
+      ## Implementation
+      ...
+      ## Refs
+      ...
+  - id: d2
+    title: "feat(scope): use the thing"
+    labels: [enhancement]
+    deps: [d1]
+    phase:
+      number: 1
+      name: "Foundation"
+    body: |
+      ## Context
+      ...
+      ## Acceptance
+      - [ ] ` + "`go test ./internal/y/`" + ` passes; paste the output into the PR body.
       ## Implementation
       ...
       ## Refs

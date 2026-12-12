@@ -193,6 +193,128 @@ func TestDraftsBlock_PhaseKept(t *testing.T) {
 	}
 }
 
+// checkDraftFieldsUnchanged fails when a field of a draft other than its
+// phase differs from the reply built by phasedListReply.
+func checkDraftFieldsUnchanged(t *testing.T, drafts []TicketDraft, src []phaseDraft) {
+	t.Helper()
+	for i, d := range drafts {
+		s := src[i]
+		wantDeps := trimmedStrings(strings.Split(s.deps, ","))
+		if d.ID != s.id || d.Title != "fix(x): "+s.id || d.Body != "## Context\nbody of "+s.id ||
+			!reflect.DeepEqual(d.Labels, []string{"bug"}) || !reflect.DeepEqual(d.Deps, wantDeps) {
+			t.Errorf("draft %d = %+v, want the fields of the reply unchanged", i, d)
+		}
+	}
+}
+
+func TestDraftsBlock_PhaseSameNameIsOnePhase(t *testing.T) {
+	tests := []struct {
+		name   string
+		drafts []phaseDraft
+		want   []DraftPhase // nil: the phase of each draft is dropped
+	}{
+		{
+			"live case: one number for each dependency level",
+			[]phaseDraft{
+				{"d1", "", `{number: 1, name: "Library"}`},
+				{"d2", "d1", `{number: 2, name: "Library"}`},
+				{"d3", "d1, d2", `{number: 3, name: "Command"}`},
+				{"d4", "d3", `{number: 4, name: "Docs"}`},
+			},
+			[]DraftPhase{{1, "Library"}, {1, "Library"}, {2, "Command"}, {3, "Docs"}},
+		},
+		{
+			"names that differ in letter case or space",
+			[]phaseDraft{
+				{"a", "", `{number: 2, name: " library "}`},
+				{"b", "", `{number: 1, name: "Library"}`},
+				{"c", "", `{number: 3, name: "LIBRARY"}`},
+				{"d", "a", `{number: 4, name: "Big   Command"}`},
+				{"e", "", `{number: 5, name: "big command"}`},
+			},
+			[]DraftPhase{{1, "Library"}, {1, "Library"}, {1, "Library"}, {2, "Big   Command"}, {2, "Big   Command"}},
+		},
+		{
+			"a correct set does not change",
+			[]phaseDraft{
+				{"a", "", `{number: 1, name: "Base"}`},
+				{"b", "a", `{number: 1, name: "Base"}`},
+				{"c", "b", `{number: 2, name: "Build"}`},
+			},
+			[]DraftPhase{{1, "Base"}, {1, "Base"}, {2, "Build"}},
+		},
+		{
+			"numbers with a gap",
+			[]phaseDraft{
+				{"a", "", `{number: 1, name: "Base"}`},
+				{"b", "a", `{number: 3, name: "Build"}`},
+				{"c", "b", `{number: 7, name: "Ship"}`},
+			},
+			[]DraftPhase{{1, "Base"}, {2, "Build"}, {3, "Ship"}},
+		},
+		{
+			"the merge breaks the order",
+			[]phaseDraft{
+				{"d1", "", `{number: 1, name: "A"}`},
+				{"d2", "d1", `{number: 2, name: "B"}`},
+				{"d3", "d2", `{number: 3, name: "A"}`},
+			},
+			nil,
+		},
+		{
+			"two names with one number",
+			[]phaseDraft{
+				{"a", "", `{number: 1, name: "Base"}`},
+				{"b", "a", `{number: 2, name: "Build"}`},
+				{"c", "a", `{number: 2, name: "Ship"}`},
+			},
+			nil,
+		},
+		{
+			"one draft with no phase",
+			[]phaseDraft{
+				{"a", "", `{number: 1, name: "Base"}`},
+				{"b", "", `{number: 2, name: "base"}`},
+				{"c", "", ""},
+			},
+			nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, drafts, _, found, err := extractPilotDraftsBlock(phasedListReply(tt.drafts...))
+			if !found || err != nil || len(drafts) != len(tt.drafts) {
+				t.Fatalf("drafts=%+v found=%v err=%v", drafts, found, err)
+			}
+			for i, d := range drafts {
+				switch {
+				case tt.want == nil && d.Phase != nil:
+					t.Errorf("draft %s phase = %+v, want nil", d.ID, d.Phase)
+				case tt.want != nil && (d.Phase == nil || *d.Phase != tt.want[i]):
+					t.Errorf("draft %s phase = %+v, want %+v", d.ID, d.Phase, tt.want[i])
+				}
+			}
+			checkDraftFieldsUnchanged(t, drafts, tt.drafts)
+		})
+	}
+}
+
+func TestTicketDraftingPrompt_ExampleIsOnePhase(t *testing.T) {
+	_, drafts, _, found, err := extractPilotDraftsBlock(ticketDraftingPrompt)
+	if !found || err != nil || len(drafts) != 2 {
+		t.Fatalf("drafts=%+v found=%v err=%v", drafts, found, err)
+	}
+	want := DraftPhase{1, "Foundation"}
+	for _, d := range drafts {
+		if d.Phase == nil || *d.Phase != want {
+			t.Errorf("draft %s phase = %+v, want %+v", d.ID, d.Phase, want)
+		}
+	}
+	if !reflect.DeepEqual(drafts[1].Deps, []string{drafts[0].ID}) {
+		t.Errorf("second draft deps = %v, want the first draft", drafts[1].Deps)
+	}
+}
+
 func TestDraftsBlock_PhaseDropsAll(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -230,17 +352,12 @@ func TestDraftsBlock_PhaseDropsAll(t *testing.T) {
 			if !found || err != nil || len(drafts) != len(tt.drafts) {
 				t.Fatalf("drafts=%+v found=%v err=%v", drafts, found, err)
 			}
-			for i, d := range drafts {
-				src := tt.drafts[i]
+			for _, d := range drafts {
 				if d.Phase != nil {
 					t.Errorf("draft %s phase = %+v, want nil", d.ID, d.Phase)
 				}
-				wantDeps := trimmedStrings(strings.Split(src.deps, ","))
-				if d.ID != src.id || d.Title != "fix(x): "+src.id || d.Body != "## Context\nbody of "+src.id ||
-					!reflect.DeepEqual(d.Labels, []string{"bug"}) || !reflect.DeepEqual(d.Deps, wantDeps) {
-					t.Errorf("draft %d = %+v, want the fields of the reply unchanged", i, d)
-				}
 			}
+			checkDraftFieldsUnchanged(t, drafts, tt.drafts)
 		})
 	}
 }
