@@ -348,6 +348,47 @@ claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --tunnel-comm
 claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://127.0.0.1:9090
 ```
 
+## pilot mcp install
+
+Add the Pilot MCP server to an MCP client: print the client entry, or give it to Claude Code with `claude mcp add`.
+
+```bash
+pilot mcp install [flags]
+```
+
+The command builds the entry of `pilot mcp` and prints it on stdout in two forms: one line with the `claude mcp add` command, each argument quoted for a POSIX shell, and a JSON object with the keys `command`, `args` and (only with `--token-env`) `env` for other clients (Claude desktop, Cursor). The command of the entry is the absolute path of the running binary, so a client with another `PATH` finds it.
+
+Without `--dry-run` it then runs `claude mcp add --scope SCOPE NAME -- BINARY ARGS`, after the question `Add the server NAME to Claude Code (scope SCOPE)? [y/N]` (only `y` or `yes` goes on) or with `--yes`. It prints the entry only, and runs nothing, when `claude` is not on the `PATH` or when stdin is not a terminal and `--yes` is absent. Pilot writes no config file of a client itself. The command refuses to run inside an agent run of Pilot (`PILOT_EXECUTOR` set).
+
+The entry never holds a token value. With `--token-env` the entry names `PILOT_MCP_TOKEN` with the placeholder `SET_ME`, and the command does not run `claude mcp add`: it prints the entry and ends with the error `set the token in the client entry by hand: PILOT_MCP_TOKEN`. Add the entry by hand with the real token value.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--url` | The entry gets `mcp --url ADDRESS`: a daemon at this address (an `http` or `https` address with no user, query or fragment) |
+| `--tunnel-command` | The entry gets `mcp --tunnel-command TEXT`; the text must hold `{port}`. Not together with `--url` |
+| `--name` | Name of the server in the client (default `pilot`; letters, digits, `-` and `_`, 1 to 40 characters) |
+| `--scope` | Scope of `claude mcp add`: `local`, `user` or `project` (default `user`) |
+| `--token-env` | Name `PILOT_MCP_TOKEN` in the entry with the placeholder `SET_ME`; the value is set by hand |
+| `--dry-run` | Print the entry only, run nothing |
+| `--yes` | Run `claude mcp add` with no question |
+
+With neither `--url` nor `--tunnel-command`, the entry gets `mcp` only: a daemon on this machine, with the address and the token from the config when the server starts. When the global `--config` flag is given, the entry also gets `--config` with the absolute path of the file.
+
+### Examples
+
+```bash
+# A daemon on this machine
+pilot mcp install
+
+# A daemon at an address (a port forward that you open by hand); print only
+pilot mcp install --url http://127.0.0.1:9090 --token-env --dry-run
+
+# A remote daemon through a tunnel that pilot mcp opens and stops (HOST is a placeholder)
+pilot mcp install --tunnel-command 'ssh -N -L {port}:127.0.0.1:9090 HOST' --yes
+```
+
 ---
 
 ### pilot status
