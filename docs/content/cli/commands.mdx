@@ -306,6 +306,41 @@ pilot logs GH-15
 pilot logs --json
 ```
 
+## pilot mcp
+
+Serve read tools for the running daemon to an MCP client on stdin and stdout.
+
+```bash
+pilot mcp [flags]
+```
+
+Starts a Model Context Protocol server on stdin and stdout and serves until the client closes the stream. Its tools read the state of a running daemon through the daemon API; no tool changes state, and the command opens no store, log file or project directory. An MCP client (Claude Code, Claude desktop, Cursor) starts the command; you do not run it by hand. The command refuses to start inside an agent run of Pilot (`PILOT_EXECUTOR` set). See [MCP Server](/features/mcp-server) for the set-up, the token rule and each tool.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--url` | Address of the daemon gateway, for example `http://127.0.0.1:9090` (default: `$PILOT_MCP_URL`, else the gateway of the config) |
+
+No flag takes a token.
+
+### Environment
+
+| Variable | Description |
+|----------|-------------|
+| `PILOT_MCP_URL` | Address of the daemon gateway when `--url` is not given |
+| `PILOT_MCP_TOKEN` | Bearer token for the daemon. Without it, the token of the config is used only when the address is the gateway of the config |
+
+### Examples
+
+```bash
+# Add the server for the daemon on this machine to Claude Code
+claude mcp add pilot -- pilot mcp
+
+# A remote daemon behind a port forward to local port 9090
+claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://127.0.0.1:9090
+```
+
 ---
 
 ### pilot status

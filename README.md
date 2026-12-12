@@ -187,6 +187,7 @@ You label issue "pilot"
 | **Linear/Jira/Asana** | Webhooks and task sync |
 | **Daily Briefs** | Scheduled reports via Slack/Email/Telegram |
 | **Alerting** | Task failures, cost thresholds, stuck detection |
+| **MCP Server** | Read tools for a running daemon in Claude Code, Cursor and other MCP clients ([docs](https://docs.pilotcloud.dev/features/mcp-server)) |
 
 ### Infrastructure
 
