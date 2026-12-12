@@ -26,9 +26,10 @@ type IncomingMessage struct {
 }
 
 // DraftsSender is implemented by messengers that can deliver a batch of
-// drafted tickets as one structured event (the web console).
+// drafted tickets as one structured event (the web console). goal is the
+// advisory one-sentence aim of the full set; it may be empty.
 type DraftsSender interface {
-	SendDrafts(ctx context.Context, contextID, threadID string, drafts []TicketDraft) error
+	SendDrafts(ctx context.Context, contextID, threadID, goal string, drafts []TicketDraft) error
 }
 
 // SubagentUpdate reports one sub-agent of a chat turn. TaskID is the Task/Agent
