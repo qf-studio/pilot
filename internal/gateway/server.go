@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/qf-studio/pilot/internal/adapters/linear"
+	"github.com/qf-studio/pilot/internal/alerts"
 	"github.com/qf-studio/pilot/internal/approval"
 	"github.com/qf-studio/pilot/internal/comms"
 	"github.com/qf-studio/pilot/internal/executor"
@@ -97,6 +98,14 @@ type BillingOverrideSource interface {
 	ClearBillingOverride(setBy string) error
 }
 
+// AlertReadSource exposes the active alerts and the in-memory history of
+// the last fired alerts to GET /api/v1/alerts (GH-7036). *alerts.Engine
+// implements it.
+type AlertReadSource interface {
+	ActiveAlerts() []alerts.ActiveAlertSnapshot
+	GetAlertHistory(limit int) []alerts.AlertHistory
+}
+
 // PollerUpSource exposes per-adapter poller up/down state for the
 // pilot_poller_up Prometheus gauge (GH-5588). An AdapterHealthSource that also
 // implements it is wired into the exporter automatically.
@@ -125,6 +134,7 @@ type Server struct {
 	liveness                 *livenessState
 	prometheusExporter       *PrometheusExporter
 	alertsSource             AlertMetricsSource
+	alertReadSource          AlertReadSource   // GH-7036: backs GET /api/v1/alerts; nil = alerts off (enabled: false)
 	evalSource               EvalMetricsSource // GH-4922: wired into prometheusExporter for pilot_eval_* gauges
 	chatSource               ChatMetricsSource // GH-5677: wired into prometheusExporter for pilot_chat_* counters
 	autopilotProvider        AutopilotProvider
@@ -290,6 +300,7 @@ func (s *Server) Start(ctx context.Context) error {
 	apiMux.HandleFunc("/api/v1/history", s.handleDashboardHistory)
 	apiMux.HandleFunc("/api/v1/logs", s.handleDashboardLogs)
 	apiMux.HandleFunc("/api/v1/daemon-log", s.handleDaemonLog) // GH-6998
+	apiMux.HandleFunc("/api/v1/alerts", s.handleAlerts)        // GH-7036
 	apiMux.HandleFunc("/api/v1/gitgraph", s.handleGitGraph)
 	apiMux.HandleFunc("/api/v1/gitgraph/projects", s.handleGitGraphProjects)
 	apiMux.HandleFunc("GET /api/v1/approvals", s.handleApprovals)
@@ -447,6 +458,15 @@ func (s *Server) SetAlertsMetricsSource(source AlertMetricsSource) {
 	if s.prometheusExporter != nil {
 		s.prometheusExporter.SetAlertsSource(source)
 	}
+}
+
+// SetAlertReadSource wires the alert engine into GET /api/v1/alerts
+// (GH-7036). Call it at both daemon construction sites when the engine is
+// not nil; without it the route answers enabled: false.
+func (s *Server) SetAlertReadSource(source AlertReadSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alertReadSource = source
 }
 
 // SetEvalMetricsSource wires an eval metrics source (typically the same
