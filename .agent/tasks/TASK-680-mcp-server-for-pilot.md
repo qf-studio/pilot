@@ -90,7 +90,7 @@
 - [ ] 7. HTTP `/mcp` on the gateway for a client that cannot start a command; the route does not exist with an empty token (needs 1)
 
 ### Phase 4: Control tools (a second task, after one week of use of phase 1)
-- [ ] 8. New API routes and tools: pause and resume of admission, start of the upgrade, retry of a ticket, the approval decision; a separate control token; one audit line for each call
+- [ ] 8. New API routes and tools: pause and resume of admission, start of the upgrade, retry of a ticket, the approval decision; a separate control token; one audit line for each call (the plan is TASK-683)
 
 ### Later (each a separate decision)
 - [ ] 9. A connector for a cloud client through the console (public HTTPS and OAuth in the console, not in the daemon)
