@@ -1,6 +1,6 @@
 # TASK-680: MCP server for Pilot — an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools
 
-**Status**: ✅ **12-12 20:03Z: the follow-up ticket is merged and reviewed, no defect (#7028, PR 7031). On main and not released yet: the tunnel command (#7016), `pilot mcp install` (#7017) and the three review points (#7028). Open: the next release, the proof of `pilot mcp install` on the founder's laptop, then the later steps of the route (the upgrade state in the state answer, alerts and budget tools, HTTP `/mcp`, control tools).** Before: 🚀 **12-12 19:22Z: one follow-up ticket dispatched with the founder's go (`pilot` + `no-decompose`): three review points of the MCP set-up ([#7028](https://github.com/qf-studio/pilot/issues/7028)).** Before: ✅ **12-12 16:05Z: the three set-up tickets are merged and reviewed: the public docs page (#7015, PR 7022, released in v2.339.0), the tunnel command of `pilot mcp` (#7016, PR 7024) and `pilot mcp install` (#7017, PR 7026); the last two wait for the next release. The review of PR 7026 found one minor defect (the printed claude command with `--token-env` has the option -e before the server name; proved with the real command). A follow-up leg with three review points is written and waits for the founder's go.** Before: 🚀 **12-12 14:43Z: the public docs page of the MCP server is merged and reviewed, no defect (#7015, PR 7022, merged 14:41Z): the page, a section in the CLI reference, one README line and a test that keeps the tool list of the page complete. The tunnel command (#7016) runs; `pilot mcp install` (#7017) is next.** Before: 🚀 **12-12 12:40Z: three tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`), in this order: the page of the MCP server on the public docs site ([#7015](https://github.com/qf-studio/pilot/issues/7015)); `pilot mcp` opens its own tunnel from a tunnel command ([#7016](https://github.com/qf-studio/pilot/issues/7016)); `pilot mcp install` adds the server to an MCP client ([#7017](https://github.com/qf-studio/pilot/issues/7017)).** The founder's laptop has the server in Claude Code since 12-12 (the release binary v2.338.1 and a local helper that opens the tunnel). Before: ✅ **12-11 15:11Z: release v2.338.1 (12-11 15:04Z) holds the two follow-up tickets, and the box runs it. The box proof of the scope is done with no operator step: the start script of the box already had `--dashboard-scope all` (polling mode did not use it before), and after the upgrade the queue route gives rows of three projects. Open: the later steps of the route (the upgrade state in the state answer, alerts and budget routes, the set-up command, HTTP `/mcp`, control tools).** Before: ✅ **12-11 13:10Z: the two follow-up tickets are merged and reviewed, no defect: the token of the config stays with the gateway of the config (#7003, PR 7006) and the start flag for the dashboard scope works in polling mode (#7004, PR 7007). Open: the release that holds them (the train of 12-11 15:00Z), the founder's go for the box start with `--dashboard-scope all`, then the later steps of the route.** Before: 🚀 **12-11 11:58Z: two follow-up tickets dispatched with the founder's go (`pilot` + `no-decompose`): the token of the config stays with the gateway of the config ([#7003](https://github.com/qf-studio/pilot/issues/7003)), and the start flag for the dashboard scope works in polling mode ([#7004](https://github.com/qf-studio/pilot/issues/7004)). The second ticket has a different shape than the question to the founder: the daemon has the flag `--dashboard-scope all` and a rule that a server with a project scope serves no other project, so the ticket brings the flag to polling mode and adds no query value.** Before: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
+**Status**: 📝 **12-13 14:10Z: the release v2.340.0 is tagged by hand with the founder's go (the tunnel command, `pilot mcp install`, the three review points). Four leg texts are written after a research of the code: M9 (the upgrade state in the state answer), M10 (alerts), M11 (budget, after M10) and M12 (HTTP `/mcp`, only with a gateway token). Open: the founder's go for the dispatch, the box upgrade, the proof of `pilot mcp install` on the founder's laptop.** Before: ✅ **12-12 20:03Z: the follow-up ticket is merged and reviewed, no defect (#7028, PR 7031). On main and not released yet: the tunnel command (#7016), `pilot mcp install` (#7017) and the three review points (#7028). Open: the next release, the proof of `pilot mcp install` on the founder's laptop, then the later steps of the route (the upgrade state in the state answer, alerts and budget tools, HTTP `/mcp`, control tools).** Before: 🚀 **12-12 19:22Z: one follow-up ticket dispatched with the founder's go (`pilot` + `no-decompose`): three review points of the MCP set-up ([#7028](https://github.com/qf-studio/pilot/issues/7028)).** Before: ✅ **12-12 16:05Z: the three set-up tickets are merged and reviewed: the public docs page (#7015, PR 7022, released in v2.339.0), the tunnel command of `pilot mcp` (#7016, PR 7024) and `pilot mcp install` (#7017, PR 7026); the last two wait for the next release. The review of PR 7026 found one minor defect (the printed claude command with `--token-env` has the option -e before the server name; proved with the real command). A follow-up leg with three review points is written and waits for the founder's go.** Before: 🚀 **12-12 14:43Z: the public docs page of the MCP server is merged and reviewed, no defect (#7015, PR 7022, merged 14:41Z): the page, a section in the CLI reference, one README line and a test that keeps the tool list of the page complete. The tunnel command (#7016) runs; `pilot mcp install` (#7017) is next.** Before: 🚀 **12-12 12:40Z: three tickets dispatched with the founder's go of 12-12 (`pilot` + `no-decompose`), in this order: the page of the MCP server on the public docs site ([#7015](https://github.com/qf-studio/pilot/issues/7015)); `pilot mcp` opens its own tunnel from a tunnel command ([#7016](https://github.com/qf-studio/pilot/issues/7016)); `pilot mcp install` adds the server to an MCP client ([#7017](https://github.com/qf-studio/pilot/issues/7017)).** The founder's laptop has the server in Claude Code since 12-12 (the release binary v2.338.1 and a local helper that opens the tunnel). Before: ✅ **12-11 15:11Z: release v2.338.1 (12-11 15:04Z) holds the two follow-up tickets, and the box runs it. The box proof of the scope is done with no operator step: the start script of the box already had `--dashboard-scope all` (polling mode did not use it before), and after the upgrade the queue route gives rows of three projects. Open: the later steps of the route (the upgrade state in the state answer, alerts and budget routes, the set-up command, HTTP `/mcp`, control tools).** Before: ✅ **12-11 13:10Z: the two follow-up tickets are merged and reviewed, no defect: the token of the config stays with the gateway of the config (#7003, PR 7006) and the start flag for the dashboard scope works in polling mode (#7004, PR 7007). Open: the release that holds them (the train of 12-11 15:00Z), the founder's go for the box start with `--dashboard-scope all`, then the later steps of the route.** Before: 🚀 **12-11 11:58Z: two follow-up tickets dispatched with the founder's go (`pilot` + `no-decompose`): the token of the config stays with the gateway of the config ([#7003](https://github.com/qf-studio/pilot/issues/7003)), and the start flag for the dashboard scope works in polling mode ([#7004](https://github.com/qf-studio/pilot/issues/7004)). The second ticket has a different shape than the question to the founder: the daemon has the flag `--dashboard-scope all` and a rule that a server with a project scope serves no other project, so the ticket brings the flag to polling mode and adds no query value.** Before: ✅ **12-11 11:24Z: the founder box proof is done. A laptop session read the box (v2.338.0) through an SSM port forward with `pilot mcp --url`: 16 tools, each with the read-only mark; state, queue, history, one ticket, autopilot and the daemon log by time, component and text. Found: the queue, history and ticket tools give only the project of the dashboard (a box with several projects shows one); a ticket of a different project answers 404 without the argument project. Open: two follow-up tickets wait for the founder (the token source; all projects in the queue and history), then the later steps of the route.** Before: ✅ **12-10 13:28Z: both tickets are merged and reviewed, no defect: the command `pilot mcp` (#6997, PR 6999) and the read route for the daemon log with the tool `pilot_daemon_log` (#6998, PR 7001). Open: the release that holds them, the founder box proof through a port forward, a follow-up on the token source (waits for the founder), the later steps of the route.** Before: 🚀 **12-10 12:31Z: the command `pilot mcp` with 15 read tools is merged and reviewed, no defect (#6997, PR 6999, merged 12:30Z). The read route for the daemon log (#6998) started at 12:31Z. One finding of the review comes from the ticket text: with `--url` and no `PILOT_MCP_TOKEN`, the command sends the token of the local config to the given address; a follow-up ticket waits for the founder's go.** Before: 🚀 **12-10 11:49Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the command `pilot mcp` with 15 read tools ([#6997](https://github.com/qf-studio/pilot/issues/6997)), the read route for the daemon log with its tool ([#6998](https://github.com/qf-studio/pilot/issues/6998), after the first).** Before: 📝 12-10: plan written with the founder's decisions.
 **Created**: 2026-12-10
 **Assignee**: Navigator session (research, plan), then Pilot
 
@@ -75,8 +75,9 @@
 
 ### Phase 2: The read gaps of the API
 - [x] 3. A new read route gives lines of the daemon log by time, level, component and ticket, with redaction on read, and a tool calls it (#6998, needs 1)
-- [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (leg text after a short research, needs 1)
-- [ ] 5. Read routes and tools for alerts and for budget windows (leg text after step 1 is in use, needs 1)
+- [ ] 4. The state answer shows the upgrade state: the version that waits, the drain, the run that it waits for (needs 1)
+- [ ] 5. A read route and a tool for the active alerts and the last fired alerts (needs 1)
+- [ ] 5e. A read route and a tool for the cost budget and the GitHub rate-limit window (needs 5)
 - [x] 5a. The command `pilot mcp` sends the token of the config only to the gateway of the config (#7003)
 - [x] 5b. The start flag for the dashboard scope works in polling mode, so a daemon with several projects can serve all of them in the queue, history and ticket routes (#7004)
 - [x] 5c. The founder box serves all projects in the queue, history and ticket routes (no operator step was necessary: its start command already had the flag)
@@ -585,6 +586,240 @@ A change of the run mode of the install command. A change of the tunnel start or
 
 ---
 
+### LEG M9 — repo: qf-studio/pilot — title: feat(gateway): the state answer of the daemon shows the upgrade state — the version that waits, the start of the drain, the limit of the wait and the runs that it waits for
+
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleStatus\(
+probe: present qf-studio/pilot func[[:space:]]\(h[[:space:]]\*HotUpgrader\)[[:space:]]drainRunningTasks\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]SetAdmissionStatusSource\(
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]SetUpgradeStatusSourc[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The route GET /api/v1/status (handleStatus in `internal/gateway/server.go`) is the state answer of the daemon; the MCP tool pilot_status returns its body. The answer has the version that runs, but nothing about the self-upgrade. An operator who sees an old version cannot tell from the answer if a new version waits, if the daemon drains, or which run blocks the upgrade. Today only the daemon log says it.
+
+The self-upgrade runs in a goroutine of runPollingMode in `cmd/pilot/main.go` (the block that builds upgrade.HotUpgradeConfig with TaskTimeout 30 minutes). The version check is upgrade.VersionChecker; its method GetLatestInfo returns upgrade.VersionInfo (Current, Latest, UpdateAvail, ReleasesBehind). The drain is the method drainRunningTasks in `internal/upgrade/hot.go`: it pauses admission for the first window (TaskTimeout); after a timeout it opens admission again and waits with no pause until the running set is empty; after MaxWait (DefaultMaxWait, 6 hours) it calls OnMaxWait one time and waits on. The ids of the runs that block are a local variable of that loop (blockedBy). No value in memory holds the start of the drain or the blocking ids.
+
+The handler handleStatus reads its data through small interfaces that the start code sets (AdapterHealthSource, AdmissionStatusSource, BillingOverrideSource, each with a Set...Source method; the calls are in `cmd/pilot/main.go` for the gateway mode and for the polling mode). A source that is nil gives a neutral value. Use the same style. The gateway mode has no self-upgrade goroutine, so its source stays nil.
+
+The upgrade replaces the process image with exec and keeps the process id. A state in memory is gone after that, which is correct: the new binary starts with no upgrade in progress.
+
+## Scope
+
+1. Package internal/upgrade: a new type that holds the upgrade state in memory behind a mutex, with a method that returns a copy (a snapshot). The snapshot has: the phase (one of the words idle, draining, waiting, installing, awaiting_restart), the time of the drain start, the time when MaxWait ends, and the list of the task ids that block (a copy, never nil).
+2. `internal/upgrade/hot.go`: HotUpgradeConfig gets one new optional callback in the style of OnMaxWait. The upgrader calls it at each change: the drain starts (phase draining, with the ids of the running set), the blocking set changes, the drain window times out and the passive wait starts (phase waiting), the running set is empty and the install starts (phase installing), the install or the drain fails or is cancelled (phase idle), and on a platform with no exec after a good install (phase awaiting_restart). A nil callback changes nothing. Do not change the timing, the pause calls or the log lines of the drain.
+3. `cmd/pilot/main.go`, the self-upgrade goroutine of runPollingMode: create the state holder, set the new callback so that it writes into the holder, and give the gateway server a source that joins the snapshot with GetLatestInfo of the version checker.
+4. `internal/gateway/server.go`: a new interface UpgradeStatusSource with one method, a field of the server and the setter SetUpgradeStatusSource, in the style of SetAdmissionStatusSource.
+5. handleStatus: the answer ALWAYS has the key upgrade, an object:
+   - With no source (gateway mode, or self-upgrade off): {"state":"off"} and no other key.
+   - With a source: state (idle, available, draining, waiting, installing, awaiting_restart), current_version, latest_version (an empty text when the check has no answer yet), releases_behind, drain_started_at and max_wait_until (RFC 3339 texts, empty when no drain runs), blocked_by (a list of task ids, an empty list and not null).
+   - The state is available when the phase is idle and UpdateAvail is true; else it is the phase.
+   No existing key of the answer changes.
+6. `internal/mcpserver/tools.go`: the description of the tool pilot_status names the upgrade state (the version that waits, the drain, the runs that block).
+7. `docs/content/features/mcp-server.mdx`: the row of pilot_status names the upgrade state. `.agent/system/FEATURE-MATRIX.md`: the row of the state route or of the self-upgrade names the new key.
+8. Tests, table-driven:
+   - Package internal/gateway, test names begin with TestStatusUpgrade: no source gives exactly {"state":"off"}; a source with phase idle and no update gives state idle and blocked_by as an empty list (the JSON text holds `[]`, not null); idle with UpdateAvail gives available with the latest version; draining and waiting give the two times and the ids; the existing keys of the answer are the same with and without a source.
+   - Package internal/upgrade, test names begin with TestHotUpgradeState: with a fake task checker that reports two runs, then one, then none, the callback gets draining with two ids, then one id, then installing; with a drain window that times out the callback gets waiting and admission is open again; a cancelled context ends in idle; a nil callback does not panic.
+   - The existing tests of the status endpoint and of the drain pass with no change of their asserts, except an added key where a test compares the whole answer.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `GOOS=windows go build ./cmd/pilot/` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/upgrade/ ./internal/mcpserver/ -run 'Status|HotUpgrade|MCPServer'` passes; paste the output into the PR body.
+- [ ] Return nil in place of the empty list for blocked_by -> the case of the empty list fails
+- [ ] Remove the callback call at the drain timeout -> the case of the phase waiting fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A read of the file upgrade-state.json or drain-status.json by the gateway. A route or a tool that starts an upgrade. A change of the drain timing, of MaxWait or of the pause of admission. A self-upgrade in the gateway mode. A new MCP tool (the tool count stays the same).
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M10 — repo: qf-studio/pilot — title: feat(gateway): a read-only route gives the active alerts and the last fired alerts of the daemon — each text is redacted on read, and pilot mcp gets the tool pilot_alerts
+
+probe: present qf-studio/pilot func[[:space:]]\(e[[:space:]]\*Engine\)[[:space:]]GetAlertHistory\(
+probe: present qf-studio/pilot func[[:space:]]RedactBytes\(
+probe: present qf-studio/pilot func[[:space:]]TestMCPServerDocsListEachTool\(
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleAlert[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The alert engine (alerts.Engine in `internal/alerts/engine.go`) holds the alerts that are active now (the private map activeAlerts, each entry with its rule and its Alert) and a history of the last fired alerts in memory (GetAlertHistory, at most 1000 entries of the type AlertHistory in `internal/alerts/types.go`). The daemon API has no route for them: only the Prometheus exporter reads counters. An operator cannot ask the daemon which alert is active.
+
+The history is in memory only. A restart or an upgrade of the daemon empties it; the active alerts come back from the table active_alerts. The route and the tool must say this.
+
+The title, the message and the metadata of an alert can hold a secret value (an error text of an adapter, for example). The route of the daemon log masks each line on read with RedactBytes of `internal/executor/secretpatterns`; see `internal/gateway/daemon_log.go`. This route does the same.
+
+The gateway reads state through small interfaces with a setter (see SetAdmissionStatusSource in `internal/gateway/server.go`). The engine is created in `cmd/pilot/main.go` at two places: for the polling mode (alertsEngine) and for the gateway mode (gwAlertsEngine). It can be nil when alerts are off.
+
+The tool table of the MCP server is the list tools in `internal/mcpserver/tools.go`. A test keeps the docs page complete (TestMCPServerDocsListEachTool in `internal/mcpserver/docs_test.go`): each tool needs a table row in `docs/content/features/mcp-server.mdx`.
+
+## Scope
+
+1. `internal/alerts/engine.go`: a new public method that returns a copy of the active alerts under the lock of the engine: for each one the rule name, the alert (the type Alert) and the channel names. Do not return a pointer into the map.
+2. `internal/gateway`: a new interface for the alert read with two methods (the active alerts, the history with a limit), a field of the server and a setter in the style of the other setters. The start code in `cmd/pilot/main.go` sets it at both places when the engine is not nil.
+3. A new file of the package internal/gateway with the handler handleAlerts, registered as GET /api/v1/alerts on the API mux beside the other read routes (behind the bearer middleware as they are).
+4. Query value limit, optional: the number of history entries, from 1 to 200, without it 50. Not a number or below 1 gives status 400 with the text "malformed limit". A value above 200 means 200.
+5. The answer, as JSON:
+   - enabled: false when the source is nil; then active and history are empty lists.
+   - active: a list; each entry has id, rule, type, severity, title, message, source, project_path, metadata, created_at, channels.
+   - history: the newest entries first; each entry has alert_id, rule, source, fired_at, delivered_to.
+   - history_scope: the fixed text "in memory since the last start of the daemon".
+   An empty list is `[]`, not null.
+6. Each text value of the answer (title, message, source, each metadata value) goes through RedactBytes before it is written. A message longer than 2000 characters (runes) is cut to 2000.
+7. Only GET; another method gives 405.
+8. `internal/mcpserver/tools.go`: one new entry with the name pilot_alerts, the route /api/v1/alerts and the optional number argument limit. The description says: the alerts that are active now and the last fired alerts; the history starts empty after a restart or an upgrade of the daemon.
+9. `docs/content/features/mcp-server.mdx`: a table row for pilot_alerts. `.agent/system/FEATURE-MATRIX.md`: a row for the route and the tool name in the row of the MCP server.
+10. Tests, table-driven:
+    - Package internal/gateway, test names begin with TestHandleAlerts: a nil source gives enabled false and two empty lists; two active alerts and three history entries come back with each field; the history is newest first; limit 1 gives one history entry; limit 0 and limit "x" give 400; limit 999 gives at most 200; a secret value that the test registers with RegisterSecretValues is masked in a message and in a metadata value; a message of 5000 characters is cut to 2000; the method POST gives 405.
+    - Package internal/alerts: a test of the new method proves that a change of the returned value does not change the state of the engine, and that it runs with no data race beside a fire of an alert (run with -race).
+    - Package internal/mcpserver: the test of the tool list (TestMCPServerListsReadOnlyTools) expects 17 names; a case proves that pilot_alerts sends limit as a query value only when it is given.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/alerts/ ./internal/mcpserver/ -run 'HandleAlerts|ActiveAlerts|MCPServer'` passes; paste the output into the PR body.
+- [ ] Remove the call of RedactBytes -> the case of the masked secret fails
+- [ ] Remove the table row of pilot_alerts from the docs page -> TestMCPServerDocsListEachTool fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A store of the alert history in SQLite. A route that acknowledges, resolves or fires an alert. The rules and the channel config of the alerts in the answer (a channel config can hold a webhook address). A change of the alert engine except the one read method. Budget data (a second issue).
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M11 — repo: qf-studio/pilot — title: feat(gateway): a read-only route gives the budget state of the daemon — the day and month spend with their limits, the budget pause and the GitHub rate-limit window — and pilot mcp gets the tool pilot_budget
+
+probe: present qf-studio/pilot func[[:space:]]\(e[[:space:]]\*Enforcer\)[[:space:]]GetStatus\(
+probe: present qf-studio/pilot func[[:space:]]\(t[[:space:]]\*Tracker\)[[:space:]]Snapshot\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleDailyCap\(
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleBudge[t]\(
+
+Depends on: #{{M10}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{M10}} merged first: both issues add one entry to the tool table and change the same count in the test of the tool list.
+
+Navigator TASK-680. The daemon has two budget windows that no route of the API shows.
+
+The first is the cost budget: budget.Enforcer in `internal/budget/enforcer.go`. Its method GetStatus returns the type Status (the spend of the day and of the month, the two limits, the percent values, the pause flag with its reason, the count of blocked tasks). The command `pilot budget` (`cmd/pilot/budget.go`) builds its own enforcer on the SQLite file and calls GetStatus with an empty team id. The daemon builds its enforcer in `cmd/pilot/main.go` (the variable enforcer in the polling mode, gwEnforcer in the gateway mode); it is nil when the budget is off.
+
+The second is the GitHub rate-limit window: ghbudget.Tracker in `internal/ghbudget/ghbudget.go`. Its method Snapshot returns the type State (HaveData, Remaining, Limit, ResetAt, FloorEngaged). The tracker is created in `cmd/pilot/main.go` (rateBudgetTracker).
+
+The routes /api/v1/executions/usage and /api/v1/executions/daily-cap (`internal/gateway/dashboard.go`) show token usage and the daily ticket cap. They stay as they are.
+
+The gateway reads state through small interfaces with a setter (see SetAdmissionStatusSource in `internal/gateway/server.go`).
+
+## Scope
+
+1. `internal/gateway`: two new interfaces, each with one method and a setter on the server: one returns the cost budget status (it takes a context and can return an error), one returns the rate-limit state. Check that the import of the packages internal/budget and internal/ghbudget by the gateway makes no import cycle; if it does, declare the answer types in the gateway and convert in the start code.
+2. `cmd/pilot/main.go`: set the two sources at each place where the gateway server gets its other sources, when the enforcer and the tracker exist. The cost source calls GetStatus with empty team and user ids (the global scope).
+3. A new file of the package internal/gateway with the handler handleBudget, registered as GET /api/v1/budget on the API mux beside the route of the daily cap.
+4. The answer, as JSON:
+   - cost: an object. With no source: {"enabled":false}. With a source: enabled true and the fields of the type Status with their JSON names.
+   - github_rate: an object. With no source or with HaveData false: {"have_data":false}. Else have_data true, remaining, limit, reset_at (RFC 3339) and floor_engaged.
+   An error of GetStatus gives status 500 with the text "budget status not available"; the error text goes to the log, not into the answer.
+5. Only GET; another method gives 405. The route takes no query value.
+6. `internal/mcpserver/tools.go`: one new entry with the name pilot_budget, the route /api/v1/budget and no argument. The description says: the cost budget of the day and the month with the pause state, and the GitHub rate-limit window; the token usage is in pilot_usage and the daily ticket cap in pilot_daily_cap.
+7. `docs/content/features/mcp-server.mdx`: a table row for pilot_budget. `.agent/system/FEATURE-MATRIX.md`: a row for the route and the tool name in the row of the MCP server.
+8. Tests, table-driven:
+   - Package internal/gateway, test names begin with TestHandleBudget: no source gives cost enabled false and github_rate have_data false; a cost source gives each field; a paused budget gives is_paused true and the reason; an error of the source gives 500 and the answer does not hold the error text; a rate source with HaveData false gives only have_data false; a rate source with data gives the four values; the method POST gives 405.
+   - Package internal/mcpserver: the test of the tool list expects 18 names; a case proves that pilot_budget calls the path /api/v1/budget with no query value.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/mcpserver/ -run 'HandleBudget|MCPServer'` passes; paste the output into the PR body.
+- [ ] Write the error text of GetStatus into the answer -> the case of the source error fails
+- [ ] Remove the table row of pilot_budget from the docs page -> TestMCPServerDocsListEachTool fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A route that changes a limit, pauses or resumes the budget. Budget values for one team or one user. The usage-limit fallback config. A change of the routes of usage and of the daily cap, or of the command `pilot budget`. A change of the enforcer or of the tracker.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
+### LEG M12 — repo: qf-studio/pilot — title: feat(gateway): the gateway serves the MCP read tools over HTTP at /mcp for a client that cannot start a command — only with a gateway token, with the same tool table and no network call to itself
+
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]GatewayAuthConfig\(
+probe: present qf-studio/pilot func[[:space:]]\(a[[:space:]]\*Authenticator\)[[:space:]]Middleware\(
+probe: present qf-studio/pilot func[[:space:]]newCaller\(baseURL
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]mcpHTTPHandle[r]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-680. The MCP server of Pilot is the package internal/mcpserver: the function New builds a server of the module github.com/modelcontextprotocol/go-sdk (v1.9.1) from the tool table (`internal/mcpserver/tools.go`); each tool calls one GET route of the daemon API through the caller (`internal/mcpserver/caller.go`: a timeout of 15 seconds, no redirect, an answer limit of 256 KB). Today only the command `pilot mcp` serves it, over stdin and stdout. A client that cannot start a local command (a hosted agent, a tool with only an address field) cannot use it.
+
+This issue adds the HTTP transport of MCP on the gateway. The module has the handler for it: mcp.NewStreamableHTTPHandler in the file streamable.go of its package mcp, with StreamableHTTPOptions. Read that file and its example test before you write code. The handler has a protection against DNS rebinding for a loopback listener (the option DisableLocalhostProtection turns it off; leave it on) and an option CrossOriginProtection.
+
+The gateway router is in `internal/gateway/server.go`: the API mux (apiMux) is behind s.auth.Middleware only when the server has an authenticator. `internal/gateway/auth.go` has two auth types: claude-code accepts each caller from a loopback address with no token; api-token compares a bearer token in constant time. The method GatewayAuthConfig of the config (`internal/config/config.go`) returns nil unless the type is api-token and the token is not empty.
+
+The rule of the route: the path /mcp exists ONLY when the gateway has the auth type api-token with a token that is not empty. With the type claude-code or with no auth, the path is not registered and answers as each unknown path. Reason: a browser page can reach a loopback port, and the loopback rule of claude-code would let it in.
+
+The tool layer must not make a network call to the gateway itself. The caller of the package internal/mcpserver gets a seam for its HTTP client, and the gateway gives it a transport that serves the request in the process, through the SAME chain as a caller from the network: the auth middleware, then the API mux. So each access rule and each redaction of a route applies with no second code path.
+
+A test guards the imports of the package internal/mcpserver (TestMCPServerImportsNoStore): it imports no package of this repository. The gateway imports internal/mcpserver, not the other way.
+
+## Scope
+
+1. `internal/mcpserver`: the type Options gets one optional field for the HTTP round tripper of the caller. When it is set, the caller uses it as the transport of its client; the timeout, the rule of no redirect and the answer limit stay. When it is nil, nothing changes for the command `pilot mcp`.
+2. A new file of the package internal/gateway with the HTTP handler of MCP (the method mcpHTTPHandler of the server builds it) and a round tripper that serves a request in the process: it runs the request through the auth middleware and the API mux with a response recorder and returns the recorded answer. The request that it builds has a RemoteAddr that is NOT a loopback address (a fixed text with a comment), so the loopback rule can never accept it; it carries the bearer token of the gateway.
+3. The MCP server for the route is built one time, with mcpserver.New: the version of the daemon, the gateway token and the round tripper of point 2. The handler is mcp.NewStreamableHTTPHandler with the stateless mode of the library when v1.9.1 has one (read StreamableHTTPOptions); the daemon keeps no MCP session data that a restart would lose. The protection against DNS rebinding stays on, and CrossOriginProtection is set to a new protection of net/http with no trusted origin.
+4. `internal/gateway/server.go`: register the path /mcp on the main mux ONLY when the authenticator exists and its type is api-token with a token that is not empty. The handler of the path checks the bearer token itself, in constant time, BEFORE the request reaches the handler of the library: no header or a wrong token gives status 401 and the header WWW-Authenticate with the value Bearer. Do not use the loopback rule on this path.
+5. The request body of the path has a limit of 1 MB (http.MaxBytesReader, a constant with a comment).
+6. One Info line at the start of the daemon when the path is registered ("MCP over HTTP is on at /mcp"), and one Debug line with the reason when it is not. The token is in no log line and in no error text.
+7. `docs/content/features/mcp-server.mdx`: a new section "MCP over HTTP": when the path exists, the address form, the header, an example entry for a client that takes an address, and the sentence that the stdio command stays the first choice for a local client. `docs/content/cli/commands.mdx` does not change unless a command text changes. `.agent/system/FEATURE-MATRIX.md`: the row of the MCP server names the HTTP path and its token rule.
+8. Tests, table-driven. Test names begin with TestMCPHTTP:
+   - With the type api-token and a token: a real client session of the library over the HTTP client transport, against a test server of the gateway (httptest), lists the same tool names as the function New gives over the in-memory transport; a call of pilot_status returns the body of the route /api/v1/status.
+   - No header gives 401; a wrong token gives 401; neither case reaches the handler of the library (prove it with a counter or with a fake handler).
+   - With the type claude-code, and with no auth, a request to /mcp from a loopback address gets status 404 (or the answer of an unknown path of this mux; assert the same status that the path /no-such-path gives).
+   - A request with a Host header that is not a loopback name, sent to a loopback listener, is refused by the protection of the library.
+   - A request with an Origin header of a different site is refused.
+   - A body larger than 1 MB is refused.
+   - The round tripper: the inner request has the fixed RemoteAddr and the bearer header; with a WRONG token given to the round tripper the tool answers "the daemon refused the token" (this proves that the inner call passes the auth middleware).
+   - A body of 300 KB of an API route comes back cut with the last line of the caller.
+   - The test of the import guard of internal/mcpserver passes with no change.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/mcpserver/ ./cmd/pilot/ -run 'MCPHTTP|MCPServer|McpCmd'` passes; paste the output into the PR body.
+- [ ] Register the path also for the type claude-code -> the case of the loopback caller fails
+- [ ] Call the API mux directly, with no auth middleware, in the round tripper -> the case of the wrong inner token fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A tool that changes state. OAuth, a login, a user or a second token for this path. A public listener, TLS or a change of the gateway address. A config key that turns the path on with no token. Prompts and resources of MCP. A change of the tool table or of the command `pilot mcp`, except the one optional field. A connector for a cloud client.
+
+## Refs
+
+- Navigator TASK-680 in this repo
+
+---
+
 ## Out of Scope
 
 - An auth system in the daemon: users, logins, OAuth, organisations. The founder decided against it on 2026-12-10.
@@ -639,7 +874,7 @@ go test -race -count=1 ./internal/mcpserver/ ./internal/gateway/ ./cmd/pilot/ -r
 
 ---
 
-**Last Updated**: 2026-12-10
+**Last Updated**: 2026-12-13
 
 ## Refs
 
