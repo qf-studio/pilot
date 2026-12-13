@@ -1,6 +1,6 @@
 # TASK-683: MCP control tools — an operator's agent pauses admission, starts the upgrade, retries a ticket and decides an approval, with a separate control token and an audit line
 
-**Status**: 📝 **12-13 14:50Z: the plan is written after a research of the code. Three leg texts are ready (the control token and the control routes base, the pause and resume of admission, the control tools of `pilot mcp`). The leg texts of the upgrade start, the approval decision and the ticket retry wait for the founder's design answers (section "Waits for you"). Nothing is dispatched: the founder decided "plan now, dispatch later" on 12-13.**
+**Status**: 📝 **12-13 13:40Z: the plan is written after a research of the code. Three leg texts are ready (the control token and the control routes base, the pause and resume of admission, the control tools of `pilot mcp`). The leg texts of the upgrade start, the approval decision and the ticket retry wait for the founder's design answers (section "Waits for you"). Nothing is dispatched: the founder decided "plan now, dispatch later" on 12-13.**
 **Created**: 2026-12-13
 **Assignee**: Pilot (legs), the session (plan, reviews)
 
