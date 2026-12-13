@@ -3985,7 +3985,7 @@
       "TASK-683": {
         "path": ".agent/tasks/TASK-683-mcp-control-tools.md",
         "title": "MCP control tools \u2014 an operator's agent pauses admission, starts the upgrade, retries a ticket and decides an approval, with a separate control token and an audit line",
-        "status": "dispatched",
+        "status": "planned",
         "concepts": [
           "deployment",
           "frontend",
