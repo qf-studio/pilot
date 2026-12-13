@@ -21,8 +21,37 @@ import (
 	"github.com/qf-studio/pilot/internal/alerts"
 	"github.com/qf-studio/pilot/internal/dashboard"
 	"github.com/qf-studio/pilot/internal/executor"
+	"github.com/qf-studio/pilot/internal/gateway"
 	"github.com/qf-studio/pilot/internal/upgrade"
 )
+
+// upgradeStatusAdapter feeds /api/v1/status the self-upgrade state (GH-7035):
+// the in-memory phase of the hot upgrader joined with the last version check.
+type upgradeStatusAdapter struct {
+	state   *upgrade.HotUpgradeStateHolder
+	latest  func() *upgrade.VersionInfo // VersionChecker.GetLatestInfo; nil info before the first check
+	current string
+}
+
+func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
+	snap := a.state.Snapshot()
+	st := gateway.UpgradeStatus{
+		Phase:          string(snap.Phase),
+		CurrentVersion: a.current,
+		DrainStartedAt: snap.DrainStartedAt,
+		MaxWaitUntil:   snap.MaxWaitUntil,
+		BlockedBy:      snap.BlockedBy,
+	}
+	if info := a.latest(); info != nil {
+		if info.Current != "" {
+			st.CurrentVersion = info.Current
+		}
+		st.LatestVersion = info.Latest
+		st.UpdateAvailable = info.UpdateAvail
+		st.ReleasesBehind = info.ReleasesBehind
+	}
+	return st
+}
 
 // reportUpgradeFailure makes a self-upgrade failure loud (GH-4468): before
 // this, the auto-upgrade path only logged progress at INFO and a failure
