@@ -2312,6 +2312,56 @@ func (g *GitOperations) ResetHardToCommit(ctx context.Context, sha string) error
 	return nil
 }
 
+// maxPreviousAttemptDiffBytes bounds the diff captured before a direct-mode
+// quality-gate reset so a huge or binary change cannot bloat the retry prompt.
+const maxPreviousAttemptDiffBytes = 16 * 1024
+
+// boundedDiffWriter keeps at most limit bytes of git diff output and records
+// whether anything had to be dropped.
+type boundedDiffWriter struct {
+	sb        strings.Builder
+	remaining int
+	truncated bool
+}
+
+func (w *boundedDiffWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if w.remaining <= 0 {
+		w.truncated = true
+		return len(p), nil
+	}
+	if len(p) > w.remaining {
+		w.sb.Write(p[:w.remaining])
+		w.remaining = 0
+		w.truncated = true
+		return len(p), nil
+	}
+	w.sb.Write(p)
+	w.remaining -= len(p)
+	return len(p), nil
+}
+
+// DiffAgainstCommit returns a bounded unified diff of the current working tree
+// relative to ref. It includes changes committed since ref as well as
+// uncommitted tracked edits (untracked files are not included). The boolean
+// reports whether the output was truncated at maxPreviousAttemptDiffBytes.
+func (g *GitOperations) DiffAgainstCommit(ctx context.Context, ref string) (string, bool, error) {
+	if strings.TrimSpace(ref) == "" {
+		return "", false, fmt.Errorf("empty diff baseline")
+	}
+	cmd := g.gitCmd(ctx, "diff", "--no-color", "--no-ext-diff", ref)
+	writer := &boundedDiffWriter{remaining: maxPreviousAttemptDiffBytes}
+	var stderr strings.Builder
+	cmd.Stdout = writer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", false, fmt.Errorf("git diff %s failed: %w: %s", ref, err, strings.TrimSpace(stderr.String()))
+	}
+	return writer.sb.String(), writer.truncated, nil
+}
+
 // GetDiff returns the diff between the base branch and HEAD.
 // Uses three-dot notation (base...HEAD) to show changes on the current branch.
 func (g *GitOperations) GetDiff(ctx context.Context, baseBranch string) (string, error) {

@@ -598,10 +598,29 @@ func (r *Runner) buildLocalModePrompt(task *Task) (prompt string) {
 	return sb.String()
 }
 
+// retryPromptContext describes the workspace state a quality-gate retry runs
+// against. In direct mode the clone is hard-reset to the pre-attempt baseline
+// before the retry prompt is built (GH-4594/GH-5718), so the previous attempt's
+// changes are no longer in the working tree and must be supplied as captured
+// diff context instead of pointing the agent at `git diff HEAD~1`.
+type retryPromptContext struct {
+	// WorkspaceReset is true when the workspace was hard-reset to the clean
+	// pre-attempt baseline before this prompt was built.
+	WorkspaceReset bool
+	// PreviousDiff is the bounded unified diff of the rejected attempt
+	// relative to the reset baseline, captured before the reset.
+	PreviousDiff string
+	// PreviousDiffTruncated is true when PreviousDiff hit the capture cap.
+	PreviousDiffTruncated bool
+}
+
 // buildRetryPrompt constructs a prompt for Claude Code to fix quality gate failures.
-// Includes git diff context and explicit strategy-switch instruction to avoid
-// repeating the same failed approach (GH-bench: ALGORITHM_VARIANCE fix).
-func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int) (prompt string) {
+// In non-reset (worktree) mode it includes git diff context and explicit
+// strategy-switch instruction to avoid repeating the same failed approach
+// (GH-bench: ALGORITHM_VARIANCE fix). In reset mode (direct mode, GH-4594) the
+// previous attempt is gone from the tree, so the prompt points at the captured
+// attempt diff and tells the agent to start from the clean baseline.
+func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retryCtx retryPromptContext) (prompt string) {
 	defer sanitizePromptReturn("buildRetryPrompt", &prompt)
 	var sb strings.Builder
 
@@ -612,20 +631,48 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int) (pro
 	sb.WriteString(feedback)
 	sb.WriteString("\n\n")
 
-	sb.WriteString("## What You Previously Tried\n\n")
-	sb.WriteString("Check `git diff HEAD~1` and `git log --oneline -3` to see your previous changes.\n")
-	sb.WriteString("Your previous approach was WRONG. Delete it and start over with a completely different algorithm.\n\n")
+	if retryCtx.WorkspaceReset {
+		sb.WriteString("## Workspace State\n\n")
+		sb.WriteString("The workspace was reset to the clean pre-attempt baseline before this retry.\n")
+		sb.WriteString("The previous attempt's changes were discarded and are no longer in the working tree.\n")
+		sb.WriteString("Start from the clean baseline; nothing from the previous attempt remains to be deleted.\n\n")
+
+		sb.WriteString("## What You Previously Tried\n\n")
+		if strings.TrimSpace(retryCtx.PreviousDiff) == "" {
+			sb.WriteString("The previous attempt's diff is unavailable (no tracked changes were captured before the reset).\n\n")
+		} else {
+			sb.WriteString("The previous attempt's diff against the baseline was captured before the reset:\n\n")
+			sb.WriteString("```diff\n")
+			sb.WriteString(strings.TrimRight(retryCtx.PreviousDiff, "\n"))
+			sb.WriteString("\n```\n")
+			if retryCtx.PreviousDiffTruncated {
+				sb.WriteString("\n(The previous diff above was truncated.)\n")
+			}
+			sb.WriteString("\n")
+		}
+	} else {
+		sb.WriteString("## What You Previously Tried\n\n")
+		sb.WriteString("Check `git diff HEAD~1` and `git log --oneline -3` to see your previous changes.\n")
+		sb.WriteString("Your previous approach was WRONG. Delete it and start over with a completely different algorithm.\n\n")
+	}
 
 	sb.WriteString("## Original Task\n\n")
 	sb.WriteString(task.Description)
 	sb.WriteString("\n\n")
 
 	sb.WriteString("## Instructions\n\n")
-	sb.WriteString("1. Run `git diff HEAD~1` to see what you tried before\n")
-	sb.WriteString("2. DELETE your previous approach entirely\n")
-	sb.WriteString("3. Implement a COMPLETELY DIFFERENT solution\n")
-	sb.WriteString("4. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
-	sb.WriteString("5. If tests pass, STOP.\n\n")
+	if retryCtx.WorkspaceReset {
+		sb.WriteString("1. Review the previous attempt's diff above (those changes are no longer in the tree)\n")
+		sb.WriteString("2. Start from the clean baseline and implement a DIFFERENT solution that addresses the gate feedback above\n")
+		sb.WriteString("3. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
+		sb.WriteString("4. If tests pass, STOP.\n\n")
+	} else {
+		sb.WriteString("1. Run `git diff HEAD~1` to see what you tried before\n")
+		sb.WriteString("2. DELETE your previous approach entirely\n")
+		sb.WriteString("3. Implement a COMPLETELY DIFFERENT solution\n")
+		sb.WriteString("4. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
+		sb.WriteString("5. If tests pass, STOP.\n\n")
+	}
 	sb.WriteString("Work autonomously. Do not ask for confirmation.\n")
 
 	return sb.String()
