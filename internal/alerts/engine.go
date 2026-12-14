@@ -448,6 +448,7 @@ func (e *Engine) rehydrateActiveAlerts() {
 			alert: &Alert{
 				ID:          row.AlertID,
 				Type:        AlertType(row.AlertType),
+				Severity:    e.rehydratedSeverity(row.RuleName),
 				Title:       row.Title,
 				Message:     row.Message,
 				Source:      row.Source,
@@ -476,6 +477,26 @@ func (e *Engine) rehydrateActiveAlerts() {
 	e.mu.Unlock()
 
 	e.logger.Info("rehydrated active alerts from store", "count", len(rows))
+}
+
+// rehydratedSeverity gives the severity of a restored active alert (GH-7042).
+// The store row has no severity column; createAlert takes it from the rule,
+// so the configured rule of that name gives it back. A rule that is gone from
+// the config falls back to defaults.default_severity, then to warning (the
+// built-in default of DefaultConfig), so the alert never has an empty one.
+func (e *Engine) rehydratedSeverity(ruleName string) Severity {
+	if e.config == nil {
+		return SeverityWarning
+	}
+	for _, rule := range e.config.Rules {
+		if rule.Name == ruleName && rule.Severity != "" {
+			return rule.Severity
+		}
+	}
+	if e.config.Defaults.DefaultSeverity != "" {
+		return e.config.Defaults.DefaultSeverity
+	}
+	return SeverityWarning
 }
 
 // persistActiveAlert writes active through to the store, if one is wired
