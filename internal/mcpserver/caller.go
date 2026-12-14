@@ -50,6 +50,31 @@ func newCaller(baseURL, token string, transport http.RoundTripper) *caller {
 	}
 }
 
+// callContextKey is the key of the context of a tool call in the context of
+// its request to the daemon.
+type callContextKey struct{}
+
+// WithCallContext returns ctx marked as the context of a tool call: a
+// request made under the result gives ctx back through CallContext. The
+// caller marks the context of each call before the HTTP client adds its time
+// limit.
+func WithCallContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callContextKey{}, ctx)
+}
+
+// CallContext returns the context of the tool call that sent req: it ends on
+// a cancel of the call and has none of the time limit that the HTTP client
+// puts on req.Context(). Once that time limit passed, req.Context() keeps its
+// DeadlineExceeded and no longer shows a later cancel of the call (GH-7047);
+// a Transport that waits watches this context instead. A request that did
+// not come from a tool gives req.Context().
+func CallContext(req *http.Request) context.Context {
+	if ctx, ok := req.Context().Value(callContextKey{}).(context.Context); ok {
+		return ctx
+	}
+	return req.Context()
+}
+
 // address is the daemon address for an error text, without a user or a
 // password.
 func (c *caller) address() string {
@@ -65,7 +90,7 @@ func (c *caller) address() string {
 // answer. Every error text is fixed text, the address, a status and the
 // body of the daemon: the token is in none of them.
 func (c *caller) get(ctx context.Context, path string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(WithCallContext(ctx), http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return "", fmt.Errorf("invalid daemon address %s", c.address())
 	}
