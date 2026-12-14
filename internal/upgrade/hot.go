@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"time"
 )
 
@@ -17,7 +18,15 @@ type HotUpgrader struct {
 	// clock drives the passive wait's poll loop; nil means realClock{}.
 	// Swapped for a fake in tests.
 	clock clock
+
+	// stateWatchInterval is how often the first drain window looks at the
+	// running set for OnStateChange; zero means defaultStateWatchInterval.
+	stateWatchInterval time.Duration
 }
+
+// defaultStateWatchInterval is how often the first drain window re-reads the
+// running set to keep the blocking ids of OnStateChange fresh (GH-7035).
+const defaultStateWatchInterval = 15 * time.Second
 
 // DefaultMaxWait is how long the passive wait (see drainRunningTasks) runs before it alerts that a long task blocks the drain.
 const DefaultMaxWait = 6 * time.Hour
@@ -53,6 +62,13 @@ type HotUpgradeConfig struct {
 	// OnMaxWait is called once when the passive wait outlasts MaxWait, with
 	// the time waited and the task IDs still blocking the drain.
 	OnMaxWait func(waited time.Duration, blockedBy []string)
+
+	// OnStateChange is called at each change of the upgrade state (GH-7035):
+	// the drain starts, the blocking set changes, the drain window times out,
+	// the install starts, the attempt fails or is cancelled, and the install
+	// ends on a platform with no exec. It may run on a goroutine of the first
+	// drain window but never concurrently with itself. nil disables it.
+	OnStateChange func(HotUpgradeState)
 
 	// FlushSession is called before restart to persist any in-memory state
 	FlushSession func() error
@@ -158,9 +174,11 @@ func (h *HotUpgrader) PerformHotUpgrade(ctx context.Context, release *Release, c
 	// Step 1: Wait for running tasks (if any)
 	if cfg.WaitForTasks && h.taskChecker != nil {
 		if err := h.drainRunningTasks(ctx, cfg, progress); err != nil {
+			emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseIdle})
 			return err
 		}
 	}
+	emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseInstalling})
 
 	// Step 2: Flush session state (if callback provided)
 	if cfg.FlushSession != nil {
@@ -189,11 +207,13 @@ func (h *HotUpgrader) PerformHotUpgrade(ctx context.Context, release *Release, c
 	}
 
 	if err := h.graceful.PerformUpgrade(ctx, release, upgradeOpts); err != nil {
+		emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseIdle})
 		return fmt.Errorf("upgrade failed: %w", err)
 	}
 
 	// Step 4: Restart if supported, otherwise notify user
 	if !canHotRestart() {
+		emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseAwaitingRestart})
 		progress(100, "Upgrade installed! Please restart Pilot manually.")
 		slog.Info("upgrade installed, manual restart required (Windows)",
 			slog.String("previous_version", currentVersion),
@@ -226,6 +246,7 @@ func (h *HotUpgrader) PerformHotUpgrade(ctx context.Context, release *Release, c
 			st.MarkRestartFailed(err)
 			_ = st.Save(h.graceful.statePath)
 		}
+		emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseIdle})
 		slog.Error("hot restart FAILED — daemon still running previous version",
 			slog.String("running_version", currentVersion),
 			slog.String("installed_version", release.TagName),
@@ -263,15 +284,33 @@ func (h *HotUpgrader) drainRunningTasks(ctx context.Context, cfg *HotUpgradeConf
 		}
 	}
 
+	maxWait := cfg.MaxWait
+	if maxWait <= 0 {
+		maxWait = DefaultMaxWait
+	}
+
 	pause()
 	runningTasks := h.taskChecker.GetRunningTaskIDs()
 	if len(runningTasks) == 0 {
 		return nil
 	}
 
+	// GH-7035: the first window ends at TaskTimeout at the latest, so the
+	// passive wait — and with it MaxWait — cannot end before this estimate.
+	drainStart := clk.Now()
+	state := HotUpgradeState{
+		Phase:          HotUpgradePhaseDraining,
+		DrainStartedAt: drainStart,
+		MaxWaitUntil:   drainStart.Add(cfg.TaskTimeout + maxWait),
+		BlockedBy:      sortedIDs(runningTasks),
+	}
+	emitHotUpgradeState(cfg, state)
+
 	progress(5, fmt.Sprintf("Waiting for %d task(s) to complete...", len(runningTasks)))
 	waitCtx, cancel := context.WithTimeout(ctx, cfg.TaskTimeout)
+	stopWatch := h.watchBlockedSet(cfg, &state)
 	err := h.taskChecker.WaitForTasks(waitCtx, cfg.TaskTimeout)
+	stopWatch()
 	cancel()
 	if err == nil {
 		progress(15, "Tasks completed")
@@ -283,10 +322,6 @@ func (h *HotUpgrader) drainRunningTasks(ctx context.Context, cfg *HotUpgradeConf
 
 	// Drain window timed out: reopen admission and wait for a natural gap.
 	resume()
-	maxWait := cfg.MaxWait
-	if maxWait <= 0 {
-		maxWait = DefaultMaxWait
-	}
 	poll := cfg.PollInterval
 	if poll <= 0 {
 		poll = DefaultCheckInterval
@@ -294,6 +329,10 @@ func (h *HotUpgrader) drainRunningTasks(ctx context.Context, cfg *HotUpgradeConf
 	waitStart := clk.Now()
 	maxWaitFired := false
 	announce := true
+
+	state.Phase = HotUpgradePhaseWaiting
+	state.MaxWaitUntil = waitStart.Add(maxWait)
+	emitHotUpgradeState(cfg, state)
 
 	for {
 		blockedBy := h.taskChecker.GetRunningTaskIDs()
@@ -307,6 +346,11 @@ func (h *HotUpgrader) drainRunningTasks(ctx context.Context, cfg *HotUpgradeConf
 			}
 			resume()
 			announce = true
+		}
+
+		if ids := sortedIDs(blockedBy); !sameIDs(ids, state.BlockedBy) {
+			state.BlockedBy = ids
+			emitHotUpgradeState(cfg, state)
 		}
 
 		if announce {
@@ -335,6 +379,76 @@ func (h *HotUpgrader) drainRunningTasks(ctx context.Context, cfg *HotUpgradeConf
 		case <-clk.After(poll):
 		}
 	}
+}
+
+// watchBlockedSet re-reads the running set during the first drain window and
+// reports a change of the blocking ids through OnStateChange (GH-7035). The
+// window itself blocks in TaskChecker.WaitForTasks, so a goroutine is the only
+// way to see a run end before the window does. It only reads: admission, the
+// window timing and the log lines stay as they are. An empty set is not
+// reported — the window is about to end and the next phase follows. The
+// returned stop waits for the goroutine, so no stale draining state can follow
+// the next phase; st is only touched by the goroutine until stop returns.
+func (h *HotUpgrader) watchBlockedSet(cfg *HotUpgradeConfig, st *HotUpgradeState) (stop func()) {
+	if cfg.OnStateChange == nil {
+		return func() {}
+	}
+	interval := h.stateWatchInterval
+	if interval <= 0 {
+		interval = defaultStateWatchInterval
+	}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				ids := sortedIDs(h.taskChecker.GetRunningTaskIDs())
+				if len(ids) > 0 && !sameIDs(ids, st.BlockedBy) {
+					st.BlockedBy = ids
+					emitHotUpgradeState(cfg, *st)
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
+}
+
+// emitHotUpgradeState hands a copy of st to cfg.OnStateChange, if set.
+func emitHotUpgradeState(cfg *HotUpgradeConfig, st HotUpgradeState) {
+	if cfg.OnStateChange != nil {
+		cfg.OnStateChange(st.clone())
+	}
+}
+
+// sortedIDs returns a sorted copy of ids, so a set read from a map compares
+// and reads the same each time.
+func sortedIDs(ids []string) []string {
+	out := make([]string, len(ids))
+	copy(out, ids)
+	sort.Strings(out)
+	return out
+}
+
+// sameIDs reports whether two sorted id lists are equal.
+func sameIDs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // canHotRestart is an overridable seam (mirrors runSmokeTest) so tests can

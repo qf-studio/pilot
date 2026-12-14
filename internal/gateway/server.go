@@ -18,9 +18,12 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/qf-studio/pilot/internal/adapters/linear"
+	"github.com/qf-studio/pilot/internal/alerts"
 	"github.com/qf-studio/pilot/internal/approval"
+	"github.com/qf-studio/pilot/internal/budget"
 	"github.com/qf-studio/pilot/internal/comms"
 	"github.com/qf-studio/pilot/internal/executor"
+	"github.com/qf-studio/pilot/internal/ghbudget"
 	"github.com/qf-studio/pilot/internal/logging"
 	github "github.com/qf-studio/studio-sdk/sdk/integrations/github"
 )
@@ -97,6 +100,49 @@ type BillingOverrideSource interface {
 	ClearBillingOverride(setBy string) error
 }
 
+// AlertReadSource exposes the active alerts and the in-memory history of
+// the last fired alerts to GET /api/v1/alerts (GH-7036). *alerts.Engine
+// implements it.
+type AlertReadSource interface {
+	ActiveAlerts() []alerts.ActiveAlertSnapshot
+	GetAlertHistory(limit int) []alerts.AlertHistory
+}
+
+// BudgetStatusSource exposes the cost budget of the day and the month with
+// the pause state to GET /api/v1/budget (GH-7037). The start code wraps
+// *budget.Enforcer and asks for the global scope (empty team and user ids).
+type BudgetStatusSource interface {
+	BudgetStatus(ctx context.Context) (*budget.Status, error)
+}
+
+// RateBudgetSource exposes the GitHub rate-limit window to GET
+// /api/v1/budget (GH-7037). *ghbudget.Tracker implements it.
+type RateBudgetSource interface {
+	Snapshot() ghbudget.State
+}
+
+// UpgradeStatus is a point-in-time view of the self-upgrade (GH-7035): the
+// in-memory phase of the upgrader joined with the last version check. Defined
+// here rather than importing internal/upgrade, mirroring AdapterHealthStatus.
+type UpgradeStatus struct {
+	// Phase is idle, draining, waiting, installing or awaiting_restart.
+	Phase           string
+	CurrentVersion  string
+	LatestVersion   string // "" while the version check has no answer yet
+	UpdateAvailable bool
+	ReleasesBehind  int
+	DrainStartedAt  time.Time // zero when no drain runs
+	MaxWaitUntil    time.Time // zero when no drain runs
+	BlockedBy       []string
+}
+
+// UpgradeStatusSource exposes the self-upgrade state to /api/v1/status
+// (GH-7035). Only polling mode runs a self-upgrade, so gateway mode leaves it
+// nil and the answer reads {"state":"off"}.
+type UpgradeStatusSource interface {
+	UpgradeStatus() UpgradeStatus
+}
+
 // PollerUpSource exposes per-adapter poller up/down state for the
 // pilot_poller_up Prometheus gauge (GH-5588). An AdapterHealthSource that also
 // implements it is wired into the exporter automatically.
@@ -125,12 +171,16 @@ type Server struct {
 	liveness                 *livenessState
 	prometheusExporter       *PrometheusExporter
 	alertsSource             AlertMetricsSource
+	alertReadSource          AlertReadSource   // GH-7036: backs GET /api/v1/alerts; nil = alerts off (enabled: false)
 	evalSource               EvalMetricsSource // GH-4922: wired into prometheusExporter for pilot_eval_* gauges
 	chatSource               ChatMetricsSource // GH-5677: wired into prometheusExporter for pilot_chat_* counters
 	autopilotProvider        AutopilotProvider
 	adapterHealthSource      AdapterHealthSource
 	admissionSource          AdmissionStatusSource // GH-5862: admission pause on /api/v1/status
 	billingOverrideSource    BillingOverrideSource // GH-6052: runtime billing-mode override
+	upgradeSource            UpgradeStatusSource   // GH-7035: self-upgrade state on /api/v1/status
+	budgetStatusSource       BudgetStatusSource    // GH-7037: cost budget on /api/v1/budget; nil = budget off
+	rateBudgetSource         RateBudgetSource      // GH-7037: GitHub rate-limit window on /api/v1/budget; nil = no tracker
 	dashboardStore           DashboardStore
 	dashboardProjectPath     string           // Project path filter for dashboard metrics/queue/history APIs ("" = all projects)
 	dashboardStatsWindowDays int              // GH-4735: rolling window (days) for windowed cost/success stats; 0 = use default
@@ -290,6 +340,7 @@ func (s *Server) Start(ctx context.Context) error {
 	apiMux.HandleFunc("/api/v1/history", s.handleDashboardHistory)
 	apiMux.HandleFunc("/api/v1/logs", s.handleDashboardLogs)
 	apiMux.HandleFunc("/api/v1/daemon-log", s.handleDaemonLog) // GH-6998
+	apiMux.HandleFunc("/api/v1/alerts", s.handleAlerts)        // GH-7036
 	apiMux.HandleFunc("/api/v1/gitgraph", s.handleGitGraph)
 	apiMux.HandleFunc("/api/v1/gitgraph/projects", s.handleGitGraphProjects)
 	apiMux.HandleFunc("GET /api/v1/approvals", s.handleApprovals)
@@ -297,6 +348,7 @@ func (s *Server) Start(ctx context.Context) error {
 	apiMux.HandleFunc("POST /api/v1/learnings", s.handleLearnings)             // GH-6011
 	apiMux.HandleFunc("GET /api/v1/executions/usage", s.handleExecutionsUsage) // GH-5676
 	apiMux.HandleFunc("GET /api/v1/executions/daily-cap", s.handleDailyCap)    // GH-5809
+	apiMux.HandleFunc("/api/v1/budget", s.handleBudget)                        // GH-7037
 	apiMux.HandleFunc("GET /api/v1/briefs/latest", s.handleBriefsLatest)       // GH-5791
 	apiMux.HandleFunc("GET /api/v1/briefs", s.handleBriefs)                    // GH-5791
 	apiMux.HandleFunc("GET /api/v1/executions/{id}", s.handleExecutionRead)    // GH-5790
@@ -449,6 +501,15 @@ func (s *Server) SetAlertsMetricsSource(source AlertMetricsSource) {
 	}
 }
 
+// SetAlertReadSource wires the alert engine into GET /api/v1/alerts
+// (GH-7036). Call it at both daemon construction sites when the engine is
+// not nil; without it the route answers enabled: false.
+func (s *Server) SetAlertReadSource(source AlertReadSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alertReadSource = source
+}
+
 // SetEvalMetricsSource wires an eval metrics source (typically the same
 // *memory.Store passed to SetDashboardStore) into the Prometheus exporter
 // (GH-4922). Safe to call before or after SetMetricsSource.
@@ -510,6 +571,32 @@ func (s *Server) SetBillingOverrideSource(source BillingOverrideSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.billingOverrideSource = source
+}
+
+// SetBudgetStatusSource wires the cost budget into GET /api/v1/budget
+// (GH-7037). Call it at both daemon construction sites when the enforcer is
+// not nil; without it the route answers cost.enabled false.
+func (s *Server) SetBudgetStatusSource(source BudgetStatusSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.budgetStatusSource = source
+}
+
+// SetRateBudgetSource wires the GitHub rate-limit tracker into GET
+// /api/v1/budget (GH-7037); without it the route answers
+// github_rate.have_data false.
+func (s *Server) SetRateBudgetSource(source RateBudgetSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rateBudgetSource = source
+}
+
+// SetUpgradeStatusSource wires the self-upgrade state into /api/v1/status
+// (GH-7035). Polling mode calls it next to the self-upgrade goroutine.
+func (s *Server) SetUpgradeStatusSource(source UpgradeStatusSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upgradeSource = source
 }
 
 // SetGitGraphPath sets the project path used by the /api/v1/gitgraph endpoint.
@@ -749,6 +836,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ahSource := s.adapterHealthSource
 	admSource := s.admissionSource
 	billingSource := s.billingOverrideSource
+	upgSource := s.upgradeSource
 	s.mu.RUnlock()
 
 	resp := map[string]interface{}{
@@ -780,7 +868,41 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		resp["billing_config_mode"] = st.ConfigMode
 	}
 
+	resp["upgrade"] = upgradeStatusBody(upgSource)
+
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// upgradeStatusBody builds the "upgrade" object of /api/v1/status (GH-7035).
+// With no source it is {"state":"off"}. The state is "available" when the
+// upgrader is idle and the version check sees a newer release; else it is the
+// phase. Times are RFC 3339 texts, "" when no drain runs; blocked_by is never
+// null.
+func upgradeStatusBody(source UpgradeStatusSource) map[string]interface{} {
+	if source == nil {
+		return map[string]interface{}{"state": "off"}
+	}
+	st := source.UpgradeStatus()
+	state := st.Phase
+	if state == "" {
+		state = "idle"
+	}
+	if state == "idle" && st.UpdateAvailable {
+		state = "available"
+	}
+	blockedBy := st.BlockedBy
+	if blockedBy == nil {
+		blockedBy = []string{}
+	}
+	return map[string]interface{}{
+		"state":            state,
+		"current_version":  st.CurrentVersion,
+		"latest_version":   st.LatestVersion,
+		"releases_behind":  st.ReleasesBehind,
+		"drain_started_at": formatBillingUntil(st.DrainStartedAt),
+		"max_wait_until":   formatBillingUntil(st.MaxWaitUntil),
+		"blocked_by":       blockedBy,
+	}
 }
 
 // handleTasks returns current tasks

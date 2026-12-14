@@ -199,7 +199,7 @@ Each tool is one GET route of the daemon API and returns the JSON answer of the 
 
 | Tool | Returns | Arguments |
 |------|---------|-----------|
-| `pilot_status` | The state of the daemon: version, adapter health, the admission pause and the billing mode in force. | none |
+| `pilot_status` | The state of the daemon: version, adapter health, the admission pause, the billing mode in force and the self-upgrade state (the version that waits, the drain and the runs that block it). | none |
 | `pilot_queue` | The 50 newest executions, newest first, with status, progress and links. | none |
 | `pilot_history` | The finished executions (completed or failed) among the newest executions, newest first. | `limit` (default 5) |
 | `pilot_run_logs` | The newest log entries the daemon stored for its runs (the run log of the store, not the daemon log file). | `limit` (default 20) |
@@ -215,6 +215,8 @@ Each tool is one GET route of the daemon API and returns the JSON answer of the 
 | `pilot_briefs` | The stored daily and weekly briefs, newest first. | `kind` (`daily` or `weekly`), `limit` (default 10, at most 100) |
 | `pilot_docs_search` | A plain text search over the Navigator documents (`.agent`) of the docs project of the daemon. | `q` (required, 2 to 200 characters), `project`, `limit` (default 20, at most 50) |
 | `pilot_daemon_log` | Lines of the log file of the daemon (the self-upgrade, the poller, the merge gates and the dispatcher log only there). | `since`, `until`, `level`, `component`, `task`, `contains`, `limit` |
+| `pilot_alerts` | The alerts that are active now and the last fired alerts, each text masked for secrets on read. The history lives in memory only: it starts empty after a restart or an upgrade of the daemon. | `limit` (history entries, default 50, at most 200) |
+| `pilot_budget` | The cost budget of the day and the month with its limits and the pause state, and the GitHub rate-limit window (remaining, limit, reset time, floor). The token usage is in `pilot_usage`, the daily ticket cap in `pilot_daily_cap`. | none |
 
 The `id` of `pilot_execution` and `pilot_execution_events` is the field `id` of a `pilot_queue` or `pilot_history` row, or the field `executionId` of a `pilot_task` answer. A `limit` is a whole number above 0; without it the daemon uses its default.
 

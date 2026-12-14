@@ -1780,6 +1780,12 @@ Examples:
 				p.Gateway().SetAdmissionStatusSource(gwDispatcher)
 				p.Gateway().SetBillingOverrideSource(gwDispatcher) // GH-6052
 			}
+			// GH-7037: the cost budget on GET /api/v1/budget. Gateway mode
+			// builds no GitHub rate-limit tracker, so github_rate reads
+			// have_data false here.
+			if gwEnforcer != nil {
+				p.Gateway().SetBudgetStatusSource(&budgetStatusAdapter{enforcer: gwEnforcer})
+			}
 
 			// GH-1585: Wire autopilot provider to gateway so /api/v1/autopilot returns live PR data
 			if gwAutopilotController != nil {
@@ -1825,6 +1831,7 @@ Examples:
 			// TASK-332: Wire alert metrics into the Prometheus exporter
 			if gwAlertsEngine != nil {
 				p.Gateway().SetAlertsMetricsSource(gwAlertsEngine)
+				p.Gateway().SetAlertReadSource(gwAlertsEngine) // GH-7036: GET /api/v1/alerts
 			}
 			if gwAutopilotController != nil {
 
@@ -3345,6 +3352,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// GH-4864: see the p.Gateway().SetVersion call above for rationale.
 		gwServer.SetVersion(version)
 		gwServer.SetAdapterHealthSource(&adapterHealthProviderAdapter{registry: adapterHealthRegistry})
+		gwServer.SetRateBudgetSource(rateBudgetTracker) // GH-7037: github_rate on GET /api/v1/budget
 
 		if autopilotController != nil {
 			gwServer.SetAutopilotProvider(&autopilotProviderAdapter{controller: autopilotController})
@@ -3805,6 +3813,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// TASK-332: Wire alert metrics into the Prometheus exporter (polling mode)
 	if gwServer != nil && alertsEngine != nil {
 		gwServer.SetAlertsMetricsSource(alertsEngine)
+		gwServer.SetAlertReadSource(alertsEngine) // GH-7036: GET /api/v1/alerts
 	}
 
 	// Initialize dispatcher for task queue (uses store created earlier)
@@ -3867,6 +3876,9 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	var enforcer *budget.Enforcer
 	if cfg.Budget != nil && cfg.Budget.Enabled && store != nil {
 		enforcer = budget.NewEnforcer(cfg.Budget, store)
+		if gwServer != nil {
+			gwServer.SetBudgetStatusSource(&budgetStatusAdapter{enforcer: enforcer}) // GH-7037: GET /api/v1/budget
+		}
 		// Wire alert callback to alerts engine
 		if alertsEngine != nil {
 			enforcer.OnAlert(func(alertType, message, severity string) {
@@ -4596,6 +4608,18 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// below only pages an operator starting on the second consecutive
 	// drain timeout instead of every 5-minute retry.
 	drainAlertGate := &drainTimeoutAlertGate{}
+	// GH-7035: the upgrader reports its phase, the drain times and the
+	// blocking runs here; /api/v1/status (and the MCP tool pilot_status) reads
+	// it joined with the last version check. Memory only: an exec restart
+	// starts the new binary idle.
+	hotUpgradeState := upgrade.NewHotUpgradeStateHolder()
+	if gwServer != nil {
+		gwServer.SetUpgradeStatusSource(&upgradeStatusAdapter{
+			state:   hotUpgradeState,
+			latest:  versionChecker.GetLatestInfo,
+			current: version,
+		})
+	}
 	go func() {
 		for {
 			select {
@@ -4651,6 +4675,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 					OnMaxWait: func(waited time.Duration, blockedBy []string) {
 						reportUpgradeMaxWait(alertsEngine, version, info.Latest, waited, blockedBy)
 					},
+					OnStateChange: hotUpgradeState.Set,
 					OnProgress: func(pct int, msg string) {
 						upgradeNotify(program, dashboard.NotifyUpgradeProgress(pct, msg)(), fmt.Sprintf("upgrade progress %d%%: %s", pct, msg))
 					},

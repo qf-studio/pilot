@@ -37,8 +37,14 @@ type toolSpec struct {
 }
 
 // argLimit is the optional argument limit: the number of what to read.
-func argLimit(what string) toolArg {
-	return toolArg{name: "limit", kind: argNumber, description: "The number of " + what + " to read (a whole number above 0). Without it the daemon uses its default."}
+// bounds, when not empty, names the default and the maximum of the daemon; it
+// follows "to read" so the description keeps its word order (GH-7042).
+func argLimit(what, bounds string) toolArg {
+	note := "a whole number above 0"
+	if bounds != "" {
+		note = bounds + "; " + note
+	}
+	return toolArg{name: "limit", kind: argNumber, description: "The number of " + what + " to read (" + note + "). Without it the daemon uses its default."}
 }
 
 // Shared arguments of the table.
@@ -56,7 +62,7 @@ var tools = []toolSpec{
 	{
 		name:        "pilot_status",
 		route:       "/api/v1/status",
-		description: "The state of the running Pilot daemon: its version, whether it runs, the WebSocket session count, the health of each adapter, whether the admission of new tasks is paused (with the owners of the pause and when a usage-limit pause lifts) and the billing mode in force with its source and expiry. JSON object.",
+		description: "The state of the running Pilot daemon: its version, whether it runs, the WebSocket session count, the health of each adapter, whether the admission of new tasks is paused (with the owners of the pause and when a usage-limit pause lifts), the billing mode in force with its source and expiry, and the self-upgrade state under the key upgrade: the version that waits, whether the daemon drains (the drain start and the end of the max wait) and the ids of the runs that block the upgrade (state off when the daemon runs no self-upgrade). JSON object.",
 	},
 	{
 		name:        "pilot_queue",
@@ -66,13 +72,13 @@ var tools = []toolSpec{
 	{
 		name:        "pilot_history",
 		route:       "/api/v1/history",
-		args:        []toolArg{argLimit("newest executions")},
+		args:        []toolArg{argLimit("newest executions", "")},
 		description: "The finished executions (status completed or failed) among the newest executions, newest first, with id, issueID, title, status, prURL, projectPath, completedAt and durationMs. The daemon reads limit newest executions (default 5) and drops the ones that have not finished, so the list can be shorter than limit. JSON array.",
 	},
 	{
 		name:        "pilot_run_logs",
 		route:       "/api/v1/logs",
-		args:        []toolArg{argLimit("log entries")},
+		args:        []toolArg{argLimit("log entries", "")},
 		description: "The newest log entries that the daemon stored for its runs (default 20), oldest first, each with ts (clock time), level, message and component. This is the run log of the store, not the log file of the daemon. JSON array.",
 	},
 	{
@@ -131,7 +137,7 @@ var tools = []toolSpec{
 		route: "/api/v1/briefs",
 		args: []toolArg{
 			{name: "kind", kind: argText, description: "daily or weekly: only the briefs of that cadence. Without it, both."},
-			argLimit("briefs (default 10, at most 100)"),
+			argLimit("briefs", "default 10, at most 100"),
 		},
 		description: "The stored daily and weekly briefs, newest first, each as the payload the daemon generated. JSON object {\"briefs\": [...]}.",
 	},
@@ -141,7 +147,7 @@ var tools = []toolSpec{
 		args: []toolArg{
 			{name: "q", kind: argText, required: true, description: "The text to find, 2 to 200 characters, matched without case."},
 			{name: "project", kind: argText, description: "The project path of the docs. The daemon answers 404 for a path other than the docs project it serves."},
-			argLimit("matched documents (default 20, at most 50)"),
+			argLimit("matched documents", "default 20, at most 50"),
 		},
 		description: "A plain text search over the Navigator documents (.agent) of the docs project of the daemon: query, entries (path, type, kind, title and the first matched line as snippet, in path order) and truncated (true when more documents match). JSON object.",
 	},
@@ -155,8 +161,19 @@ var tools = []toolSpec{
 			{name: "component", kind: argText, description: "Only lines whose component= value is exactly this text, for example autopilot or poller."},
 			{name: "task", kind: argText, description: "Only lines whose task_id= value is exactly this text, for example GH-123."},
 			{name: "contains", kind: argText, description: "Only lines that hold this plain text (at most 200 characters, no pattern), matched without case."},
-			argLimit("lines (default 100, at most 500)"),
+			argLimit("lines", "default 100, at most 500"),
 		},
 		description: "Lines of the log file of the daemon (the self-upgrade, the poller, the merge gates and the dispatcher log only there), each one masked for secrets again on read. The default range is the last 15 minutes; the answer holds the LAST limit lines that match, in file order: lines, truncated (true when more lines matched or the read range of 32 MB ended after since), from and to (the time of the first and last line). A line without its own time (a part of a panic text) matches only with no level, component or task filter. JSON object; the daemon answers 503 when it writes no log file.",
+	},
+	{
+		name:        "pilot_alerts",
+		route:       "/api/v1/alerts",
+		args:        []toolArg{argLimit("last fired alerts", "default 50, at most 200")},
+		description: "The alerts that are active now and the last fired alerts of the daemon, each text masked for secrets on read: enabled (false when alerts are off), active (id, rule, type, severity, title, message, source, project_path, metadata, created_at and channels), history (the newest fired alerts first: alert_id, rule, source, fired_at and delivered_to) and history_scope. The history lives in memory only: it starts empty after a restart or an upgrade of the daemon; the active alerts come back from the store. JSON object.",
+	},
+	{
+		name:        "pilot_budget",
+		route:       "/api/v1/budget",
+		description: "The cost budget of the day and the month with the pause state, and the GitHub rate-limit window of the daemon: cost (enabled false when the budget is off, else scope, daily_spent, daily_limit, daily_percent, monthly_spent, monthly_limit, monthly_percent, is_paused, pause_reason, blocked_tasks and last_updated) and github_rate (have_data false until the daemon has seen a GitHub answer with rate-limit headers, else remaining, limit, reset_at and floor_engaged). The token usage is in pilot_usage and the daily ticket cap in pilot_daily_cap. JSON object.",
 	},
 }

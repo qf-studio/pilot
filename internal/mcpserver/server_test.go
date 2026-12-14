@@ -19,12 +19,14 @@ import (
 
 const testToken = "test-pilot-api-token"
 
-// wantToolNames is the tool table of GH-6997 and pilot_daemon_log of GH-6998.
+// wantToolNames is the tool table of GH-6997, pilot_daemon_log of GH-6998,
+// pilot_alerts of GH-7036 and pilot_budget of GH-7037.
 var wantToolNames = []string{
 	"pilot_status", "pilot_queue", "pilot_history", "pilot_run_logs", "pilot_metrics",
 	"pilot_autopilot", "pilot_execution", "pilot_execution_events", "pilot_task",
 	"pilot_task_events", "pilot_usage", "pilot_daily_cap", "pilot_approvals",
-	"pilot_briefs", "pilot_docs_search", "pilot_daemon_log",
+	"pilot_briefs", "pilot_docs_search", "pilot_daemon_log", "pilot_alerts",
+	"pilot_budget",
 }
 
 // daemonCall is one request that the fake daemon got.
@@ -128,8 +130,8 @@ func TestMCPServerListsReadOnlyTools(t *testing.T) {
 			t.Errorf("tool %s has no description", tool.Name)
 		}
 	}
-	if len(got) != 16 {
-		t.Errorf("server lists %d tools, want 16", len(got))
+	if len(got) != 18 {
+		t.Errorf("server lists %d tools, want 18", len(got))
 	}
 	want := append([]string(nil), wantToolNames...)
 	sort.Strings(got)
@@ -173,6 +175,9 @@ func TestMCPServerCallsRoutes(t *testing.T) {
 			"since": "2026-12-10T09:00:00Z", "until": "2026-12-10T10:00:00Z", "level": "warn",
 			"component": "autopilot", "task": "GH-12", "contains": "merge gate", "limit": 50,
 		}, "/api/v1/daemon-log", "component=autopilot&contains=merge+gate&level=warn&limit=50&since=2026-12-10T09%3A00%3A00Z&task=GH-12&until=2026-12-10T10%3A00%3A00Z"},
+		{"alerts", "pilot_alerts", nil, "/api/v1/alerts", ""},
+		{"alerts with limit", "pilot_alerts", map[string]any{"limit": 5}, "/api/v1/alerts", "limit=5"},
+		{"budget", "pilot_budget", nil, "/api/v1/budget", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -379,5 +384,30 @@ func TestMCPServerImportsNoStore(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no source file checked")
+	}
+}
+
+// mutation pin: argLimit puts the bounds of the limit between "The number of" and "to read" -> this test fails
+func TestToolLimitDescriptionWordOrder(t *testing.T) {
+	const wantAlerts = "The number of last fired alerts to read (default 50, at most 200; a whole number above 0). Without it the daemon uses its default."
+	found := false
+	for _, tool := range tools {
+		for _, arg := range tool.args {
+			if arg.name != "limit" {
+				continue
+			}
+			if strings.Contains(arg.description, ") to read") {
+				t.Errorf("tool %s: limit description has the bounds before \"to read\": %q", tool.name, arg.description)
+			}
+			if tool.name == "pilot_alerts" {
+				found = true
+				if arg.description != wantAlerts {
+					t.Errorf("pilot_alerts limit description = %q\nwant %q", arg.description, wantAlerts)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("pilot_alerts has no limit argument")
 	}
 }
