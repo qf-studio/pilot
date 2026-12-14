@@ -1,6 +1,6 @@
 # TASK-581: Bootstrap unit economics — measure deep-research cost per repo size, set the per-repo cap and the degrade path
 
-**Status**: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work and no cost run until the founder opens it again. State at the park: the harness is on main (#5788, closed 10-21); the live cost run on the box (limit 250 USD) was never done; the five choices D1 to D5 have no answer. Before: 🚀 HARNESS DISPATCHED 2026-10-21 → [#5788](https://github.com/qf-studio/pilot/issues/5788); the live 4-repo run is an operator step on the founder box (spends real Opus tokens); caps below are provisional until the run lands.
+**Status**: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for a written plan only: the section "Plan for one small measurement". No run and no spend. Each run needs a second word of the founder with a spend limit.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work and no cost run until the founder opens it again. State at the park: the harness is on main (#5788, closed 10-21); the live cost run on the box (limit 250 USD) was never done; the five choices D1 to D5 have no answer. Before: 🚀 HARNESS DISPATCHED 2026-10-21 → [#5788](https://github.com/qf-studio/pilot/issues/5788); the live 4-repo run is an operator step on the founder box (spends real Opus tokens); caps below are provisional until the run lands.
 **Created**: 2026-10-21
 **Assignee**: Navigator plans · Pilot builds the harness · founder runs the matrix and decides D1–D5
 **Parent**: [TASK-549](TASK-549-legacy-repo-navigator-bootstrap.md) (legacy-repo bootstrap) · **Sibling**: [TASK-546](archive/PILOT-CLOUD-TASKS-MOVED.md) (pricing v3, D11) · [TASK-405](archive/PILOT-CLOUD-TASKS-MOVED.md)
@@ -137,6 +137,34 @@ Reading: at a $25 cap the free bootstrap pays for itself in the first month if �
 5. **Model fallback is not a degrade step** — switching Stage 1 to Sonnet mid-run loses the cache namespace and the depth claim; Sonnet Stage 1 is measured only to price a cheaper tier later.
 
 The XL-scoped runs in the matrix test step 2 directly: the acceptance bar is that the scoped XL run meets the same evidence-validity and ticket-count bar as an L run at full depth, at ≤ the soft cap.
+
+---
+
+## Plan for one small measurement (2026-12-14, a plan only, no run)
+
+The founder opened this task again on 2026-12-14 for a written plan. No run and no spend happened.
+
+**What the code gives today** (a read of main on 2026-12-14):
+- The harness of #5788 is in `scripts/bench/` (`bootstrap-cost.sh`, `bootstrap_report.py`, `prices.json`); the Makefile has the targets `test-bench` and `bench-bootstrap-report`. Its full matrix is 30 sessions with the limits `--max-usd` 40 and `--matrix-max-usd` 250. Stage 0 is the command `pilot navigator bootstrap`; the script header says that stage 0 has NO budget flag.
+- The bootstrap session records one execution with the id `bootstrap-` and the date, with tokens, an estimated cost and a reported cost. Its limits are constants: 60 turns and 10 minutes. No config key caps it in USD or in turns.
+- The MCP tool `pilot_usage` returns the estimated and the reported cost for each execution since a time. `pilot_history` and `pilot_execution` have no cost field.
+
+**The smallest measurement** (one session, on the canary box, by an operator):
+1. A dry run: `scripts/bench/bootstrap-cost.sh --repos sqlx --runs 1 --stages 0 --dry-run`.
+2. The run with the same command and no `--dry-run`: one bootstrap session on the smallest repository of the matrix.
+3. The read: `pilot_usage` with the start time of the run; keep the row whose id begins with `bootstrap-`. Trust the REPORTED cost; the price table of the estimate is old.
+4. Then the same for one medium repository, when the first number is below the soft limit of the cost model.
+
+**Not proved, check before the run**: that the command writes its execution into the store that the daemon serves, and that the usage route returns rows with the id `bootstrap-`.
+
+**What is missing for a product decision**:
+- A budget key for the bootstrap session (USD or turns). Without it, the value `bootstrap: auto` for hosted projects has no cap for each project.
+- With the automatic mode in a worktree, the filled README does not reach the clone (TASK-549, leg D1), so after a restart of the daemon the paid session can run again. D1 must be released before a measurement of the automatic mode.
+- No route or tool starts a bootstrap; a run needs a shell on the box.
+
+### Waits for you
+- [ ] The go and the spend limit for the smallest measurement (one session; the hard limit of the cost model is 40 USD)
+- [ ] A budget key for the bootstrap session: a ticket now, or after the first number
 
 ---
 

@@ -1,6 +1,6 @@
 # TASK-549: Legacy repo bootstrap — build real Navigator context on first run, persist it, and price it
 
-**Status**: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work until the founder opens it again. State at the park: the bootstrap session and the copy-back are on main (#5679, #5680, closed 10-14), with a manual trigger; the cold-start bench was not run; the console part waits on console#401; the three choices D1 to D3 have no answer. Before: 🚀 **PHASES 2+3 DISPATCHED 2026-10-14** — [#5679](https://github.com/qf-studio/pilot/issues/5679) bootstrap session (trigger config `navigator.bootstrap` default **manual** until D1 is answered) · [#5680](https://github.com/qf-studio/pilot/issues/5680) copy-back of worktree learnings. Phase 1 (cold-start bench) is a Navigator-session job, not filed. Phase 4 waits on console#401; phase 5 waits on D3.
+**Status**: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for the docs of a hosted project. A research of the code found two engine gaps, and two leg texts are written: D1 (the README of a scaffold or of a bootstrap session does not reach the project clone: the copy-back list has no README) and D2 (the docs routes do not know a project by its name). Evidence: a hosted canary answered 404 "no .agent directory" with no project and 404 "not found" for its project name. Not dispatched: the go of the founder is open. The cost measurement is TASK-581; each box step and each model spend needs a second word of the founder.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work until the founder opens it again. State at the park: the bootstrap session and the copy-back are on main (#5679, #5680, closed 10-14), with a manual trigger; the cold-start bench was not run; the console part waits on console#401; the three choices D1 to D3 have no answer. Before: 🚀 **PHASES 2+3 DISPATCHED 2026-10-14** — [#5679](https://github.com/qf-studio/pilot/issues/5679) bootstrap session (trigger config `navigator.bootstrap` default **manual** until D1 is answered) · [#5680](https://github.com/qf-studio/pilot/issues/5680) copy-back of worktree learnings. Phase 1 (cold-start bench) is a Navigator-session job, not filed. Phase 4 waits on console#401; phase 5 waits on D3.
 **Created**: 2026-10-13
 **Assignee**: Navigator plans · Pilot executes (pilot repo first, console second)
 **Parent**: [TASK-405](archive/PILOT-CLOUD-TASKS-MOVED.md) · **Sibling**: [TASK-546](archive/PILOT-CLOUD-TASKS-MOVED.md) (pricing v3; D11 there points here) · [TASK-531](TASK-531-chat-issue-untracked-path-rewrite.md) (chat cites untracked `.agent/`)
@@ -76,6 +76,154 @@ Founder answers "D1–D3 ok" or sends changes.
 - [ ] `product/ONBOARDING.md` "No Navigator detected" → "Pilot will build it: ~10 tickets of your allowance"; site line under "What's included"; `PRICING-MODEL.md` bootstrap note.
 
 **Dispatch order**: 1 → 2 → 3 (pilot leg first, console leg after) → 4 → 5. Phase 4 depends on TASK-546 Phase 1 (ledger).
+
+---
+
+## Route (opened again 2026-12-14)
+
+The founder opened this task again on 2026-12-14 for the docs of a hosted project: the Docs page of the console shows documents for a project of a hosted box. The steps below need no box step and no model spend.
+
+### Phase A: The engine gaps
+- [ ] A1. The README of a Navigator scaffold or of a bootstrap session reaches the project clone, so the docs routes and the next run see it
+- [ ] A2. The docs routes know a configured project by its name, and they tell "unknown project" from "no documents yet"
+
+### Phase B: Hosted projects (each step needs the founder's word)
+- [ ] B1. The cost of one bootstrap session is measured on the canary (TASK-581; model spend)
+- [ ] B2. The hosted config writes `navigator: true` for each project, and the bootstrap value that the founder chooses (the console; a restart of each box)
+
+### Waits for you
+- [ ] The go for the dispatch of A1 and A2
+- [ ] A2: a daemon that serves several projects gives the docs of each configured project to each caller with the API token. Recommended: yes, only when the dashboard scope of the daemon is "all"; else only its own project, by path or by name
+
+---
+
+## Legs
+
+Two tickets. They change different packages and can run at the same time.
+
+### LEG D1 — repo: qf-studio/pilot — title: fix(executor): the Navigator README of a run reaches the project clone — the copy-back copies DEVELOPMENT-README.md with a rule that a filled README is never replaced by a placeholder
+
+probe: present qf-studio/pilot func[[:space:]]CopyNavigatorBackFromWorktree\(worktreePath
+probe: present qf-studio/pilot func[[:space:]]copyNavigatorBackNoFollow\(worktreePath
+probe: present qf-studio/pilot func[[:space:]]isNavigatorCopyBackPath\(path
+probe: present qf-studio/pilot func[[:space:]]navigatorReadmeHasPlaceholder\(projectPath
+probe: absent  qf-studio/pilot func[[:space:]]TestCopyNavigatorBack_ReadmeReachesTheClon[e]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-549. With `navigator: true` on a project, the first run creates the folder `.agent/` in the WORKTREE of the run (maybeInitNavigator in `internal/executor/runner_git.go`, Initialize in `internal/executor/navigator.go`). At the end of the task the copy-back copies a fixed list of folders from the worktree to the project clone: knowledge/memories, sops and system, and it merges the knowledge graph (the list navigatorCopyBackDirs and the function CopyNavigatorBackFromWorktree in `internal/executor/worktree.go`; the variant for a second OS user is copyNavigatorBackNoFollow in `internal/executor/navigator_agent_copy.go`). The file `.agent/DEVELOPMENT-README.md` is NOT in that list.
+
+Three effects follow:
+- The docs routes of the daemon (`internal/gateway/docs.go`) read `.agent` of the clone. After the first run of a new project the clone has one seed file and no README.
+- The function IsInitialized checks only the README, so each later run sees a clone that is "not initialized" and makes the scaffold again in its worktree.
+- The bootstrap session in the automatic mode (maybeBootstrapNavigator calls ExecuteNavigatorBootstrap with the worktree path, `internal/executor/navigator_bootstrap.go`) fills the README in the worktree. The filled README is lost with the worktree. The guard is one time for each process, so after a restart of the daemon the PAID session can run again for the same project.
+
+The command `pilot navigator bootstrap` writes into the clone directly and has no such gap.
+
+The copy-back has rules that must stay: it never writes a path that git tracks in the clone, it does not copy a tracked file that the run did not change, it never deletes, and it writes each file in one step. The check of a clean project root (`internal/executor/finish_tripwires.go`, isNavigatorCopyBackPath) lets untracked files of the copy-back list pass.
+
+## Scope
+
+1. The copy-back also handles the ONE file `.agent/DEVELOPMENT-README.md`, with the rules of the list above and one more rule for this file:
+   - The clone has no README: copy it.
+   - The clone has a README: copy only when the README of the clone has a placeholder section (navigatorReadmeHasPlaceholder) AND the README of the worktree has none. A filled README is never replaced by a placeholder, and a filled README is never replaced by a different filled README.
+   - git tracks the README in the clone: never write it.
+2. The same rule in BOTH functions: CopyNavigatorBackFromWorktree and copyNavigatorBackNoFollow. Put the decision in one helper that both call, so the two cannot differ.
+3. `internal/executor/finish_tripwires.go`, isNavigatorCopyBackPath: the path `.agent/DEVELOPMENT-README.md` counts as a copy-back path, so an untracked README in the clone is not "dirt" of the project root.
+4. No change of the commit step: `.agent/` stays out of each commit and each pull request (the list defaultExcludeDirs of `internal/executor/git.go`).
+5. Do NOT add `.nav-config.json`, the folder tasks or the folder of the context markers to the copy-back.
+6. The count that the copy-back returns includes the README when it was written. The log line of the copy-back names it.
+7. `.agent/system/FEATURE-MATRIX.md`: the row of the Navigator copy-back names the README and its rule.
+8. Tests, table-driven, in the test files of the copy-back (`internal/executor/navigator_copyback_test.go` and the test file of the no-follow variant); each case for BOTH functions:
+   - TestCopyNavigatorBack_ReadmeReachesTheClone: the clone has no `.agent`; after the copy-back the clone has the README of the worktree.
+   - The clone README has a placeholder and the worktree README is filled: replaced.
+   - The clone README is filled and the worktree README has a placeholder: kept, byte for byte.
+   - Both filled and different: kept.
+   - git tracks the README in the clone: untouched (extend TestCopyNavigatorBackFromWorktree_RefusesGitTrackedPaths).
+   - A README that is a symbolic link in the worktree is not followed by the no-follow variant (the rule that the variant has for its other paths).
+   - The tripwire: an untracked `.agent/DEVELOPMENT-README.md` in the clone does not fail the clean-root check; a different untracked Markdown file at the top of that folder still does.
+   - One test through the real functions: a scaffold in a worktree (Initialize), then the copy-back, then IsInitialized of the CLONE is true.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'CopyNavigatorBack|NavigatorCopy|FinishTripwire|RootClean|NavigatorBootstrap'` passes; paste the output into the PR body.
+- [ ] Copy the README with no placeholder check -> the case of the filled clone README fails
+- [ ] Change only one of the two functions -> a case of the other function fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the bootstrap session, of its mode or of its limits. A budget key for the bootstrap. A run of the bootstrap in the clone in place of the worktree. The docs routes of the gateway. A commit of `.agent/` into a repository. The hosted config.
+
+## Refs
+
+- Navigator TASK-549 in this repo
+- GH-5679, GH-5680 (the bootstrap session and the copy-back)
+
+---
+
+### LEG D2 — repo: qf-studio/pilot — title: feat(gateway): the docs routes know a configured project by its name — tree, file, search and summary take the name or the path of a project of the daemon, and never a path that is not in the config
+
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleGitGraph\(
+probe: present qf-studio/pilot gitGraphProjects[[:space:]]+comms\.ProjectSource
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleDocsTree\(
+probe: absent  qf-studio/pilot func[[:space:]]TestDocsProjectByNam[e]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-549. The docs routes of the daemon (`internal/gateway/docs.go`: the tree, one file, the search and the summary) read the folder `.agent` of ONE project path, which the start code sets with SetDocsProjectPath. The function resolveDocsAgentRoot compares the query value project, as a path, with that one path. A project NAME never matches. On a hosted box on 2026-12-14 the route answered 404 {"error":"not found"} for the name of its own project, and 404 {"error":"no .agent directory"} with no project value. The console knows a project by its name.
+
+A second route already resolves a project by name in a safe way: handleGitGraph in `internal/gateway/dashboard.go` reads the project from the registry gitGraphProjects (the type comms.ProjectSource: GetProjectByName, which ignores the letter case, and ListProjects). The value of the request never becomes a path; the path comes only from the config. Both start sites set that registry, and a test pins the wiring (`cmd/pilot/docs_wiring_test.go`).
+
+The daemon has a dashboard scope: with the start flag --dashboard-scope all its queue, history and ticket routes serve each project; without it they serve one project. Read how the server stores this scope (the routes of `internal/gateway/events.go` use it).
+
+The founder's rule (2026-12-14, the recommended choice; check the task document for a later answer): the docs of a project that is NOT the docs project of the daemon are served only when the dashboard scope is all. The own project is served by its path or by its name in each scope.
+
+## Scope
+
+1. resolveDocsAgentRoot resolves the query value project in this order:
+   - No value: the docs project of the daemon, as today.
+   - The value matches the docs project path (the compare of today): that project.
+   - The value is the name of a configured project (GetProjectByName of the registry): the path of that project from the config.
+   - The value, as a canonical path, is the path of a configured project (ListProjects): that project.
+   - Else: 404 with the body of today for an unknown project ("not found").
+2. The scope rule: when the resolved project is not the docs project of the daemon and the dashboard scope is not all, answer 404 "not found" (the same body as an unknown project, so the answer does not tell that the project exists).
+3. With no registry set (nil), the function works as today.
+4. The path of the answer comes ONLY from the config or from SetDocsProjectPath. No value of the request is joined into a path. Each guard of today stays: the stat of `.agent`, the file path check with resolved symbolic links, the limit of 512 KB with status 413, and Markdown files only.
+5. A known project with no folder `.agent` answers 404 {"error":"no .agent directory"}, as today for the docs project. An unknown project answers 404 {"error":"not found"}. Keep the two bodies different; a comment says that the console reads the difference.
+6. One change in the resolver covers the four routes; check each of the four call sites.
+7. `internal/mcpserver/tools.go`: the description of the argument project of pilot_docs_search says "the name or the path of a configured project". `docs/content/features/mcp-server.mdx` when it names the argument. `.agent/system/FEATURE-MATRIX.md`: the row of the docs routes names the lookup by name and the scope rule.
+8. Tests, table-driven, in `internal/gateway/docs_test.go`, with a fake registry of two projects in temporary directories (one with `.agent`, one without). Test names begin with TestDocsProjectByName:
+   - The name of the docs project, in a different letter case: its tree.
+   - With the scope all: the second project by name and by path: its answer; the project with no `.agent`: "no .agent directory".
+   - With the scope of one project: the second project by name and by path: "not found".
+   - An unknown name, the value "../x", an absolute path that is not in the config: "not found", and no file outside the two projects is read.
+   - No registry: the answers of today.
+   - The same name case for the routes of one file, of the search and of the summary.
+   - A file over 512 KB of the second project: 413.
+   - The wiring test of `cmd/pilot/docs_wiring_test.go` still passes; extend it when the resolver needs a new setter.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/mcpserver/ ./cmd/pilot/ -run 'Docs|MCPServer'` passes; paste the output into the PR body.
+- [ ] Join the request value into a path -> the case of the value "../x" fails
+- [ ] Remove the scope rule -> the case of the second project with the scope of one project fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of what the tree lists or of the file limits. A docs source that is not `.agent`. The Navigator scaffold, the copy-back and the bootstrap. A config key. The console.
+
+## Refs
+
+- Navigator TASK-549 in this repo
+- GH-5003 (the shared body of an unknown project and a missing file)
 
 ---
 
