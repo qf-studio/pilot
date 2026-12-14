@@ -52,7 +52,7 @@ func TestMCPServerControlDocsCheck(t *testing.T) {
 		readRows += "| `" + tool.name + "` | text | none |\n"
 	}
 	controlRow := func(name string) string { return "| `" + name + "` | text | none |\n" }
-	decideRow := controlRow("pilot_approval_decide")
+	decideRow := controlRow("pilot_approval_decide") + controlRow("pilot_task_retry")
 	tests := []struct {
 		name string
 		page string

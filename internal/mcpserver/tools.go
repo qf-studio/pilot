@@ -221,7 +221,9 @@ var tools = []toolSpec{
 // while one waits or runs answers busy and changes nothing (GH-7059). The
 // one exception is pilot_approval_decide (GH-7060): destructive true and
 // idempotent false, as an approve can merge a pull request, a decision is
-// final and a second decision answers 409.
+// final and a second decision answers 409. pilot_task_retry (GH-7061) is
+// destructive false and idempotent false: a second retry relabels the issue
+// again and can start a second run.
 var controlTools = []toolSpec{
 	{
 		name:        "pilot_admission_pause",
@@ -268,7 +270,34 @@ var controlTools = []toolSpec{
 		idempotent:  false,
 		description: "Decide an approval request of the daemon: approve, reject or request changes. Get the request id from pilot_approvals first. An approve of a pull request can merge it. A decision is final: it cannot be changed, and a second decision on the same request comes back as a tool error with the daemon answer 409. Ask the person before an approve unless the person already said which request to approve. The decider that the daemon records is fixed by this tool (mcp: and the client name), not chosen by the caller. The answer is requestId, decision, by and decidedAt. JSON object.",
 	},
+	{
+		name:   "pilot_task_retry",
+		route:  "/api/v1/control/tasks/{taskId}/retry",
+		method: "POST",
+		args: []toolArg{
+			{name: "task_id", kind: argText, required: true, pathKey: "taskId",
+				description: "The task id of a GitHub ticket as the daemon stores it, for example GH-123."},
+			argTaskProject,
+		},
+		body: func(v map[string]string) any {
+			return taskRetryBody{Project: v["project"]}
+		},
+		destructive:  false,
+		idempotent:   false,
+		statusErrors: map[int]string{http.StatusNotImplemented: errNoTaskRetry},
+		description:  "Retry a GitHub ticket whose last run failed, was held for a person, stalled or was canceled. It changes labels on the issue so that the daemon starts the ticket again at one of its next polls; it does not queue a run itself. The answer lists the label changes (result and changes; result gesture applied, status 202). A refusal comes back as a tool error with the daemon answer: 404 unknown task, 409 in progress, already done, not retriable, issue closed, open pull request or retry budget used up. Read the result later with pilot_task. JSON object.",
+	},
 }
+
+// taskRetryBody is the JSON body of pilot_task_retry: the project only when
+// the caller gave it.
+type taskRetryBody struct {
+	Project string `json:"project,omitempty"`
+}
+
+// errNoTaskRetry is the tool error of pilot_task_retry for a daemon that runs
+// no GitHub poller (status 501, the gateway mode).
+const errNoTaskRetry = "this daemon has no task retry"
 
 // approvalDecisions are the decision words of pilot_approval_decide, the
 // words of the decision route of the daemon.

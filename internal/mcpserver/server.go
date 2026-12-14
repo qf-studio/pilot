@@ -45,7 +45,7 @@ type Options struct {
 // controlInstructions with one.
 const (
 	readInstructions    = "Read tools for the state of a running Pilot daemon. Each tool calls one GET route of the daemon API and returns its body as text; no tool changes state."
-	controlInstructions = "Tools for a running Pilot daemon. The control tools pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start and pilot_approval_decide change state: each calls one POST control route of the daemon API with the control token. Each other tool only reads: it calls one GET route of the daemon API and returns its body as text."
+	controlInstructions = "Tools for a running Pilot daemon. The control tools pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start, pilot_approval_decide and pilot_task_retry change state: each calls one POST control route of the daemon API with the control token. Each other tool only reads: it calls one GET route of the daemon API and returns its body as text."
 )
 
 // New builds the MCP server with one read-only tool for each entry of the

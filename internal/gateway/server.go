@@ -182,6 +182,43 @@ type UpgradeRequestSource interface {
 	RequestUpgrade() UpgradeRequest
 }
 
+// TaskRetryResult is the result word of a retry of a GitHub ticket
+// (GH-7061): the field result of POST /api/v1/control/tasks/{taskId}/retry.
+type TaskRetryResult string
+
+const (
+	// TaskRetryApplied means the label gesture is on the issue; the poller
+	// or a re-arm probe of the daemon acts at one of its next ticks.
+	TaskRetryApplied TaskRetryResult = "gesture applied"
+	// TaskRetryUnknownTask means no execution row has the task id.
+	TaskRetryUnknownTask TaskRetryResult = "unknown task"
+	// TaskRetryInProgress means the last row is queued or running.
+	TaskRetryInProgress TaskRetryResult = "in progress"
+	// TaskRetryAlreadyDone means the last row is completed.
+	TaskRetryAlreadyDone TaskRetryResult = "already done"
+	// TaskRetryNotRetriable means the last row has a status with no
+	// gesture (superseded, for example). The source may follow the word
+	// with ": " and that status.
+	TaskRetryNotRetriable TaskRetryResult = "not retriable"
+	// TaskRetryIssueClosed means the GitHub issue is closed.
+	TaskRetryIssueClosed TaskRetryResult = "issue closed"
+	// TaskRetryOpenPullRequest means a pull request is open for the
+	// branch of the task.
+	TaskRetryOpenPullRequest TaskRetryResult = "open pull request"
+	// TaskRetryBudgetUsedUp means the issue has a retry-exhausted label.
+	TaskRetryBudgetUsedUp TaskRetryResult = "retry budget used up"
+)
+
+// TaskRetrySource applies the retry gesture of a GitHub ticket (GH-7061):
+// the control route tasks/{taskId}/retry. It returns the result word and
+// the label changes that it made, in order. An error means a call failed
+// in the middle; the changes made before it stay. Only polling mode runs
+// the re-arm probes that read the gesture, so gateway mode leaves it nil
+// and the route answers 501.
+type TaskRetrySource interface {
+	RetryTask(taskID, projectPath string) (TaskRetryResult, []string, error)
+}
+
 // PollerUpSource exposes per-adapter poller up/down state for the
 // pilot_poller_up Prometheus gauge (GH-5588). An AdapterHealthSource that also
 // implements it is wired into the exporter automatically.
@@ -220,6 +257,7 @@ type Server struct {
 	billingOverrideSource    BillingOverrideSource  // GH-6052: runtime billing-mode override
 	upgradeSource            UpgradeStatusSource    // GH-7035: self-upgrade state on /api/v1/status
 	upgradeRequestSource     UpgradeRequestSource   // GH-7059: control route upgrade; nil = no self-upgrade (501)
+	taskRetrySource          TaskRetrySource        // GH-7061: control route tasks/{taskId}/retry; nil = no retry (501)
 	budgetStatusSource       BudgetStatusSource     // GH-7037: cost budget on /api/v1/budget; nil = budget off
 	rateBudgetSource         RateBudgetSource       // GH-7037: GitHub rate-limit window on /api/v1/budget; nil = no tracker
 	dashboardStore           DashboardStore
@@ -689,6 +727,15 @@ func (s *Server) SetUpgradeRequestSource(source UpgradeRequestSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.upgradeRequestSource = source
+}
+
+// SetTaskRetrySource wires the retry gesture of a GitHub ticket into the
+// control route tasks/{taskId}/retry (GH-7061). Only polling mode calls it;
+// gateway mode never does.
+func (s *Server) SetTaskRetrySource(source TaskRetrySource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskRetrySource = source
 }
 
 // SetGitGraphPath sets the project path used by the /api/v1/gitgraph endpoint.
