@@ -750,7 +750,9 @@ func (s *Server) SetGitGraphPath(path string) {
 
 // SetGitGraphProjects sets the project registry that resolves the
 // /api/v1/gitgraph?project=<name> query and backs /api/v1/gitgraph/projects.
-// With a nil source any ?project= value is answered 404. Must be called at
+// With a nil source any ?project= value is answered 404. The docs routes
+// (resolveDocsAgentRoot) read the same registry to resolve ?project= by name
+// or configured path (GH-7077). Must be called at
 // BOTH daemon construction sites next to SetGitGraphPath.
 func (s *Server) SetGitGraphProjects(src comms.ProjectSource) {
 	s.mu.Lock()

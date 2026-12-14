@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/qf-studio/pilot/internal/comms"
 	"github.com/qf-studio/pilot/internal/memory"
 )
 
@@ -108,30 +109,53 @@ type docsFileResponse struct {
 	ModifiedAt time.Time `json:"modifiedAt"`
 }
 
-// resolveDocsAgentRoot resolves the request's ?project= against the
-// daemon's configured docsProjectPath and returns the .agent/ directory to
-// serve from. Mirrors the dashboard/events.go convention (dashboard.go:
-// SetDashboardProjectPath, events.go's handleTaskEvents doc comment): a
-// deployment is scoped to a single project directory, so a caller may omit
-// ?project= entirely; if it names one, it must canonicalize (the #4297
-// lesson: compare canonicalized forms, not raw strings) to the configured
-// path or the request is treated as an unknown project.
+// resolveDocsAgentRoot resolves the request's ?project= and returns the
+// .agent/ directory to serve from. The value is matched, in this order,
+// against: nothing (no value: the daemon's docsProjectPath), the
+// docsProjectPath itself, the name of a configured project
+// (gitGraphProjects.GetProjectByName, case-insensitive), and the path of a
+// configured project (ListProjects). Paths are compared in canonical form
+// (the #4297 lesson: compare canonicalized forms, not raw strings). Anything
+// else is an unknown project. With no registry set, only the first two
+// matches exist (the GH-5003 behavior).
+//
+// Decision: ?project= is only ever a lookup key (the handleGitGraph rule).
+// The path served comes from SetDocsProjectPath or from the config, never
+// from the request, so no request value is joined into a filesystem path.
+//
+// Decision (TASK-549, founder 2026-12-14): a configured project other than
+// the docs project is served only when the dashboard scope is all
+// (dashboardProjectPath == ""). In a scope of one project it answers the
+// unknown-project body, so the answer does not tell that the project exists.
 //
 // Returns ok=false with the status/body already decided by the caller's
 // contract: unknown project and "no .agent directory" are distinguished
 // (the former shares docsNotFoundMsg with file-not-found; the latter has
-// its own body so the console can render "not a Navigator-managed repo").
+// its own body because the console reads the difference to render "not a
+// Navigator-managed repo").
 func (s *Server) resolveDocsAgentRoot(r *http.Request) (agentRoot string, status int, msg string, ok bool) {
 	s.mu.RLock()
 	configured := s.docsProjectPath
+	projects := s.gitGraphProjects
+	scopeAll := s.dashboardProjectPath == ""
 	s.mu.RUnlock()
 
 	projectPath := configured
 	if reqProject := r.URL.Query().Get("project"); reqProject != "" {
-		if configured == "" || memory.CanonicalizeProjectPath(reqProject) != memory.CanonicalizeProjectPath(configured) {
-			return "", http.StatusNotFound, docsNotFoundMsg, false
+		projectPath = ""
+		canonConfigured := ""
+		if configured != "" {
+			canonConfigured = memory.CanonicalizeProjectPath(configured)
 		}
-		projectPath = configured
+		if canonConfigured != "" && memory.CanonicalizeProjectPath(reqProject) == canonConfigured {
+			projectPath = configured
+		} else if registered := docsRegistryProjectPath(projects, reqProject); registered != "" {
+			own := canonConfigured != "" && memory.CanonicalizeProjectPath(registered) == canonConfigured
+			if !own && !scopeAll {
+				return "", http.StatusNotFound, docsNotFoundMsg, false
+			}
+			projectPath = registered
+		}
 	}
 	if projectPath == "" {
 		return "", http.StatusNotFound, docsNotFoundMsg, false
@@ -146,7 +170,27 @@ func (s *Server) resolveDocsAgentRoot(r *http.Request) (agentRoot string, status
 	return agentRoot, 0, "", true
 }
 
-// handleDocsTree serves GET /api/v1/docs/tree?project=<path>&limit=<n>
+// docsRegistryProjectPath returns the configured path of the project that
+// reqProject names, by name first and then by canonical path, or "" when
+// projects is nil or no configured project matches. The returned path is
+// always the config's, never reqProject.
+func docsRegistryProjectPath(projects comms.ProjectSource, reqProject string) string {
+	if projects == nil {
+		return ""
+	}
+	if p := projects.GetProjectByName(reqProject); p != nil && p.Path != "" {
+		return p.Path
+	}
+	canonReq := memory.CanonicalizeProjectPath(reqProject)
+	for _, p := range projects.ListProjects() {
+		if p != nil && p.Path != "" && memory.CanonicalizeProjectPath(p.Path) == canonReq {
+			return p.Path
+		}
+	}
+	return ""
+}
+
+// handleDocsTree serves GET /api/v1/docs/tree?project=<name|path>&limit=<n>
 // (GH-5003 / TASK-466 read leg). Walks the four Navigator subtrees plus the
 // top-level README and returns a flat, sorted entry list with per-kind
 // knowledge counts.
@@ -195,7 +239,7 @@ func (s *Server) handleDocsTree(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleDocsFile serves GET /api/v1/docs/file?project=<path>&path=<relative>
+// handleDocsFile serves GET /api/v1/docs/file?project=<name|path>&path=<relative>
 // (GH-5003 / TASK-466 read leg). path is relative to .agent/ and must
 // resolve inside one of docsSubtrees or be the top-level README; validation
 // is allowlist-shaped, never an arbitrary filesystem read.
@@ -419,7 +463,7 @@ type docsSearchResponse struct {
 	Truncated bool              `json:"truncated"`
 }
 
-// handleDocsSearch serves GET /api/v1/docs/search?project=<path>&q=<text>&limit=<n>
+// handleDocsSearch serves GET /api/v1/docs/search?project=<name|path>&q=<text>&limit=<n>
 // (GH-6973). A plain, case-insensitive text search over the documents the
 // tree lists, in the tree's path order: one entry per document with a match,
 // carrying its first matched line. No index and no cache — each request
@@ -648,7 +692,7 @@ type docsSummaryResponse struct {
 	Graph  *docsSummaryGraph `json:"graph"`
 }
 
-// handleDocsSummary serves GET /api/v1/docs/summary?project=<path>
+// handleDocsSummary serves GET /api/v1/docs/summary?project=<name|path>
 // (GH-5857): created/updated-this-week counts for docs and memories, memory
 // total, and graph.json node/edge counts plus its updatedAt. Same auth and
 // project scoping as the tree route.

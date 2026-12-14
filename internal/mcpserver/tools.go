@@ -178,7 +178,7 @@ var tools = []toolSpec{
 		route: "/api/v1/docs/search",
 		args: []toolArg{
 			{name: "q", kind: argText, required: true, description: "The text to find, 2 to 200 characters, matched without case."},
-			{name: "project", kind: argText, description: "The project path of the docs. The daemon answers 404 for a path other than the docs project it serves."},
+			{name: "project", kind: argText, description: "The name or the path of a configured project. Without it, the docs project of the daemon. The daemon answers 404 for a project that is not in its config, and for a project other than its docs project unless its dashboard scope is all."},
 			argLimit("matched documents", "default 20, at most 50"),
 		},
 		description: "A plain text search over the Navigator documents (.agent) of the docs project of the daemon: query, entries (path, type, kind, title and the first matched line as snippet, in path order) and truncated (true when more documents match). JSON object.",
