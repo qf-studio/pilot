@@ -1219,6 +1219,20 @@ var navigatorCopyBackDirs = []string{
 // navigatorCopyBackGraph is the knowledge graph, merged by id rather than copied.
 const navigatorCopyBackGraph = ".agent/knowledge/graph.json"
 
+// navigatorCopyBackReadme is the index of the Navigator docs. It is the one
+// file at the top of .agent that flows back, under its own rule
+// (mergeNavigatorReadmeBack). IsInitialized checks it: without it the clone
+// counts as not initialized and every run scaffolds again (TASK-549).
+const navigatorCopyBackReadme = ".agent/DEVELOPMENT-README.md"
+
+// navigatorCopyBack is the outcome of a copy-back: merged counts every file
+// created or updated on the clone, the README included; readme reports
+// whether the README was one of them.
+type navigatorCopyBack struct {
+	merged int
+	readme bool
+}
+
 // navigatorCopyBackMu serialises copy-backs so two tasks finishing together
 // cannot interleave their graph read-merge-write on the same clone.
 var navigatorCopyBackMu sync.Mutex
@@ -1238,15 +1252,27 @@ var navigatorCopyBackMu sync.Mutex
 //
 // TASK-651: with run_as_user set the copy reads the worktree without
 // following a link (copyNavigatorBackNoFollow).
+//
+// TASK-549: the README (navigatorCopyBackReadme) flows back too, under the
+// same rules plus one of its own: a README on the clone is replaced only when
+// it still has a placeholder section and the worktree's has none.
 func CopyNavigatorBackFromWorktree(worktreePath, sourceRepo string) (int, error) {
+	res, err := copyNavigatorBackFromWorktree(worktreePath, sourceRepo)
+	return res.merged, err
+}
+
+// copyNavigatorBackFromWorktree is CopyNavigatorBackFromWorktree with the
+// full outcome, for the log line of Runner.copyNavigatorBack.
+func copyNavigatorBackFromWorktree(worktreePath, sourceRepo string) (navigatorCopyBack, error) {
+	var res navigatorCopyBack
 	if worktreePath == "" || sourceRepo == "" {
-		return 0, nil
+		return res, nil
 	}
 	if runAsSettingsNow() != nil {
 		return copyNavigatorBackNoFollow(worktreePath, sourceRepo)
 	}
 	if info, err := os.Stat(filepath.Join(worktreePath, ".agent")); err != nil || !info.IsDir() {
-		return 0, nil
+		return res, nil
 	}
 
 	navigatorCopyBackMu.Lock()
@@ -1256,7 +1282,7 @@ func CopyNavigatorBackFromWorktree(worktreePath, sourceRepo string) (int, error)
 	// never-overwrite-tracked rule cannot be honoured without it.
 	srcTracked, err := gitListPaths(sourceRepo, ".agent")
 	if err != nil {
-		return 0, fmt.Errorf("list tracked navigator files in %s: %w", sourceRepo, err)
+		return res, fmt.Errorf("list tracked navigator files in %s: %w", sourceRepo, err)
 	}
 	// Best effort: without worktree knowledge the copy just carries more.
 	wtTracked, _ := gitListPaths(worktreePath, ".agent")
@@ -1269,7 +1295,6 @@ func CopyNavigatorBackFromWorktree(worktreePath, sourceRepo string) (int, error)
 		return wtTracked[rel] && !wtModified[rel]
 	}
 
-	merged := 0
 	var firstErr error
 	note := func(err error) {
 		if err != nil && firstErr == nil {
@@ -1302,11 +1327,28 @@ func CopyNavigatorBackFromWorktree(worktreePath, sourceRepo string) (int, error)
 			wrote, mergeErr := mergeNavigatorFileBack(path, filepath.Join(sourceRepo, filepath.FromSlash(rel)))
 			note(mergeErr)
 			if wrote {
-				merged++
+				res.merged++
 			}
 			return nil
 		})
 		note(walkErr)
+	}
+
+	if !skip(navigatorCopyBackReadme) {
+		src := filepath.Join(worktreePath, filepath.FromSlash(navigatorCopyBackReadme))
+		// A link or a special file is ignored, as in the walk above.
+		if info, statErr := os.Lstat(src); statErr == nil && info.Mode().IsRegular() {
+			content, readErr := os.ReadFile(src) // #nosec G304 -- a regular file below the worktree's .agent
+			note(readErr)
+			if readErr == nil {
+				wrote, readmeErr := mergeNavigatorReadmeBack(content, info, filepath.Join(sourceRepo, filepath.FromSlash(navigatorCopyBackReadme)))
+				note(readmeErr)
+				if wrote {
+					res.merged++
+					res.readme = true
+				}
+			}
+		}
 	}
 
 	if !skip(navigatorCopyBackGraph) {
@@ -1316,11 +1358,51 @@ func CopyNavigatorBackFromWorktree(worktreePath, sourceRepo string) (int, error)
 		)
 		note(graphErr)
 		if wrote {
-			merged++
+			res.merged++
 		}
 	}
 
-	return merged, firstErr
+	return res, firstErr
+}
+
+// mergeNavigatorReadmeBack writes content, the README of the worktree with
+// the file info srcInfo, to dst, the README of the clone. Both copy-back
+// variants call it, so the rule cannot differ between them:
+//   - no README on the clone: write it;
+//   - a README on the clone: write only when the clone's README has a
+//     placeholder section and the worktree's has none;
+//   - a link or a special file at dst: never write.
+//
+// The caller has already skipped a README that git tracks on the clone.
+//
+// Decision: the modification time plays no part here, unlike the other
+// files. A filled README is never replaced by a placeholder, and never by a
+// different filled README (a hand edit or a `pilot navigator bootstrap` on
+// the clone wins), so only a skeleton on the clone gives way.
+func mergeNavigatorReadmeBack(content []byte, srcInfo os.FileInfo, dst string) (bool, error) {
+	dstInfo, err := os.Lstat(dst)
+	switch {
+	case err == nil:
+		if !dstInfo.Mode().IsRegular() {
+			return false, nil // never write through a symlink or over a special file
+		}
+		existing, readErr := os.ReadFile(dst) // #nosec G304 -- the README of the clone's .agent
+		if readErr != nil {
+			return false, fmt.Errorf("read %s: %w", dst, readErr)
+		}
+		if !navigatorReadmeTextHasPlaceholder(string(existing)) || navigatorReadmeTextHasPlaceholder(string(content)) {
+			return false, nil
+		}
+	case os.IsNotExist(err):
+		// no README on the clone: copy it
+	default:
+		return false, fmt.Errorf("stat %s: %w", dst, err)
+	}
+
+	if err := writeFileAtomic(dst, content, srcInfo.Mode().Perm(), srcInfo.ModTime()); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // gitListPaths returns the set of slash-separated paths `git ls-files` reports

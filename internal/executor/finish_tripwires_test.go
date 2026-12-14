@@ -571,6 +571,15 @@ func TestCheckRootClean_NavigatorCopyBackPaths(t *testing.T) {
 		{"untracked .agent file outside the copy-back dirs", func(t *testing.T, dir string) {
 			write(t, dir, ".agent/tasks/TASK-1.md")
 		}, true},
+		// TASK-549: the README is a copy-back path; another Markdown file at
+		// the top of .agent is not.
+		{"untracked README", func(t *testing.T, dir string) {
+			write(t, dir, ".agent/DEVELOPMENT-README.md")
+		}, false},
+		{"untracked Markdown file at the top of .agent", func(t *testing.T, dir string) {
+			write(t, dir, ".agent/DEVELOPMENT-README.md")
+			write(t, dir, ".agent/NOTES.md")
+		}, true},
 		{"staged change under .agent/sops", func(t *testing.T, dir string) {
 			write(t, dir, ".agent/sops/deploy/ship.md")
 			cmd := exec.Command("git", "add", ".agent/sops/deploy/ship.md")

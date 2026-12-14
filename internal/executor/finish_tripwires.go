@@ -168,8 +168,8 @@ func emitTripwireAlertEvent(processor AlertEventProcessor, event AlertEvent) {
 // error (missing directory, not a repo, git unavailable) is not itself a
 // finding — there's nothing observable from here to report.
 //
-// Untracked files under the Navigator copy-back paths (navigatorCopyBackDirs
-// and navigatorCopyBackGraph) are exempt: CopyNavigatorBackFromWorktree
+// Untracked files under the Navigator copy-back paths (navigatorCopyBackDirs,
+// navigatorCopyBackGraph and navigatorCopyBackReadme) are exempt: CopyNavigatorBackFromWorktree
 // leaves them in the clone by design (GH-5710). Staged changes and any path
 // outside those directories still trip the check.
 func checkRootClean(row *memory.Execution) tripwireCheckResult {
@@ -214,9 +214,10 @@ func checkRootClean(row *memory.Execution) tripwireCheckResult {
 
 // isNavigatorCopyBackPath reports whether path (slash-separated, relative to
 // the project root) is somewhere Navigator copy-back writes: under one of
-// navigatorCopyBackDirs, or the knowledge graph itself (GH-5710).
+// navigatorCopyBackDirs, the knowledge graph itself (GH-5710), or the
+// README (TASK-549).
 func isNavigatorCopyBackPath(path string) bool {
-	if path == navigatorCopyBackGraph {
+	if path == navigatorCopyBackGraph || path == navigatorCopyBackReadme {
 		return true
 	}
 	for _, dir := range navigatorCopyBackDirs {

@@ -715,7 +715,8 @@ type NavigatorEnabledLookup func(projectPath string) bool
 // Copy-back leaves the merged files in the clone as untracked entries, by
 // design: the clone is only a hand-off point for the next task, and the PR
 // carries the tracked changes. checkRootClean (finish_tripwires.go) exempts
-// exactly those paths (navigatorCopyBackDirs + navigatorCopyBackGraph).
+// exactly those paths (navigatorCopyBackDirs + navigatorCopyBackGraph +
+// navigatorCopyBackReadme).
 // A project with `navigator: false` gets no copy-back at all (GH-5710).
 func (r *Runner) copyNavigatorBack(taskID, worktreePath, projectPath string) {
 	if r.config != nil && !r.config.Navigator.CopyBackEnabled() {
@@ -728,17 +729,17 @@ func (r *Runner) copyNavigatorBack(taskID, worktreePath, projectPath string) {
 		)
 		return
 	}
-	merged, err := CopyNavigatorBackFromWorktree(worktreePath, projectPath)
+	res, err := copyNavigatorBackFromWorktree(worktreePath, projectPath)
+	attrs := []any{
+		slog.String("task_id", taskID),
+		slog.Int("files_merged", res.merged),
+	}
+	if res.readme {
+		attrs = append(attrs, slog.String("readme", navigatorCopyBackReadme))
+	}
 	if err != nil {
-		r.log.Warn("Navigator copy-back incomplete",
-			slog.String("task_id", taskID),
-			slog.Int("files_merged", merged),
-			slog.Any("error", err),
-		)
+		r.log.Warn("Navigator copy-back incomplete", append(attrs, slog.Any("error", err))...)
 		return
 	}
-	r.log.Info("Navigator copy-back",
-		slog.String("task_id", taskID),
-		slog.Int("files_merged", merged),
-	)
+	r.log.Info("Navigator copy-back", attrs...)
 }

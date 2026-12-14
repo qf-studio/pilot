@@ -334,7 +334,13 @@ func navigatorReadmeHasPlaceholder(projectPath string) bool {
 	if err != nil {
 		return false
 	}
-	text := string(content)
+	return navigatorReadmeTextHasPlaceholder(string(content))
+}
+
+// navigatorReadmeTextHasPlaceholder is navigatorReadmeHasPlaceholder for the
+// text of a README already read. The copy-back of the README uses it on both
+// sides (mergeNavigatorReadmeBack).
+func navigatorReadmeTextHasPlaceholder(text string) bool {
 	for _, section := range contextInjectionSections {
 		body, ok := readmeSectionBody(text, section.header)
 		if !ok {

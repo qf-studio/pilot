@@ -240,20 +240,23 @@ func warnNavigatorTarSkip(path string, mode fs.FileMode) {
 // bytes (with a Warn line); one file more than navigatorCopyOutMaxFiles stops
 // the copy. A workspace that is not an entry directly below the workspace
 // root, a link at the workspace name and a failure to list the tracked paths
-// of the worktree stop the copy before any file is written.
-func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
+// of the worktree stop the copy before any file is written. The README
+// (navigatorCopyBackReadme) is read the same way and written under the rule
+// of mergeNavigatorReadmeBack, the one the plain copy uses.
+func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (navigatorCopyBack, error) {
+	var res navigatorCopyBack
 	ws, err := openWorkspaceRootFD(worktreePath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return 0, nil
+			return res, nil
 		}
-		return 0, fmt.Errorf("navigator copy-back: %w", err)
+		return res, fmt.Errorf("navigator copy-back: %w", err)
 	}
 	defer func() { _ = ws.Close() }()
 	// The entry itself, never the target of a link at .agent.
 	agentDir, err := openWorkspaceNoFollow(ws, ".agent", false)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+		return res, nil
 	}
 	if err == nil {
 		_ = agentDir.Close()
@@ -264,7 +267,7 @@ func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
 
 	srcTracked, err := gitListPaths(sourceRepo, ".agent")
 	if err != nil {
-		return 0, fmt.Errorf("list tracked navigator files in %s: %w", sourceRepo, err)
+		return res, fmt.Errorf("list tracked navigator files in %s: %w", sourceRepo, err)
 	}
 	// Decision: unlike the plain copy, the worktree lists are required. They
 	// run as the agent user through the git constructor; without them a file
@@ -272,11 +275,11 @@ func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
 	// clone.
 	wtTracked, err := gitListPaths(worktreePath, ".agent")
 	if err != nil {
-		return 0, fmt.Errorf("list tracked navigator files in %s: %w", worktreePath, err)
+		return res, fmt.Errorf("list tracked navigator files in %s: %w", worktreePath, err)
 	}
 	wtModified, err := gitListPaths(worktreePath, ".agent", "-m")
 	if err != nil {
-		return 0, fmt.Errorf("list modified navigator files in %s: %w", worktreePath, err)
+		return res, fmt.Errorf("list modified navigator files in %s: %w", worktreePath, err)
 	}
 
 	skip := func(rel string) bool {
@@ -286,7 +289,7 @@ func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
 		return wtTracked[rel] && !wtModified[rel]
 	}
 
-	merged, reads := 0, 0
+	reads := 0
 	var firstErr, limitErr error
 	note := func(err error) {
 		if err != nil && firstErr == nil {
@@ -327,7 +330,7 @@ func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
 		wrote, err := mergeNavigatorContentBack(content, info, dst)
 		note(err)
 		if wrote {
-			merged++
+			res.merged++
 		}
 	}
 
@@ -364,6 +367,21 @@ func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
 		walk(dir)
 	}
 
+	if !skip(navigatorCopyBackReadme) {
+		if content, info, ok := read(navigatorCopyBackReadme); ok {
+			dst, destErr := navigatorCopyBackDest(sourceRepo, navigatorCopyBackReadme)
+			note(destErr)
+			if destErr == nil {
+				wrote, readmeErr := mergeNavigatorReadmeBack(content, info, dst)
+				note(readmeErr)
+				if wrote {
+					res.merged++
+					res.readme = true
+				}
+			}
+		}
+	}
+
 	if !skip(navigatorCopyBackGraph) {
 		if data, info, ok := read(navigatorCopyBackGraph); ok {
 			dst, destErr := navigatorCopyBackDest(sourceRepo, navigatorCopyBackGraph)
@@ -373,16 +391,16 @@ func copyNavigatorBackNoFollow(worktreePath, sourceRepo string) (int, error) {
 				wrote, graphErr := mergeNavigatorGraphDataBack(wtPath, data, info, dst)
 				note(graphErr)
 				if wrote {
-					merged++
+					res.merged++
 				}
 			}
 		}
 	}
 
 	if limitErr != nil {
-		return merged, limitErr
+		return res, limitErr
 	}
-	return merged, firstErr
+	return res, firstErr
 }
 
 // readWorkspaceFileNoFollow reads the file rel (slash-separated) below the
