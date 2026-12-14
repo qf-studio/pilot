@@ -212,11 +212,13 @@ const (
 // TaskRetrySource applies the retry gesture of a GitHub ticket (GH-7061):
 // the control route tasks/{taskId}/retry. It returns the result word and
 // the label changes that it made, in order. An error means a call failed
-// in the middle; the changes made before it stay. Only polling mode runs
+// in the middle; the changes made before it stay, and an error that wraps
+// ErrTaskRetryStore is a read of the store before any GitHub call. The
+// gesture runs under ctx, the context of the request. Only polling mode runs
 // the re-arm probes that read the gesture, so gateway mode leaves it nil
 // and the route answers 501.
 type TaskRetrySource interface {
-	RetryTask(taskID, projectPath string) (TaskRetryResult, []string, error)
+	RetryTask(ctx context.Context, taskID, projectPath string) (TaskRetryResult, []string, error)
 }
 
 // PollerUpSource exposes per-adapter poller up/down state for the

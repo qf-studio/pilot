@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -500,20 +502,20 @@ func TestRetryGestureRegistry(t *testing.T) {
 	reg := newTaskRetryRegistry()
 	reg.add(projectPath, checker)
 
-	result, changes, err := reg.RetryTask("GH-970661", "")
+	result, changes, err := reg.RetryTask(context.Background(), "GH-970661", "")
 	if err != nil || result != gateway.TaskRetryApplied || len(changes) != 2 {
 		t.Fatalf("RetryTask(no project) = %q, %v, %v; want gesture applied", result, changes, err)
 	}
-	if result, _, err := reg.RetryTask("GH-999999", ""); err != nil || result != gateway.TaskRetryUnknownTask {
+	if result, _, err := reg.RetryTask(context.Background(), "GH-999999", ""); err != nil || result != gateway.TaskRetryUnknownTask {
 		t.Errorf("RetryTask(unknown) = %q, %v; want unknown task", result, err)
 	}
 	if err := checker.store.SaveExecution(&memory.Execution{ID: "exec-other", TaskID: "GH-970662", ProjectPath: "/project-other", Status: "failed"}); err != nil {
 		t.Fatalf("SaveExecution: %v", err)
 	}
-	if result, _, err := reg.RetryTask("GH-970662", "/project-other"); err != nil || !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
+	if result, _, err := reg.RetryTask(context.Background(), "GH-970662", "/project-other"); err != nil || !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
 		t.Errorf("RetryTask(no poller) = %q, %v; want not retriable", result, err)
 	}
-	if result, _, _ := newTaskRetryRegistry().RetryTask("GH-1", ""); !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
+	if result, _, _ := newTaskRetryRegistry().RetryTask(context.Background(), "GH-1", ""); !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
 		t.Errorf("empty registry = %q, want not retriable", result)
 	}
 }
@@ -560,4 +562,207 @@ func onStore(expr ast.Expr) bool {
 		return e.Sel.Name == "store"
 	}
 	return false
+}
+
+// enclosingIfConds parses fileName and returns, for the first call of
+// funcName, the source text of the condition of each if statement that
+// encloses it, outermost first. found is false when there is no such call.
+func enclosingIfConds(t *testing.T, fileName string, match func(n ast.Node) bool) (conds []string, found bool) {
+	t.Helper()
+	fset := token.NewFileSet()
+	src, err := os.ReadFile(fileName)
+	if err != nil {
+		t.Fatalf("read %s: %v", fileName, err)
+	}
+	file, err := parser.ParseFile(fset, fileName, src, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", fileName, err)
+	}
+	var stack []ast.Node
+	ast.Inspect(file, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if match(n) {
+			found = true
+			for i, p := range stack {
+				ifs, ok := p.(*ast.IfStmt)
+				// Only the body of the if encloses the node, not its init or
+				// its condition.
+				if !ok || i+1 >= len(stack) || stack[i+1] != ifs.Body {
+					continue
+				}
+				conds = append(conds, string(src[fset.Position(ifs.Cond.Pos()).Offset:fset.Position(ifs.Cond.End()).Offset]))
+			}
+			return false
+		}
+		stack = append(stack, n)
+		return true
+	})
+	return conds, found
+}
+
+// isCallOf reports whether n is a call of a function or method named name.
+func isCallOf(name string) func(n ast.Node) bool {
+	return func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		switch fn := call.Fun.(type) {
+		case *ast.SelectorExpr:
+			return fn.Sel.Name == name
+		case *ast.Ident:
+			return fn.Name == name
+		}
+		return false
+	}
+}
+
+// mutation pin: main.go sets the retry source with GitHub polling off -> this test fails
+//
+// TestTaskRetrySourceOnlyWithGitHubPolling (GH-7067): main.go hands the
+// registry to the gateway only inside the GitHub polling branch. With polling
+// off no poller adds a checker, and an empty registry answers 409 "not
+// retriable: no GitHub poller" where the route must answer 501 for no source.
+func TestTaskRetrySourceOnlyWithGitHubPolling(t *testing.T) {
+	conds, found := enclosingIfConds(t, "main.go", isCallOf("SetTaskRetrySource"))
+	if !found {
+		t.Fatal("main.go never calls SetTaskRetrySource")
+	}
+	joined := strings.Join(conds, " && ")
+	if !strings.Contains(joined, "Polling.Enabled") || !strings.Contains(joined, "gwServer != nil") {
+		t.Errorf("SetTaskRetrySource runs under %q; want it inside the GitHub polling branch (Polling.Enabled) and gwServer != nil", joined)
+	}
+	if result, _, _ := newTaskRetryRegistry().RetryTask(context.Background(), "GH-1", ""); !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
+		t.Errorf("empty registry = %q; the reason for the rule changed", result)
+	}
+}
+
+// mutation pin: the TaskRetry doc says "Nil when the gateway is off" -> this test fails
+//
+// TestTaskRetryDepsDocMatchesMain (GH-7067): main.go builds the registry and
+// passes it in pollingDeps whether or not a gateway runs, so the doc of
+// PollerDeps.TaskRetry must not tie it to the gateway.
+func TestTaskRetryDepsDocMatchesMain(t *testing.T) {
+	conds, found := enclosingIfConds(t, "main.go", isCallOf("newTaskRetryRegistry"))
+	if !found {
+		t.Fatal("main.go never calls newTaskRetryRegistry")
+	}
+	for _, c := range conds {
+		if strings.Contains(c, "gwServer") {
+			t.Errorf("main.go builds the registry under %q; the doc of PollerDeps.TaskRetry says it does not depend on the gateway", c)
+		}
+	}
+	main, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("read main.go: %v", err)
+	}
+	if !strings.Contains(string(main), "TaskRetry:            taskRetryReg,") {
+		t.Error("pollingDeps no longer gets taskRetryReg")
+	}
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "poller_registry.go", nil, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse poller_registry.go: %v", err)
+	}
+	var doc string
+	ast.Inspect(file, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != "PollerDeps" {
+			return true
+		}
+		for _, f := range ts.Type.(*ast.StructType).Fields.List {
+			if len(f.Names) == 1 && f.Names[0].Name == "TaskRetry" {
+				doc = f.Doc.Text()
+			}
+		}
+		return false
+	})
+	if doc == "" {
+		t.Fatal("PollerDeps.TaskRetry has no doc comment")
+	}
+	flat := strings.Join(strings.Fields(doc), " ")
+	if strings.Contains(flat, "Nil when the gateway is off") || !strings.Contains(flat, "whether or not a gateway runs") {
+		t.Errorf("doc of PollerDeps.TaskRetry = %q; want it to say main.go builds it whether or not a gateway runs", flat)
+	}
+}
+
+// mutation pin: the failed gesture keeps pilot-in-progress -> this test fails
+//
+// TestRetryGestureFailedRemovesInProgress (GH-7067): a dropped pickup leaves
+// pilot-in-progress on the issue for good, and the candidate filter of the
+// poller skips it, so the failed gesture removes it; otherwise the route says
+// "gesture applied" for an issue that the poller never takes.
+func TestRetryGestureFailedRemovesInProgress(t *testing.T) {
+	const projectPath = "/project-retry-rearm"
+	checker, fake, _ := setupRetry(t, 970671, projectPath, retryCase{status: "failed", labels: []string{"pilot", github.LabelFailed, github.LabelInProgress}})
+	result, changes, err := checker.applyRetryGesture(context.Background(), "GH-970671", projectPath)
+	if err != nil || result != gateway.TaskRetryApplied {
+		t.Fatalf("applyRetryGesture = %q, %v, %v; want gesture applied", result, changes, err)
+	}
+	want := []string{"remove " + github.LabelFailed, "remove " + github.LabelInProgress}
+	if strings.Join(changes, "|") != strings.Join(want, "|") {
+		t.Errorf("changes = %v, want %v", changes, want)
+	}
+	if !pollerTakesIt(t, checker, "GH-970671", "") {
+		labels, _ := fake.snapshot()
+		t.Errorf("the poller would not take the issue; labels now %v", labels)
+	}
+}
+
+// mutation pin: a store read error is not marked gateway.ErrTaskRetryStore -> this test fails
+//
+// TestRetryGestureStoreErrorMarked (GH-7067): a read error of the store,
+// before any GitHub call, wraps gateway.ErrTaskRetryStore on both paths (the
+// checker and the registry that looks up the project), so the route does
+// not answer 502 "a call to GitHub failed" for it.
+func TestRetryGestureStoreErrorMarked(t *testing.T) {
+	const projectPath = "/project-retry-store"
+	checker, fake, _ := setupRetry(t, 970681, projectPath, retryCase{status: "failed", labels: []string{"pilot", github.LabelFailed}})
+	reg := newTaskRetryRegistry()
+	reg.add(projectPath, checker)
+	if err := checker.store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if _, _, err := checker.applyRetryGesture(context.Background(), "GH-970681", projectPath); !errors.Is(err, gateway.ErrTaskRetryStore) {
+		t.Errorf("applyRetryGesture error = %v, want it to wrap gateway.ErrTaskRetryStore", err)
+	}
+	if _, _, err := reg.RetryTask(context.Background(), "GH-970681", "/project-unknown"); !errors.Is(err, gateway.ErrTaskRetryStore) {
+		t.Errorf("RetryTask(project lookup) error = %v, want it to wrap gateway.ErrTaskRetryStore", err)
+	}
+	if _, served := fake.snapshot(); len(served) != 0 {
+		t.Errorf("GitHub got label changes %v, want none", served)
+	}
+}
+
+// mutation pin: the registry runs the gesture under context.Background() -> this test fails
+//
+// TestRetryGestureUsesRequestContext (GH-7067): the registry runs the gesture
+// under the context it gets (the context of the request), so a client that
+// has gone away stops the GitHub calls and no label changes.
+func TestRetryGestureUsesRequestContext(t *testing.T) {
+	const projectPath = "/project-retry-ctx"
+	checker, fake, _ := setupRetry(t, 970691, projectPath, retryCase{status: "canceled", labels: []string{"pilot"}})
+	reg := newTaskRetryRegistry()
+	reg.add(projectPath, checker)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	result, changes, err := reg.RetryTask(ctx, "GH-970691", projectPath)
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("RetryTask(canceled) = %q, %v, %v; want a context.Canceled error", result, changes, err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("changes = %v, want none", changes)
+	}
+	if _, served := fake.snapshot(); len(served) != 0 {
+		t.Errorf("GitHub got label changes %v after the client went away, want none", served)
+	}
 }

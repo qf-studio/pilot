@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +24,7 @@ type fakeTaskRetry struct {
 	calls [][2]string // task id, project path
 }
 
-func (f *fakeTaskRetry) RetryTask(taskID, projectPath string) (TaskRetryResult, []string, error) {
+func (f *fakeTaskRetry) RetryTask(_ context.Context, taskID, projectPath string) (TaskRetryResult, []string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, [2]string{taskID, projectPath})
@@ -229,5 +231,35 @@ func TestControlTaskRetryProject(t *testing.T) {
 				t.Errorf("source calls = %v, want one (GH-7, %q)", calls, tt.wantProject)
 			}
 		})
+	}
+}
+
+// mutation pin: a store read error answers 502 "a call to GitHub failed" -> this test fails
+//
+// TestControlTaskRetryStoreError (GH-7067): an error of the source that wraps
+// ErrTaskRetryStore comes from the read of the last row, before any GitHub
+// call, so the answer is 500 with the store text; any other error stays 502.
+func TestControlTaskRetryStoreError(t *testing.T) {
+	src := &fakeTaskRetry{err: fmt.Errorf("reading the last execution of GH-42: %w: %w", ErrTaskRetryStore, errors.New("sql: database is closed"))}
+	srv := newControlRetryGateway(t, src, "")
+	code, body := controlRetryCall(t, srv, "GH-42", "")
+	if code != http.StatusInternalServerError {
+		t.Fatalf("retry = %d (%q), want 500", code, body)
+	}
+	var got controlTaskRetryResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("answer %q is not JSON: %v", body, err)
+	}
+	if got.Result != "error" || !strings.Contains(got.Error, "task store") || strings.Contains(got.Error, "GitHub") {
+		t.Errorf("answer = %+v, want result error and the store text without GitHub", got)
+	}
+	if len(got.Changes) != 0 || strings.Contains(body, "sql:") {
+		t.Errorf("answer %q: want no changes and no error text of the source", body)
+	}
+
+	src = &fakeTaskRetry{err: errors.New("fetching issue #42: API error")}
+	srv = newControlRetryGateway(t, src, "")
+	if code, body := controlRetryCall(t, srv, "GH-42", ""); code != http.StatusBadGateway || !strings.Contains(body, "a call to GitHub failed") {
+		t.Errorf("GitHub error: retry = %d (%q), want 502 a call to GitHub failed", code, body)
 	}
 }
