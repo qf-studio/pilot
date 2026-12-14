@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -2096,6 +2097,61 @@ func (e *Engine) GetAlertHistory(limit int) []AlertHistory {
 	for i := 0; i < limit; i++ {
 		result[i] = e.alertHistory[len(e.alertHistory)-1-i]
 	}
+	return result
+}
+
+// ActiveAlertSnapshot is a copy of one active alert: the rule name, the
+// alert and the names of the channels it went to. Changing it never changes
+// the engine.
+type ActiveAlertSnapshot struct {
+	RuleName string
+	Alert    Alert
+	Channels []string
+}
+
+// ActiveAlerts returns a copy of the alerts that are active now, oldest
+// first (ties by rule name, then source), read under the lock of the engine
+// (GH-7036). The metadata, the time pointers and the channel list are copied
+// too, so no value points into the map of the engine.
+func (e *Engine) ActiveAlerts() []ActiveAlertSnapshot {
+	e.mu.RLock()
+	result := make([]ActiveAlertSnapshot, 0, len(e.activeAlerts))
+	for _, active := range e.activeAlerts {
+		snap := ActiveAlertSnapshot{
+			RuleName: active.rule.Name,
+			Channels: append([]string(nil), active.channels...),
+		}
+		if active.alert != nil {
+			snap.Alert = *active.alert
+			if active.alert.Metadata != nil {
+				snap.Alert.Metadata = make(map[string]string, len(active.alert.Metadata))
+				for k, v := range active.alert.Metadata {
+					snap.Alert.Metadata[k] = v
+				}
+			}
+			if active.alert.AckedAt != nil {
+				t := *active.alert.AckedAt
+				snap.Alert.AckedAt = &t
+			}
+			if active.alert.ResolvedAt != nil {
+				t := *active.alert.ResolvedAt
+				snap.Alert.ResolvedAt = &t
+			}
+		}
+		result = append(result, snap)
+	}
+	e.mu.RUnlock()
+
+	sort.Slice(result, func(i, j int) bool {
+		a, b := result[i], result[j]
+		if !a.Alert.CreatedAt.Equal(b.Alert.CreatedAt) {
+			return a.Alert.CreatedAt.Before(b.Alert.CreatedAt)
+		}
+		if a.RuleName != b.RuleName {
+			return a.RuleName < b.RuleName
+		}
+		return a.Alert.Source < b.Alert.Source
+	})
 	return result
 }
 

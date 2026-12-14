@@ -215,6 +215,7 @@ Each tool is one GET route of the daemon API and returns the JSON answer of the 
 | `pilot_briefs` | The stored daily and weekly briefs, newest first. | `kind` (`daily` or `weekly`), `limit` (default 10, at most 100) |
 | `pilot_docs_search` | A plain text search over the Navigator documents (`.agent`) of the docs project of the daemon. | `q` (required, 2 to 200 characters), `project`, `limit` (default 20, at most 50) |
 | `pilot_daemon_log` | Lines of the log file of the daemon (the self-upgrade, the poller, the merge gates and the dispatcher log only there). | `since`, `until`, `level`, `component`, `task`, `contains`, `limit` |
+| `pilot_alerts` | The alerts that are active now and the last fired alerts, each text masked for secrets on read. The history lives in memory only: it starts empty after a restart or an upgrade of the daemon. | `limit` (history entries, default 50, at most 200) |
 
 The `id` of `pilot_execution` and `pilot_execution_events` is the field `id` of a `pilot_queue` or `pilot_history` row, or the field `executionId` of a `pilot_task` answer. A `limit` is a whole number above 0; without it the daemon uses its default.
 

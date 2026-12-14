@@ -1825,6 +1825,7 @@ Examples:
 			// TASK-332: Wire alert metrics into the Prometheus exporter
 			if gwAlertsEngine != nil {
 				p.Gateway().SetAlertsMetricsSource(gwAlertsEngine)
+				p.Gateway().SetAlertReadSource(gwAlertsEngine) // GH-7036: GET /api/v1/alerts
 			}
 			if gwAutopilotController != nil {
 
@@ -3805,6 +3806,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// TASK-332: Wire alert metrics into the Prometheus exporter (polling mode)
 	if gwServer != nil && alertsEngine != nil {
 		gwServer.SetAlertsMetricsSource(alertsEngine)
+		gwServer.SetAlertReadSource(alertsEngine) // GH-7036: GET /api/v1/alerts
 	}
 
 	// Initialize dispatcher for task queue (uses store created earlier)

@@ -159,4 +159,10 @@ var tools = []toolSpec{
 		},
 		description: "Lines of the log file of the daemon (the self-upgrade, the poller, the merge gates and the dispatcher log only there), each one masked for secrets again on read. The default range is the last 15 minutes; the answer holds the LAST limit lines that match, in file order: lines, truncated (true when more lines matched or the read range of 32 MB ended after since), from and to (the time of the first and last line). A line without its own time (a part of a panic text) matches only with no level, component or task filter. JSON object; the daemon answers 503 when it writes no log file.",
 	},
+	{
+		name:        "pilot_alerts",
+		route:       "/api/v1/alerts",
+		args:        []toolArg{argLimit("last fired alerts (default 50, at most 200)")},
+		description: "The alerts that are active now and the last fired alerts of the daemon, each text masked for secrets on read: enabled (false when alerts are off), active (id, rule, type, severity, title, message, source, project_path, metadata, created_at and channels), history (the newest fired alerts first: alert_id, rule, source, fired_at and delivered_to) and history_scope. The history lives in memory only: it starts empty after a restart or an upgrade of the daemon; the active alerts come back from the store. JSON object.",
+	},
 }
