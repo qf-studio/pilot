@@ -1,6 +1,6 @@
 # TASK-549: Legacy repo bootstrap — build real Navigator context on first run, persist it, and price it
 
-**Status**: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for the docs of a hosted project. A research of the code found two engine gaps, and two leg texts are written: D1 (the README of a scaffold or of a bootstrap session does not reach the project clone: the copy-back list has no README) and D2 (the docs routes do not know a project by its name). Evidence: a hosted canary answered 404 "no .agent directory" with no project and 404 "not found" for its project name. Not dispatched: the go of the founder is open. The cost measurement is TASK-581; each box step and each model spend needs a second word of the founder.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work until the founder opens it again. State at the park: the bootstrap session and the copy-back are on main (#5679, #5680, closed 10-14), with a manual trigger; the cold-start bench was not run; the console part waits on console#401; the three choices D1 to D3 have no answer. Before: 🚀 **PHASES 2+3 DISPATCHED 2026-10-14** — [#5679](https://github.com/qf-studio/pilot/issues/5679) bootstrap session (trigger config `navigator.bootstrap` default **manual** until D1 is answered) · [#5680](https://github.com/qf-studio/pilot/issues/5680) copy-back of worktree learnings. Phase 1 (cold-start bench) is a Navigator-session job, not filed. Phase 4 waits on console#401; phase 5 waits on D3.
+**Status**: 🚀 **12-14 21:32Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the README of a run reaches the project clone ([#7076](https://github.com/qf-studio/pilot/issues/7076)) and the docs routes know a configured project by its name ([#7077](https://github.com/qf-studio/pilot/issues/7077)). The founder's go covers the recommended scope rule: the docs of a project that is not the docs project of the daemon are served only with the dashboard scope "all". Open: the cost measurement (TASK-581), then the hosted config.** Before: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for the docs of a hosted project. A research of the code found two engine gaps, and two leg texts are written: D1 (the README of a scaffold or of a bootstrap session does not reach the project clone: the copy-back list has no README) and D2 (the docs routes do not know a project by its name). Evidence: a hosted canary answered 404 "no .agent directory" with no project and 404 "not found" for its project name. Not dispatched: the go of the founder is open. The cost measurement is TASK-581; each box step and each model spend needs a second word of the founder.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work until the founder opens it again. State at the park: the bootstrap session and the copy-back are on main (#5679, #5680, closed 10-14), with a manual trigger; the cold-start bench was not run; the console part waits on console#401; the three choices D1 to D3 have no answer. Before: 🚀 **PHASES 2+3 DISPATCHED 2026-10-14** — [#5679](https://github.com/qf-studio/pilot/issues/5679) bootstrap session (trigger config `navigator.bootstrap` default **manual** until D1 is answered) · [#5680](https://github.com/qf-studio/pilot/issues/5680) copy-back of worktree learnings. Phase 1 (cold-start bench) is a Navigator-session job, not filed. Phase 4 waits on console#401; phase 5 waits on D3.
 **Created**: 2026-10-13
 **Assignee**: Navigator plans · Pilot executes (pilot repo first, console second)
 **Parent**: [TASK-405](archive/PILOT-CLOUD-TASKS-MOVED.md) · **Sibling**: [TASK-546](archive/PILOT-CLOUD-TASKS-MOVED.md) (pricing v3; D11 there points here) · [TASK-531](TASK-531-chat-issue-untracked-path-rewrite.md) (chat cites untracked `.agent/`)
@@ -84,16 +84,15 @@ Founder answers "D1–D3 ok" or sends changes.
 The founder opened this task again on 2026-12-14 for the docs of a hosted project: the Docs page of the console shows documents for a project of a hosted box. The steps below need no box step and no model spend.
 
 ### Phase A: The engine gaps
-- [ ] A1. The README of a Navigator scaffold or of a bootstrap session reaches the project clone, so the docs routes and the next run see it
-- [ ] A2. The docs routes know a configured project by its name, and they tell "unknown project" from "no documents yet"
+- [ ] A1. The README of a Navigator scaffold or of a bootstrap session reaches the project clone, so the docs routes and the next run see it (#7076)
+- [ ] A2. The docs routes know a configured project by its name, and they tell "unknown project" from "no documents yet" (#7077)
 
 ### Phase B: Hosted projects (each step needs the founder's word)
 - [ ] B1. The cost of one bootstrap session is measured on the canary (TASK-581; model spend)
 - [ ] B2. The hosted config writes `navigator: true` for each project, and the bootstrap value that the founder chooses (the console; a restart of each box)
 
 ### Waits for you
-- [ ] The go for the dispatch of A1 and A2
-- [ ] A2: a daemon that serves several projects gives the docs of each configured project to each caller with the API token. Recommended: yes, only when the dashboard scope of the daemon is "all"; else only its own project, by path or by name
+- (nothing; the two decisions of 12-14 are in the status line)
 
 ---
 
@@ -274,3 +273,8 @@ go test ./internal/executor/ -run 'Bootstrap|ContextSections|NavigatorCopyBack' 
 ---
 
 **Last Updated**: 2026-10-14
+
+## Refs
+
+- D1 → https://github.com/qf-studio/pilot/issues/7076
+- D2 → https://github.com/qf-studio/pilot/issues/7077
