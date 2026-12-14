@@ -114,7 +114,7 @@ Rules of the tunnel command:
 - **The placeholder is required.** A text without `{port}` is the error `the tunnel command needs the placeholder {port}`.
 - **The token rule of an address from the flag.** The address is `http://127.0.0.1:` and the chosen port, the config file is not read, and the token is `PILOT_MCP_TOKEN` or none. The check of step 3 sends no token.
 - **Output on stderr.** The output of the tunnel goes to the stderr of the server, each line with the prefix `tunnel: `; stdout carries only protocol messages.
-- **No restart.** When the tunnel ends while the server runs, the server writes `tunnel: the tunnel command ended` to stderr and keeps its stream open; each later tool call answers `daemon not reachable at ADDRESS`. Restart the server in the client.
+- **A start again at the next call.** When the tunnel ends (an idle time-out of a port forward, for example), the next tool call opens it again on the same port. The first call after that takes some seconds longer.
 - **Errors at the start.** With no answer in time the server ends with `no answer from the daemon through the tunnel after DURATION`; a tunnel that ends before the daemon answered gives `the tunnel command ended with STATUS before the daemon answered`.
 
 On Windows the command runs in `cmd.exe`, and the stop ends the tunnel process only (no process group).

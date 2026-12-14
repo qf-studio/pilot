@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -32,11 +33,14 @@ const (
 var errMcpInAgentRun = errors.New("pilot mcp does not run inside a Pilot agent run")
 
 // mcpTarget is the daemon that pilot mcp calls. With a tunnel the address
-// is set when the tunnel starts.
+// and the transport are set when the tunnel starts.
 type mcpTarget struct {
 	baseURL string
 	token   string
 	tunnel  mcpTunnelConfig
+	// transport starts the tunnel again when it ended; nil without a
+	// tunnel command.
+	transport http.RoundTripper
 }
 
 func newMcpCmd() *cobra.Command {
@@ -62,7 +66,9 @@ PILOT_MCP_TUNNEL_COMMAND): a command that forwards a local port to the gateway
 port of the daemon, with the placeholder {port} for the local port. The command
 picks a free local port, starts the tunnel, waits until the daemon answers on
 --tunnel-remote-check (up to --tunnel-timeout), serves, and stops the tunnel
-when it ends: one tunnel for each client. The address is then
+when it ends: one tunnel for each client. When the tunnel ends while the
+server runs (an idle time-out of a port forward, for example), the next tool
+call starts it again on the same local port. The address is then
 http://127.0.0.1:{port}, the config file is not read, and the token is
 PILOT_MCP_TOKEN or none. The output of the tunnel goes to stderr, each line
 with the prefix "tunnel: ". --tunnel-command and an address (--url or
@@ -99,14 +105,15 @@ add. Example client entry:
 			// command and of the tunnel goes to stderr.
 			stderr := &mcpLockedWriter{w: cmd.ErrOrStderr()}
 			if target.tunnel.command != "" {
-				baseURL, stopTunnel, err := startMcpTunnel(ctx, target.tunnel, stderr)
+				tunnel, err := startMcpTunnel(ctx, target.tunnel, stderr)
 				if err != nil {
 					return err
 				}
 				// The deferred stop also runs after a signal (serveMcp
 				// returns when ctx ends) and after an error of serveMcp.
-				defer stopTunnel()
-				target.baseURL = baseURL
+				defer tunnel.stop()
+				target.baseURL = tunnel.baseURL
+				target.transport = tunnel.transport()
 			}
 			_, _ = fmt.Fprintf(stderr, "pilot mcp: serving read tools for the daemon at %s on stdin and stdout\n", target.baseURL)
 			return serveMcp(ctx, target, cmd.InOrStdin(), cmd.OutOrStdout())
@@ -212,7 +219,7 @@ func checkMcpURL(raw string) (string, error) {
 // serveMcp serves the MCP server on in and out until the client closes the
 // stream or ctx ends.
 func serveMcp(ctx context.Context, target mcpTarget, in io.Reader, out io.Writer) error {
-	server := mcpserver.New(mcpserver.Options{BaseURL: target.baseURL, Token: target.token, Version: version})
+	server := mcpserver.New(mcpserver.Options{BaseURL: target.baseURL, Token: target.token, Version: version, Transport: target.transport})
 	err := server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
 	if err == nil || ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, mcp.ErrConnectionClosed) {
 		return nil

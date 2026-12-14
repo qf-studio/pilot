@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -29,6 +30,10 @@ type Options struct {
 	Token string
 	// Version is the version of the binary.
 	Version string
+	// Transport is the HTTP round tripper of the calls to the daemon; nil
+	// uses the default transport. The call timeout, the rule of no redirect
+	// and the answer cap apply with any transport.
+	Transport http.RoundTripper
 }
 
 // New builds the MCP server with one read-only tool for each entry of the
@@ -39,7 +44,7 @@ func New(opts Options) *mcp.Server {
 		// No logging capability: the server has no log messages for the client.
 		Capabilities: &mcp.ServerCapabilities{},
 	})
-	c := newCaller(opts.BaseURL, opts.Token)
+	c := newCaller(opts.BaseURL, opts.Token, opts.Transport)
 	openWorld := false
 	for _, spec := range tools {
 		server.AddTool(&mcp.Tool{
