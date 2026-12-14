@@ -2100,6 +2100,188 @@ func TestCIMonitor_GetFailedCheckLogsByCheck_JobsNeverStarted(t *testing.T) {
 	})
 }
 
+// gh7069BillingAnnotation is GitHub's billing-refusal message as it arrived
+// on 2026-12-14: the only text of the check run, in one failure annotation.
+const gh7069BillingAnnotation = "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+
+// TestCIMonitor_GetFailedCheckLogsByCheck_BillingTextInAnnotation covers
+// GH-7069: a check run whose output title, summary and text are null and
+// whose job log is empty gets its failure annotations read into
+// AnnotationText, so the billing refusal GitHub reports only there reaches
+// isJobsNeverStartedInfra. A check with a log or an output text gets no
+// annotations request.
+func TestCIMonitor_GetFailedCheckLogsByCheck_BillingTextInAnnotation(t *testing.T) {
+	thirtyFailures := make([]ghadapter.CheckRunAnnotation, 30)
+	for i := range thirtyFailures {
+		thirtyFailures[i] = ghadapter.CheckRunAnnotation{AnnotationLevel: "failure", Message: fmt.Sprintf("failure-%02d", i)}
+	}
+
+	tests := []struct {
+		name         string
+		output       *github.CheckOutput
+		log          string // "" -> the logs route answers 404
+		annStatus    int
+		anns         []ghadapter.CheckRunAnnotation
+		wantAnnCalls int32
+		wantClass    FailureClass
+		check        func(t *testing.T, text string)
+	}{
+		{
+			name:         "billing text only in the annotation",
+			output:       &github.CheckOutput{},
+			annStatus:    http.StatusOK,
+			anns:         []ghadapter.CheckRunAnnotation{{AnnotationLevel: "failure", Message: gh7069BillingAnnotation}},
+			wantAnnCalls: 1,
+			wantClass:    FailureClassInfraBilling,
+			check: func(t *testing.T, text string) {
+				if text != gh7069BillingAnnotation {
+					t.Errorf("AnnotationText = %q, want the billing message", text)
+				}
+			},
+		},
+		{
+			name:         "annotations route answers 500",
+			annStatus:    http.StatusInternalServerError,
+			wantAnnCalls: 1,
+			wantClass:    FailureClassCode,
+			check: func(t *testing.T, text string) {
+				if text != "" {
+					t.Errorf("AnnotationText = %q, want empty on an annotations error", text)
+				}
+			},
+		},
+		{
+			name:         "check with a log gets no annotations request",
+			log:          "FAIL: TestSomething\nexpected 1, got 2",
+			annStatus:    http.StatusOK,
+			anns:         []ghadapter.CheckRunAnnotation{{AnnotationLevel: "failure", Message: gh7069BillingAnnotation}},
+			wantAnnCalls: 0,
+			wantClass:    FailureClassCode,
+			check: func(t *testing.T, text string) {
+				if text != "" {
+					t.Errorf("AnnotationText = %q, want empty (annotations not read for a check with a log)", text)
+				}
+			},
+		},
+		{
+			name:         "output title alone holds the billing text",
+			output:       &github.CheckOutput{Title: gh7069BillingAnnotation},
+			annStatus:    http.StatusOK,
+			wantAnnCalls: 0,
+			wantClass:    FailureClassInfraBilling,
+			check: func(t *testing.T, text string) {
+				if text != gh7069BillingAnnotation {
+					t.Errorf("AnnotationText = %q, want the output title", text)
+				}
+			},
+		},
+		{
+			name:      "warning annotation is not added, title joins message",
+			annStatus: http.StatusOK,
+			anns: []ghadapter.CheckRunAnnotation{
+				{AnnotationLevel: "warning", Message: "Node.js 16 actions are deprecated"},
+				{AnnotationLevel: "failure", Title: "Billing", Message: "spending limit reached"},
+			},
+			wantAnnCalls: 1,
+			wantClass:    FailureClassInfraBilling,
+			check: func(t *testing.T, text string) {
+				if strings.Contains(text, "deprecated") {
+					t.Errorf("AnnotationText = %q, must not hold a warning annotation", text)
+				}
+				if text != "Billing\nspending limit reached" {
+					t.Errorf("AnnotationText = %q, want title and message of the failure annotation", text)
+				}
+			},
+		},
+		{
+			name:         "message of 2000 characters is cut to 500",
+			annStatus:    http.StatusOK,
+			anns:         []ghadapter.CheckRunAnnotation{{AnnotationLevel: "failure", Message: strings.Repeat("x", 2000)}},
+			wantAnnCalls: 1,
+			wantClass:    FailureClassCode,
+			check: func(t *testing.T, text string) {
+				if len(text) != 500 {
+					t.Errorf("len(AnnotationText) = %d, want 500", len(text))
+				}
+			},
+		},
+		{
+			name:         "30 annotations give at most 10",
+			annStatus:    http.StatusOK,
+			anns:         thirtyFailures,
+			wantAnnCalls: 1,
+			wantClass:    FailureClassCode,
+			check: func(t *testing.T, text string) {
+				if lines := strings.Split(text, "\n"); len(lines) != 10 {
+					t.Errorf("AnnotationText has %d lines, want 10: %q", len(lines), text)
+				}
+				if strings.Contains(text, "failure-10") {
+					t.Errorf("AnnotationText = %q, must stop after 10 annotations", text)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var annCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/owner/repo/commits/abc123/check-runs":
+					resp := github.CheckRunsResponse{
+						TotalCount: 1,
+						CheckRuns: []github.CheckRun{
+							{ID: 100, Name: "build", Status: "completed", Conclusion: "failure", Output: tt.output},
+						},
+					}
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(resp)
+				case "/repos/owner/repo/actions/jobs/100/logs":
+					if tt.log == "" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(tt.log))
+				case "/repos/owner/repo/check-runs/100/annotations":
+					annCalls.Add(1)
+					w.WriteHeader(tt.annStatus)
+					if tt.annStatus == http.StatusOK {
+						_ = json.NewEncoder(w).Encode(tt.anns)
+					}
+				default:
+					// The jobs route (step data) answers 404: no step count.
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			sdkClient := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+			adapterClient := ghadapter.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+			monitor := NewCIMonitor(sdkClient, "owner", "repo", DefaultConfig())
+			monitor.SetStepLogClient(adapterClient)
+
+			results := monitor.GetFailedCheckLogsByCheck(context.Background(), "abc123")
+
+			if len(results) != 1 {
+				t.Fatalf("len(results) = %d, want 1", len(results))
+			}
+			if results[0].StepsKnown {
+				t.Fatal("StepsKnown = true, want false (the jobs route answers 404)")
+			}
+			if got := annCalls.Load(); got != tt.wantAnnCalls {
+				t.Errorf("annotations requests = %d, want %d", got, tt.wantAnnCalls)
+			}
+			tt.check(t, results[0].AnnotationText)
+
+			c := NewController(DefaultConfig(), sdkClient, nil, "owner", "repo")
+			if got := c.classifyCIFailure(context.Background(), results).Class; got != tt.wantClass {
+				t.Errorf("classifyCIFailure class = %q, want %q", got, tt.wantClass)
+			}
+		})
+	}
+}
+
 // TestLatestCheckRunsByName is the unit test for the GH-4781 dedup helper:
 // a SHA carrying more than one check-run per name (a rerun/recovery workflow
 // creates a new check suite rather than replacing the old one) must collapse

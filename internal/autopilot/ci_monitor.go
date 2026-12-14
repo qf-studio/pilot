@@ -1138,13 +1138,16 @@ type FailedCheckLog struct {
 	CheckName string
 	JobID     int64
 	Logs      string
-	// AnnotationText carries the failed check run's own Output.Summary/
-	// Output.Text (GH-4591) — GitHub surfaces a billing-refusal message here
+	// AnnotationText carries the failed check run's own Output.Title/
+	// Output.Summary/Output.Text (GH-4591, title since GH-7069), populated
+	// from the ListCheckRuns response GetFailedCheckLogsByCheck already
+	// fetches — no extra API call. When those are all empty AND the job log
+	// is empty, and a StepLogClient is wired, it instead carries the
+	// failure-level annotations of the check run (GH-7069,
+	// annotationFailureText): GitHub Actions can report a billing refusal
 	// ("The job was not started because recent account payments have
-	// failed...") when Actions refuses to start a job at all, in which case
-	// there are zero job logs to search instead. Always populated from the
-	// ListCheckRuns response GetFailedCheckLogsByCheck already fetches — no
-	// extra API call.
+	// failed...") only as one annotation, with a null output and no log, in
+	// which case there is nothing else to search.
 	AnnotationText string
 	// StepsKnown/StepsCount carry the job's step-breakdown count (GH-4591
 	// jobs-never-started detection signal: "all jobs in the run have
@@ -1217,7 +1220,19 @@ func (m *CIMonitor) GetFailedCheckLogsByCheck(ctx context.Context, sha string) [
 
 		entry := FailedCheckLog{CheckName: run.Name, JobID: run.ID, Logs: logs, Conclusion: run.Conclusion}
 		if run.Output != nil {
-			entry.AnnotationText = strings.TrimSpace(run.Output.Summary + "\n" + run.Output.Text)
+			entry.AnnotationText = strings.TrimSpace(run.Output.Title + "\n" + run.Output.Summary + "\n" + run.Output.Text)
+		}
+		// GH-7069: a job GitHub refused to start can carry its reason only as
+		// a check-run annotation — no output text, no log. Read the
+		// annotations only in that shape, so a normal code failure (which has
+		// a log) costs no extra API call.
+		if m.stepLogClient != nil && entry.AnnotationText == "" && strings.TrimSpace(logs) == "" {
+			if anns, annErr := m.stepLogClient.GetCheckRunAnnotations(ctx, m.owner, m.repo, run.ID); annErr != nil {
+				m.log.Debug("check-run annotations lookup failed for per-check classification",
+					"check", run.Name, "id", run.ID, "error", annErr)
+			} else {
+				entry.AnnotationText = annotationFailureText(anns)
+			}
 		}
 		if m.stepLogClient != nil {
 			if job, jobErr := m.stepLogClient.GetWorkflowJob(ctx, m.owner, m.repo, run.ID); jobErr != nil {
@@ -1235,6 +1250,48 @@ func (m *CIMonitor) GetFailedCheckLogsByCheck(ctx context.Context, sha string) [
 		results = append(results, entry)
 	}
 	return results
+}
+
+// annotationTextMaxAnnotations and annotationTextMaxChars bound what
+// annotationFailureText reads into FailedCheckLog.AnnotationText (GH-7069):
+// at most 10 failure-level annotations, each title and message cut to 500
+// characters.
+const (
+	annotationTextMaxAnnotations = 10
+	annotationTextMaxChars       = 500
+)
+
+// annotationFailureText joins the title (when set) and message of each
+// failure-level annotation in anns, one per line, for the classifier's
+// AnnotationText (GH-7069). Annotations of any other level are skipped.
+func annotationFailureText(anns []ghadapter.CheckRunAnnotation) string {
+	var parts []string
+	taken := 0
+	for _, a := range anns {
+		if taken >= annotationTextMaxAnnotations {
+			break
+		}
+		if a.AnnotationLevel != "failure" {
+			continue
+		}
+		taken++
+		if title := strings.TrimSpace(a.Title); title != "" {
+			parts = append(parts, cutRunes(title, annotationTextMaxChars))
+		}
+		if msg := strings.TrimSpace(a.Message); msg != "" {
+			parts = append(parts, cutRunes(msg, annotationTextMaxChars))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// cutRunes returns s cut to at most n runes.
+func cutRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 // GetFailedCheckExcerpts fetches, for each failed check run on sha, the tail
