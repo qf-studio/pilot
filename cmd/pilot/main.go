@@ -3345,6 +3345,18 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		fleetMetrics = append(fleetMetrics, c.Metrics())
 	}
 	autopilotMetricsAggregate := autopilot.NewAggregateMetrics(fleetMetrics...)
+	upgradeRequestCh := make(chan struct{}, 1) // Channel for hot upgrade requests (GH-369); GH-5651: created in every mode
+	// GH-7035: the upgrader reports its phase, the drain times and the
+	// blocking runs here; /api/v1/status (and the MCP tool pilot_status) reads
+	// it joined with the last version check. Memory only: an exec restart
+	// starts the new binary idle. GH-7070: created before the gateway starts
+	// so its upgrade sources exist from the first request; the upgrade
+	// goroutine further down uses this same holder.
+	hotUpgradeState := upgrade.NewHotUpgradeStateHolder()
+	// GH-7070: the version checker is created late (after the adapter checks
+	// and the start-up recovery); the sources read it through this reference
+	// and answer "no version check yet" until it is stored.
+	latestVersionCheck := &versionCheckerRef{}
 	if !noGateway && cfg.Gateway != nil {
 		// GH-4784: enforce bearer auth on /api/v1 when an api-token is
 		// configured (cfg.Auth); empty/default token keeps today's open
@@ -3496,6 +3508,22 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 				pilot.NewSlackInteractionHandler(cfg.Adapters.Slack, slackApprovalHandlerImpl))
 			slackHTTPRoute = true
 		}
+		// GH-7070: set the upgrade sources before the server listens, so
+		// GET /api/v1/status never says "off" and the control route never
+		// answers 501 in the window before the version checker exists.
+		gwServer.SetUpgradeStatusSource(&upgradeStatusAdapter{
+			state:   hotUpgradeState,
+			latest:  latestVersionCheck.LatestInfo,
+			current: version,
+		})
+		// GH-7059: POST /api/v1/control/upgrade sends to the same channel
+		// as the version checker and the dashboard key u.
+		gwServer.SetUpgradeRequestSource(&upgradeRequester{
+			state:    hotUpgradeState,
+			latest:   latestVersionCheck.LatestInfo,
+			current:  version,
+			requests: upgradeRequestCh,
+		})
 		go func() {
 			addr := fmt.Sprintf("%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
 			logging.WithComponent("gateway").Info("gateway started in background", "addr", addr)
@@ -3517,7 +3545,6 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// Create monitor and TUI program for dashboard mode
 	var monitor *executor.Monitor
 	var program *tea.Program
-	upgradeRequestCh := make(chan struct{}, 1) // Channel for hot upgrade requests (GH-369); GH-5651: created in every mode
 	if dashboardMode {
 		runner.SuppressProgressLogs(true)
 
@@ -4568,6 +4595,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		upgradeCfg = &config.UpgradeConfig{AutoHotUpgrade: true, StaleReleaseThreshold: 3, MaxWait: upgrade.DefaultMaxWait}
 	}
 	versionChecker := upgrade.NewVersionChecker(version, upgrade.DefaultCheckInterval)
+	latestVersionCheck.Store(versionChecker) // GH-7070: the gateway upgrade sources read it from now on
 	versionChecker.OnUpdate(func(info *upgrade.VersionInfo) {
 		upgradeNotify(program, dashboard.NotifyUpdateAvailable(info.Current, info.Latest, info.ReleaseNotes)(), "")
 		upgradeNotifyLog(program, fmt.Sprintf("↑ update available: %s → %s", info.Current, info.Latest))
@@ -4624,26 +4652,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// below only pages an operator starting on the second consecutive
 	// drain timeout instead of every 5-minute retry.
 	drainAlertGate := &drainTimeoutAlertGate{}
-	// GH-7035: the upgrader reports its phase, the drain times and the
-	// blocking runs here; /api/v1/status (and the MCP tool pilot_status) reads
-	// it joined with the last version check. Memory only: an exec restart
-	// starts the new binary idle.
-	hotUpgradeState := upgrade.NewHotUpgradeStateHolder()
-	if gwServer != nil {
-		gwServer.SetUpgradeStatusSource(&upgradeStatusAdapter{
-			state:   hotUpgradeState,
-			latest:  versionChecker.GetLatestInfo,
-			current: version,
-		})
-		// GH-7059: POST /api/v1/control/upgrade sends to the same channel
-		// as the version checker and the dashboard key u.
-		gwServer.SetUpgradeRequestSource(&upgradeRequester{
-			state:    hotUpgradeState,
-			latest:   versionChecker.GetLatestInfo,
-			current:  version,
-			requests: upgradeRequestCh,
-		})
-	}
+	// GH-7070: hotUpgradeState and the gateway upgrade sources are set before
+	// the gateway starts (above); this goroutine reports into the same holder.
 	go func() {
 		for {
 			select {

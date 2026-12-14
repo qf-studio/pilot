@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -104,4 +105,83 @@ func TestUpgradeRequester(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestUpgradeRequesterBeforeChecker covers GH-7070: the control route source
+// is set before the version checker exists. With no checker stored (or no
+// function at all) the result is no_update and nothing is queued; once the
+// checker is stored, the same requester accepts the request.
+func TestUpgradeRequesterBeforeChecker(t *testing.T) {
+	noUpdate := gateway.UpgradeRequest{Result: gateway.UpgradeRequestNoUpdate, CurrentVersion: "v2.339.0-dev"}
+	newer := &upgrade.VersionInfo{
+		Current:       "v2.339.0",
+		Latest:        "v2.340.0",
+		LatestRelease: &upgrade.Release{TagName: "v2.340.0"},
+		UpdateAvail:   true,
+	}
+
+	t.Run("nil function", func(t *testing.T) {
+		ch := make(chan struct{}, 1)
+		r := &upgradeRequester{state: upgrade.NewHotUpgradeStateHolder(), current: "v2.339.0-dev", requests: ch}
+		if got := r.RequestUpgrade(); got != noUpdate {
+			t.Errorf("RequestUpgrade() = %+v, want %+v", got, noUpdate)
+		}
+		if n := len(ch); n != 0 {
+			t.Errorf("channel holds %d value(s), want 0", n)
+		}
+	})
+
+	t.Run("checker stored later", func(t *testing.T) {
+		ref := &versionCheckerRef{}
+		ch := make(chan struct{}, 1)
+		r := &upgradeRequester{state: upgrade.NewHotUpgradeStateHolder(), latest: ref.LatestInfo, current: "v2.339.0-dev", requests: ch}
+		if got := r.RequestUpgrade(); got != noUpdate {
+			t.Errorf("before Store: RequestUpgrade() = %+v, want %+v", got, noUpdate)
+		}
+		if n := len(ch); n != 0 {
+			t.Fatalf("before Store: channel holds %d value(s), want 0", n)
+		}
+		ref.Store(&fakeLatestInfo{info: newer})
+		want := gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"}
+		if got := r.RequestUpgrade(); got != want {
+			t.Errorf("after Store: RequestUpgrade() = %+v, want %+v", got, want)
+		}
+		if n := len(ch); n != 1 {
+			t.Errorf("after Store: channel holds %d value(s), want 1", n)
+		}
+	})
+
+	// Run under -race: one goroutine stores the checker while one requests.
+	t.Run("store and request in two goroutines", func(t *testing.T) {
+		ref := &versionCheckerRef{}
+		ch := make(chan struct{}, 1)
+		r := &upgradeRequester{state: upgrade.NewHotUpgradeStateHolder(), latest: ref.LatestInfo, current: "v2.339.0-dev", requests: ch}
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			ref.Store(&fakeLatestInfo{info: newer})
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				switch got := r.RequestUpgrade().Result; got {
+				case gateway.UpgradeRequestNoUpdate, gateway.UpgradeRequestAccepted, gateway.UpgradeRequestBusy:
+				default:
+					t.Errorf("Result = %q, want no_update, accepted or busy", got)
+					return
+				}
+			}
+		}()
+		wg.Wait()
+		select { // drain a request the reader may have queued
+		case <-ch:
+		default:
+		}
+		want := gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"}
+		if got := r.RequestUpgrade(); got != want {
+			t.Errorf("after both goroutines: RequestUpgrade() = %+v, want %+v", got, want)
+		}
+	})
 }
