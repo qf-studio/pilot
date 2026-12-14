@@ -1,6 +1,6 @@
 # TASK-683: MCP control tools — an operator's agent pauses admission, starts the upgrade, retries a ticket and decides an approval, with a separate control token and an audit line
 
-**Status**: 📝 **12-13 13:40Z: the plan is written after a research of the code. Three leg texts are ready (the control token and the control routes base, the pause and resume of admission, the control tools of `pilot mcp`). The leg texts of the upgrade start, the approval decision and the ticket retry wait for the founder's design answers (section "Waits for you"). Nothing is dispatched: the founder decided "plan now, dispatch later" on 12-13.**
+**Status**: 📝 **12-14 15:10Z: a second research of the code (the retry path of each state on main) corrected the leg K6: the gesture differs for each state (a stalled ticket keeps `pilot-blocked`, because the sweep looks only at such issues; a failed ticket has no probe and needs only the hold labels gone), the function opens the repick wait after a gesture, and the retry ladder labels are a rule of the tool. K4 names the state holder of the upgrade.** Before: 🚀 **12-14 15:06Z: three tickets dispatched with the founder's go ("go dispatch it all"), labels `pilot` + `no-decompose`, one after the other: the control token and the control route base ([#7052](https://github.com/qf-studio/pilot/issues/7052)), the pause and resume of admission ([#7053](https://github.com/qf-studio/pilot/issues/7053), after #7052), the control tools of `pilot mcp` ([#7054](https://github.com/qf-studio/pilot/issues/7054), after #7053). TASK-680 #7049 (HTTP `/mcp`) merged before the dispatch, so #7052 has no wait. Held: K4, K5, K6 until #7054 merges (their checks name code of the first three); a research of the retry gesture runs before K6.** Before: 📝 **12-14 14:52Z: the founder gave the four design answers (section "Decided by the founder"). The leg texts K4 (upgrade start), K5 (approval decision) and K6 (ticket retry) are written; K1 to K3 pass the dry run; the probes of K4 to K6 name code that K1 and K3 add, so their dry run passes only after those merge (the check stops an early dispatch). Not dispatched: the go for the dispatch and the go for the token change on the box are open.** Before: 📝 **12-13 13:40Z: the plan is written after a research of the code. Three leg texts are ready (the control token and the control routes base, the pause and resume of admission, the control tools of `pilot mcp`). The leg texts of the upgrade start, the approval decision and the ticket retry wait for the founder's design answers (section "Waits for you"). Nothing is dispatched: the founder decided "plan now, dispatch later" on 12-13.**
 **Created**: 2026-12-13
 **Assignee**: Pilot (legs), the session (plan, reviews)
 
@@ -50,11 +50,11 @@ An MCP client with a separate control token can do four actions on a running dae
 ## Route
 
 ### Phase 1: The base and the first action
-- [ ] 1. The daemon gets a control token in its config, a control route group that exists only with that token and with `run_as_user`, and one audit line for each call
-- [ ] 2. A route pauses and a route resumes the admission of new tickets, with the fixed owner `operator` (needs 1)
-- [ ] 3. `pilot mcp` gets control tools: a second token from the environment, tools that are not read-only, and the two tools for admission (needs 2)
+- [ ] 1. The daemon gets a control token in its config, a control route group that exists only with that token and with `run_as_user`, and one audit line for each call (#7052)
+- [ ] 2. A route pauses and a route resumes the admission of new tickets, with the fixed owner `operator` (#7053, needs 1)
+- [ ] 3. `pilot mcp` gets control tools: a second token from the environment, tools that are not read-only, and the two tools for admission (#7054, needs 2)
 
-### Phase 2: The other actions (leg texts after the founder's answers)
+### Phase 2: The other actions
 - [ ] 4. A route and a tool start the self-upgrade; the answer says accepted, busy, or no new version (needs 1, and the upgrade state of TASK-680 #7035)
 - [ ] 5. A control route and a tool decide an approval request; the caller name is fixed by the tool (needs 1, 3)
 - [ ] 6. A route and a tool retry a ticket through the label gesture that the re-arm sweeps read; GitHub tickets only (needs 1, 3)
@@ -67,10 +67,14 @@ An MCP client with a separate control token can do four actions on a running dae
 - [ ] The existing POST routes (billing mode, approval decision, learnings) stay open to loopback callers on a daemon with the type `claude-code`; a separate decision can move them later
 
 ### Waits for you
-- [ ] The control routes exist only with `auth.type: api-token`, a control token and `run_as_user`. The founder box then needs a gateway token: each API caller of the box (the board script, the relay of an approval, `pilot mcp` through the tunnel) must send it. Recommended: yes.
-- [ ] The approval tool can approve, reject and ask for changes; an approve can lead to a merge. Recommended: all three, because the route is behind the control token and each call has an audit line. The alternative: reject and ask for changes only.
-- [ ] The retry covers GitHub tickets in the states failed, needs_human, stalled and canceled; it applies the label gesture and reports "gesture applied", not "queued". Recommended: yes.
-- [ ] HTTP `/mcp` (TASK-680) never serves a control tool; control tools are in the stdio command only. Recommended: yes.
+- [ ] The go for the token change on the founder box (route step 7): each API caller of the box must then send the gateway token
+
+### Decided by the founder (2026-12-14)
+- [x] The go for the dispatch of the six tickets ("go dispatch it all").
+- [x] The control routes exist only with `auth.type: api-token`, a control token and `run_as_user`.
+- [x] The approval tool can approve, reject and ask for changes.
+- [x] The retry covers GitHub tickets in the states failed, needs_human, stalled and canceled; it applies the label gesture and reports "gesture applied".
+- [x] No control tool over HTTP `/mcp`, "not now": a deep study of security and identity comes first (a later, separate task).
 
 ---
 
@@ -96,7 +100,7 @@ An MCP client with a separate control token can do four actions on a running dae
 
 ## Legs
 
-Three tickets, in order: K1, then K2, then K3.
+Six tickets, one after the other: K1, K2, K3, K4, K5, K6. Each one changes the gateway server or the tool list of the one before it. K1 is dispatched after TASK-680 #7049 (HTTP `/mcp`) merges.
 
 ### LEG K1 — repo: qf-studio/pilot — title: feat(gateway): the daemon gets a control token and a control route group — the group exists only with the token and with run_as_user, checks the token itself and writes one audit line for each call
 
@@ -263,11 +267,196 @@ A control tool for the upgrade, the approval decision or the retry (later issues
 
 ---
 
+### LEG K4 — repo: qf-studio/pilot — title: feat(gateway): a control route and a tool start the self-upgrade — the answer says accepted, busy, no new version or not supported
+
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]GatewayControlToken\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]SetUpgradeStatusSource\(
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*caller\)[[:space:]]post\(ctx
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleControlUpgrad[e]\(
+
+Depends on: #{{K3}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{K3}} merged first (the control route group, its audit helper, and the control tools of the package internal/mcpserver).
+
+Navigator TASK-683. The self-upgrade of the daemon runs in a goroutine of runPollingMode in `cmd/pilot/main.go`. It starts when a value arrives on the channel upgradeRequestCh. Two writers exist: the version checker (when the config has the automatic upgrade on) and the key u of the dashboard. The consumer reads the last version check (GetLatestInfo of upgrade.VersionChecker): with no new version it only writes a notice and goes on. A second request while one waits is dropped (the channel has room for one value). The gateway mode has no self-upgrade.
+
+The state answer (GET /api/v1/status) has the key upgrade with the state of the upgrade (off, idle, available, draining, waiting, installing, awaiting_restart); the gateway reads it through UpgradeStatusSource.
+
+An operator's agent cannot start the upgrade today. It must also learn at once what the daemon did with the request; the channel gives no answer.
+
+## Scope
+
+1. `internal/gateway`: a new interface with one method that asks for an upgrade and returns a result word, a field of the server and a setter in the style of the other setters. The result words: accepted, busy, no_update, not_supported.
+2. `cmd/pilot/main.go`, the polling mode: an implementation of the interface beside the self-upgrade goroutine. It reads GetLatestInfo: no answer of the version check yet, no new version, or an answer with no release (the same three conditions as the consumer of the channel) gives no_update. The state holder is the type HotUpgradeStateHolder of `internal/upgrade/hotstate.go` (its method Snapshot); the start code creates it after the callback of the version checker, so the implementation sits after that point. A state of the upgrade that is not idle (read the state holder that the status source uses) gives busy. Else it sends to upgradeRequestCh with no block: a full channel gives busy, a sent value gives accepted. The gateway mode sets no source.
+3. One route in the control group: POST /api/v1/control/upgrade, the handler handleControlUpgrade. It takes no body value. Answers, each as JSON with the fields result, current_version and latest_version: accepted gives status 202; busy gives 409; no_update gives 409; no source gives 501 with the result not_supported.
+4. The call writes the audit line of the group with the action upgrade_start, the target (the latest version, or an empty text) and the outcome.
+5. `internal/mcpserver`: one control tool with the name pilot_upgrade_start, the route /api/v1/control/upgrade, no argument. The marks: read-only false, destructive false, idempotent true (a second call while one runs changes nothing). The description says: the daemon installs the newest release after its active runs end; it does not stop a run; the answer says accepted, busy or no new version; read the progress with pilot_status. Status 501 gives the tool error "this daemon has no self-upgrade".
+6. The instructions text of the MCP server with a control token names this tool as one that changes state (replace the rule of the word admission with a rule that covers each control tool).
+7. `docs/content/features/mcp-server.mdx`: a row for the tool in the table of the control tools. `.agent/system/FEATURE-MATRIX.md`: the row of the control routes names the route.
+8. Tests, table-driven:
+   - Package internal/gateway, names begin with TestControlUpgrade: each result word gives its status and its fields; no source gives 501; the audit line has the action; GET gives 405.
+   - Package cmd/pilot: the implementation with a fake version check and a fake state: no check answer and no new version give no_update; a state draining gives busy; a full channel gives busy; a free channel gives accepted and the channel holds one value.
+   - Package internal/mcpserver, names begin with TestMCPServerControl: the tool exists only with a control token; it sends POST with the control token; status 202 gives the body; 409 gives a tool error with the body; 501 gives the text of point 5.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/mcpserver/ ./cmd/pilot/ -run 'ControlUpgrade|MCPServer|McpCmd|UpgradeRequest'` passes; paste the output into the PR body.
+- [ ] Send to the channel with a block -> the case of the full channel fails (the test has a time limit)
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A stop or a cancel of an upgrade. A self-upgrade in the gateway mode. A choice of the version. A change of the drain, of the automatic upgrade or of the dashboard key. A read tool (pilot_status already shows the state).
+
+## Refs
+
+- Navigator TASK-683 in this repo
+
+---
+
+### LEG K5 — repo: qf-studio/pilot — title: feat(gateway): a control route and a tool decide an approval request — approve, reject or ask for changes, with the caller name fixed by the tool and the rules of the existing decision route
+
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleApprovalDecision\(
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]GatewayControlToken\(
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*caller\)[[:space:]]post\(ctx
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleControlApprovalDecisio[n]\(
+
+Depends on: #{{K4}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{K4}} merged first (it changes the same tool list and the same docs table).
+
+Navigator TASK-683. The daemon has a route for the decision of an approval request: POST /api/v1/approvals/{requestId}/decision, the handler handleApprovalDecision in `internal/gateway/approvals.go`. Its body is the type decisionRequestBody: decision (approve, reject or request_changes), by (needed) and reason (needed for request_changes, at most 8 KB; else optional, at most 2 KB). The write is atomic: a second decision on the same request gets status 409. A request_changes is valid only for an approval of a pull request, and it has two more 409 answers with a code. The console and an operator's relay call this route today, behind the read rules of the API. That route does NOT change in this issue.
+
+The MCP tool pilot_approvals lists the requests that wait (requestId, taskId, project, prNumber, kind, title).
+
+The founder decided on 2026-12-14: an operator's agent can approve, reject and ask for changes through MCP. An approve can lead to a merge, so the tool calls a route of the control group (the control token, the audit line), and the caller name is fixed by the tool, not chosen by the model.
+
+## Scope
+
+1. `internal/gateway/approvals.go`: move the decision logic of handleApprovalDecision into one function that both routes call, with no change of its behaviour, its status codes or its answers. The existing route and its tests stay as they are.
+2. One route in the control group: POST /api/v1/control/approvals/{requestId}/decision, the handler handleControlApprovalDecision. Its body has decision and reason only. A field by in the body is ignored. The caller name that goes into the decision is the text "mcp:" and the value of the header X-Pilot-Actor (the value that the audit helper reads, "unknown" when it is absent).
+3. The answers are the answers of the shared function, with the same status codes and the same JSON bodies.
+4. The call writes the audit line of the group with the action approval_decision, the target (the request id and the decision, for example "REQUESTID approve") and the outcome. The reason text is NOT in the audit line.
+5. `internal/mcpserver`: one control tool with the name pilot_approval_decide, with the arguments request_id (needed), decision (needed, one of approve, reject, request_changes) and reason (optional text). The request id goes into the path with url.PathEscape; an empty value or a value with a slash gives the tool error "invalid id" and no HTTP call. A decision that is not one of the three words gives a tool error and no HTTP call. A request_changes with no reason gives a tool error and no HTTP call.
+6. The marks of the tool: read-only false, destructive TRUE (an approve can merge a pull request and a decision cannot be changed), idempotent false. The description says: get the request id from pilot_approvals first; an approve of a pull request can merge it; a decision is final; ask the person before an approve unless the person already said which request to approve.
+7. `docs/content/features/mcp-server.mdx`: a row for the tool in the table of the control tools, and one sentence that an approve can merge a pull request. `.agent/system/FEATURE-MATRIX.md`: the row of the control routes names the route.
+8. Tests, table-driven:
+   - Package internal/gateway, names begin with TestControlApprovalDecision, with the fake recorder and store of the existing approval tests: approve, reject and request_changes each give the status and the body of the existing route for the same input; the recorded caller name is "mcp:" plus the header value; a field by in the body does not change it; a second decision gives 409; an unknown request gives 404; the audit line has the request id and the decision and does NOT hold the reason text.
+   - The existing tests of handleApprovalDecision pass with no change of their asserts.
+   - Package internal/mcpserver, names begin with TestMCPServerControl: the tool exists only with a control token; the destructive mark is true; a good call sends POST to the right path with the JSON body; a request id with a slash, an unknown decision word and a request_changes with no reason give a tool error and the fake daemon gets no call; status 409 gives a tool error with the body.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./internal/mcpserver/ -run 'Approval|ControlRoutes|MCPServer'` passes; paste the output into the PR body.
+- [ ] Take the caller name from the body -> the case of the field by fails
+- [ ] Write the reason into the audit line -> the case of the audit line fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the existing decision route, of its auth or of its callers. A new decision word. A tool that lists approvals (it exists). A merge call. A change of the approval rules of the autopilot.
+
+## Refs
+
+- Navigator TASK-683 in this repo
+
+---
+
+### LEG K6 — repo: qf-studio/pilot — title: feat(gateway): a control route and a tool retry a GitHub ticket — the daemon applies the label gesture that its poller and its re-arm probes read, opens the repick wait, and writes no execution row
+
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]terminalCompletionChecker\)[[:space:]]tryRearmStalled\(
+probe: present qf-studio/pilot func[[:space:]]latestRearmEvent\(events
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]GatewayControlToken\(
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleControlTaskRetr[y]\(
+
+Depends on: #{{K5}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{K5}} merged first (it changes the same tool list and the same docs table).
+
+Navigator TASK-683. The daemon has no retry command. A ticket whose last execution row is failed, needs_human, stalled or canceled runs again only after a gesture on its GitHub issue. The founder decided on 2026-12-14: the retry of this issue applies that gesture and lets the code that exists do the rest. It covers GitHub tickets only. Its answer says that the gesture is applied, not that the ticket is queued: the poller acts at its next tick.
+
+A retry must NOT write an execution row or a claim by hand. Two notes of this repository say why: `.agent/knowledge/memories/pitfalls/pilot-stalled-status-is-retry-not-cancel.md` and `.agent/knowledge/memories/pitfalls/hard-cap-rearm-in-memory-gate.md`. Read both.
+
+The rule is DIFFERENT for each state. A research of the code on 2026-12-14 found this; check each line against the code before you rely on it:
+
+- canceled: the probe tryRearmCanceled (`cmd/pilot/rearm_canceled.go`). The issue is open and has the trigger label, and it has an event that is newer than the end time of the row: a labeled event of the trigger label, a reopened event or a renamed event (latestRearmEvent). It checks no hold label.
+- needs_human: the probe tryRearmNeedsHuman (`cmd/pilot/rearm_needs_human.go`). The issue is open, has the trigger label, and does NOT have the label pilot-needs-human (the constant LabelNeedsHuman in `internal/ghissue/admission.go`). Evidence: a labeled event of the trigger label, or an unlabeled event of pilot-needs-human, newer than the hold.
+- stalled: the probe tryRearmStalled, called only by sweepStalledRearm (`cmd/pilot/rearm_stalled.go`). The sweep looks ONLY at issues that have the label pilot-blocked or a label of the family pilot-retry-ready. So the gesture must NOT remove pilot-blocked: the probe removes it itself after its evidence check. The sweep skips an issue with pilot-needs-human. Evidence: a labeled event of the trigger label or of the retry-ready family, newer than the stall.
+- failed: NO probe exists. A failed row is not a terminal row, so the poller of the module studio-sdk takes the issue again when its candidate filter lets it through. The filter skips the labels pilot-in-progress, pilot-blocked, pilot-needs-clarification and pilot-done, and it has its own rule for pilot-failed (an in-memory count of 3 tries for each process). The gesture for this state removes pilot-failed, pilot-blocked and pilot-needs-clarification; the trigger label stays.
+
+One more gate applies to each state: the repick wait (the variable repickBackoff in cmd/pilot, `cmd/pilot/repick_backoff.go`). While its window is open for a task, no probe runs for it, and the window can last several minutes. Only a success of a probe calls repickBackoff.recordSuccess today. A stalled row that hit the repick hard cap of the dispatcher (5 drops in a row) starts again only through tryRearmStalled, which calls recordSuccess.
+
+The label names are constants in `internal/adapters/github/types.go` and `internal/ghissue/admission.go`. The trigger label of a project comes from its config. The GitHub client is the concrete type Client of `internal/adapters/github/client.go` (GetIssue, ListIssueEvents, AddLabels, RemoveLabel, ListPullRequests, FindOpenPRByBranch); the tests of the probes use a test HTTP server with NewClientWithBaseURL (see `cmd/pilot/rearm_canceled_test.go`).
+
+## Scope
+
+1. A new file in cmd/pilot with one function that applies the retry gesture for one task id of one project. It reads the last row with the store method GetLatestExecutionByExactTaskID (NOT the method with the substring match). Its refusals, each with NO label change:
+   - No row: "unknown task".
+   - The last row is queued or running: "in progress".
+   - The last row is completed: "already done".
+   - A status that is not failed, needs_human, stalled or canceled (superseded, for example): "not retriable", with the status.
+   - The issue is closed: "issue closed".
+   - The issue does not have the trigger label and the status is canceled, needs_human or stalled: the gesture adds it (see point 2); this is not a refusal.
+   - A pull request is open for the branch of the task (FindOpenPRByBranch with "pilot/" and the task id): "open pull request".
+   - The issue has the label pilot-retry-exhausted or pilot-failed-retry-exhausted: "retry budget used up". This is a rule of this tool (the retry does not go past the retry ladder of the daemon), not a rule of the poller; say so in a comment.
+2. The gesture for each status, as ONE table in the code with a comment for each entry that names the function that reads it:
+   - canceled: remove the trigger label when it is on the issue, then add it.
+   - needs_human: remove pilot-needs-human, then remove the trigger label when it is on the issue and add it.
+   - stalled: remove pilot-needs-human when it is on the issue; do NOT remove pilot-blocked; add pilot-blocked when the issue has neither pilot-blocked nor a label of the retry-ready family (so the sweep sees the issue); then remove the trigger label when it is on the issue and add it.
+   - failed: remove pilot-failed, pilot-blocked and pilot-needs-clarification when they are on the issue. No change of the trigger label when it is on the issue; add it when it is absent.
+   The function returns the list of the label changes that it made, in order.
+3. After a gesture with no error the function opens the repick wait of the task: it calls repickBackoff.recordSuccess with the key of repickBackoffKey for the project and the task. This is the only state that the function writes outside GitHub. Check in the code that this call does not write an execution row or a claim; when it does more than the wait state, stop and say so in the pull request.
+4. An error of GitHub in the middle of a gesture: the function stops, returns the changes that it made and the error. It does not try to undo them.
+5. Prove each gesture against the REAL code, with a test HTTP server as the GitHub API that keeps the labels and the events of one issue (a label change adds an event with the time of the test clock, one second or more after the end time of the row):
+   - canceled, needs_human: after the gesture, the real probe function answers that the task is re-armed.
+   - stalled: after the gesture, the real sweep (sweepStalledRearm, or the function that builds its candidate list plus tryRearmStalled) re-arms the task. One more case: a gesture that removed pilot-blocked would NOT be seen by the sweep (this case guards the rule of point 2).
+   - failed: after the gesture, the issue has none of the labels that the candidate filter of the poller skips. Use the label constants; when the filter of the module can be called from a test, call it.
+   If a state cannot pass its real code path by this gesture, do not invent a store write: return "not retriable" for that state and say so in the pull request.
+6. `internal/gateway`: a new interface with one method (task id, project path) that returns the result word, the label changes and an error, a field of the server and a setter. Only the start code of the polling mode sets it (the re-arm probes run only there). In the gateway mode the source stays nil.
+7. One route in the control group: POST /api/v1/control/tasks/{taskId}/retry, the handler handleControlTaskRetry, with the optional body field project (the project path; the same rule as the route /api/v1/tasks/{taskId} for a daemon that serves more than one project). A task id that does not begin with "GH-" gives status 400 with the text "retry covers GitHub tickets only".
+8. Answers as JSON with the fields result and changes: "gesture applied" gives 202; each refusal of point 1 except "unknown task" gives 409; "unknown task" gives 404; no source gives 501; an error of GitHub gives 502 with a short text, the changes that were made, and no token.
+9. The call writes the audit line of the group with the action task_retry, the target (the task id) and the outcome (the result word).
+10. `internal/mcpserver`: one control tool with the name pilot_task_retry, with the arguments task_id (needed) and project (optional). The task id goes into the path with url.PathEscape; an empty value or a value with a slash gives "invalid id" and no HTTP call. The marks: read-only false, destructive false, idempotent false. The description says: for a GitHub ticket whose last run failed, was held for a person, stalled or was canceled; it changes labels on the issue so that the daemon starts the ticket again at one of its next polls; the answer lists the label changes; read the result later with pilot_task.
+11. `docs/content/features/mcp-server.mdx`: a row for the tool in the table of the control tools. `.agent/system/FEATURE-MATRIX.md`: the row of the control routes names the route, the gesture of each state and the rule that the retry writes no execution row.
+12. More tests, table-driven:
+    - Names begin with TestRetryGesture: each refusal of point 1 makes no label change (the test server records none); a newer queued row after an older failed row gives "in progress"; an error of the test server at the second label call returns the first change and the error.
+    - The wait: after a good gesture the repick wait of the task is open (the same check that the tests of repick_backoff use); after a refusal it is not changed.
+    - Package internal/gateway, names begin with TestControlTaskRetry: each result word gives its status; a task id without "GH-" gives 400; no source gives 501; an error of the source gives 502 and the answer holds no token; the audit line has the task id and the result.
+    - Package internal/mcpserver, names begin with TestMCPServerControl: the tool exists only with a control token; a good call sends POST with the project in the body only when it is given; a task id with a slash gives "invalid id" and no call.
+    - A test reads the new file of point 1 (go/parser) and fails when it calls a store method whose name begins with Reclassify, Claim, Update, Set, Insert or Delete.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ -run 'RetryGesture|ControlTaskRetry|MCPServer|Rearm'` passes; paste the output into the PR body.
+- [ ] Remove pilot-blocked in the gesture of the stalled state -> the stalled case of point 5 fails
+- [ ] Keep pilot-needs-human in the gesture of the needs_human state -> the needs_human case of point 5 fails
+- [ ] Change labels for a ticket with a used-up retry budget -> the case of the refusal fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A retry of a ticket of a tracker that is not GitHub. A write of an execution row or of a claim. A lift of the retry ladder (the exhausted labels). A reopen of a closed issue. A change of a re-arm probe, of the sweep, of the dispatcher caps or of the poller. A retry of a superseded row. A retry of many tickets in one call. The gateway mode.
+
+## Refs
+
+- Navigator TASK-683 in this repo
+
+---
+
 ## Out of Scope
 
 - An auth system in the daemon: users, logins, OAuth, scopes for each token. The founder decided against it on 2026-12-10 (TASK-680).
 - A stop of a run in progress. The daemon has no handle of a run.
-- Control tools over HTTP `/mcp`.
+- Control tools over HTTP `/mcp`. The founder: "not now, we need to investigate deep security and identity" (2026-12-14).
 - A move of the existing POST routes under the control token.
 - A retry of a ticket of a tracker that is not GitHub.
 - A pause of admission that survives a restart.
@@ -301,7 +490,7 @@ go test -race -count=1 ./internal/gateway/ ./internal/config/ ./internal/mcpserv
 ## Done
 
 - [ ] The legs K1, K2 and K3 are merged and reviewed
-- [ ] The leg texts of the upgrade start, the approval decision and the retry are written after the founder's answers, then merged and reviewed
+- [ ] The legs K4, K5 and K6 are merged and reviewed
 - [ ] A release holds them and the box runs it with a gateway token and a control token
 - [ ] The box proof of route step 8 is recorded here
 
@@ -316,3 +505,9 @@ go test -race -count=1 ./internal/gateway/ ./internal/config/ ./internal/mcpserv
 ---
 
 **Last Updated**: 2026-12-13
+
+## Refs
+
+- K1 → https://github.com/qf-studio/pilot/issues/7052
+- K2 → https://github.com/qf-studio/pilot/issues/7053
+- K3 → https://github.com/qf-studio/pilot/issues/7054
