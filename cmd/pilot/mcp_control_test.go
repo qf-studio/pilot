@@ -106,7 +106,7 @@ func TestMcpCmdControlStartLine(t *testing.T) {
 		wantTools int
 	}{
 		{name: "off", wantLine: "control tools: off", wantTools: 18},
-		{name: "on", control: mcpTestControlToken, wantLine: "control tools: on", wantTools: 20},
+		{name: "on", control: mcpTestControlToken, wantLine: "control tools: on", wantTools: 21},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

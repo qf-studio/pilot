@@ -16,8 +16,8 @@ import (
 
 const testControlToken = "test-pilot-control-token"
 
-// wantControlToolNames is the control tool table of GH-7054.
-var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_resume"}
+// wantControlToolNames is the control tool table of GH-7054 and GH-7059.
+var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_resume", "pilot_upgrade_start"}
 
 // controlCall is one request that the fake control daemon got.
 type controlCall struct {
@@ -139,6 +139,7 @@ func TestMCPServerControlCallHeaders(t *testing.T) {
 	}{
 		{"pause", "pilot_admission_pause", "/api/v1/control/admission/pause"},
 		{"resume", "pilot_admission_resume", "/api/v1/control/admission/resume"},
+		{"upgrade start", "pilot_upgrade_start", "/api/v1/control/upgrade"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -266,6 +267,96 @@ func TestMCPServerControlBody(t *testing.T) {
 			}
 			if calls[0].path != spec.route || calls[0].body != tt.wantBody || calls[0].header.Get("Content-Type") != tt.wantType {
 				t.Errorf("call = %s body %q type %q, want %s body %q type %q", calls[0].path, calls[0].body, calls[0].header.Get("Content-Type"), spec.route, tt.wantBody, tt.wantType)
+			}
+		})
+	}
+}
+
+// TestMCPServerControlUpgrade covers pilot_upgrade_start (GH-7059): a POST
+// with the control token to the route upgrade; 202 gives the body, 409 a
+// tool error with the body and 501 the fixed text of a daemon with no
+// self-upgrade.
+//
+// mutation pin: drop statusErrors from the entry -> the case "501" fails.
+func TestMCPServerControlUpgrade(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+		want    string
+	}{
+		{
+			name:   "202 accepted",
+			status: http.StatusAccepted,
+			body:   `{"result":"accepted","current_version":"v2.339.0","latest_version":"v2.340.0"}`,
+			want:   `{"result":"accepted","current_version":"v2.339.0","latest_version":"v2.340.0"}`,
+		},
+		{
+			name:    "409 busy",
+			status:  http.StatusConflict,
+			body:    `{"result":"busy","current_version":"v2.339.0","latest_version":"v2.340.0"}` + "\n",
+			wantErr: true,
+			want:    `daemon answered 409: {"result":"busy","current_version":"v2.339.0","latest_version":"v2.340.0"}`,
+		},
+		{
+			name:    "409 no update",
+			status:  http.StatusConflict,
+			body:    `{"result":"no_update","current_version":"v2.340.0","latest_version":"v2.340.0"}`,
+			wantErr: true,
+			want:    `daemon answered 409: {"result":"no_update","current_version":"v2.340.0","latest_version":"v2.340.0"}`,
+		},
+		{
+			name:    "501",
+			status:  http.StatusNotImplemented,
+			body:    `{"result":"not_supported","current_version":"v2.339.0","latest_version":""}`,
+			wantErr: true,
+			want:    "this daemon has no self-upgrade",
+		},
+		{
+			name:    "404 no control routes",
+			status:  http.StatusNotFound,
+			body:    "404 page not found",
+			wantErr: true,
+			want:    "the daemon has no control routes (they need a control token and run_as_user in its config)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newControlDaemon(t, tt.status, tt.body)
+			cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: testControlToken})
+			text, isErr := callTool(t, cs, "pilot_upgrade_start", nil)
+			if isErr != tt.wantErr || text != tt.want {
+				t.Errorf("result = %q (error %v), want %q (error %v)", text, isErr, tt.want, tt.wantErr)
+			}
+			calls := d.recorded()
+			if len(calls) != 1 {
+				t.Fatalf("daemon got %d call(s), want 1", len(calls))
+			}
+			c := calls[0]
+			if c.method != http.MethodPost || c.path != "/api/v1/control/upgrade" {
+				t.Errorf("call = %s %s, want POST /api/v1/control/upgrade", c.method, c.path)
+			}
+			if got := c.header.Get("Authorization"); got != "Bearer "+testControlToken {
+				t.Errorf("Authorization = %q, want the control token", got)
+			}
+			if c.body != "" {
+				t.Errorf("body = %q, want none", c.body)
+			}
+		})
+	}
+}
+
+// TestMCPServerControlInstructions: the instructions with a control token
+// name each control tool as one that changes state.
+func TestMCPServerControlInstructions(t *testing.T) {
+	for _, tool := range controlTools {
+		t.Run(tool.name, func(t *testing.T) {
+			if !strings.Contains(controlInstructions, tool.name) {
+				t.Errorf("control instructions do not name %s:\n%s", tool.name, controlInstructions)
+			}
+			if strings.Contains(readInstructions, tool.name) {
+				t.Errorf("read instructions name the control tool %s", tool.name)
 			}
 		})
 	}

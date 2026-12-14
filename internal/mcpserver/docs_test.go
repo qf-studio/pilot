@@ -57,11 +57,11 @@ func TestMCPServerControlDocsCheck(t *testing.T) {
 		page string
 		want string // "" = no problem
 	}{
-		{name: "every row", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume")},
-		{name: "a control row is absent", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + "\nThe tool pilot_admission_resume ends it.\n", want: "has no row in the section \"Control Tools\" for these control tools: pilot_admission_resume"},
-		{name: "no control section", page: "## Tools\n" + readRows + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume"), want: "for these control tools: pilot_admission_pause, pilot_admission_resume"},
-		{name: "an unknown control tool", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_now"), want: "names tools that the tool tables do not have: pilot_upgrade_now"},
-		{name: "a read tool in the control table", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_status"), want: "rows for tools that are not control tools: pilot_status"},
+		{name: "every row", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start")},
+		{name: "a control row is absent", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_upgrade_start") + "\nThe tool pilot_admission_resume ends it.\n", want: "has no row in the section \"Control Tools\" for these control tools: pilot_admission_resume"},
+		{name: "no control section", page: "## Tools\n" + readRows + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start"), want: "for these control tools: pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start"},
+		{name: "an unknown control tool", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + controlRow("pilot_upgrade_now"), want: "names tools that the tool tables do not have: pilot_upgrade_now"},
+		{name: "a read tool in the control table", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + controlRow("pilot_status"), want: "rows for tools that are not control tools: pilot_status"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

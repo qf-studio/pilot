@@ -80,6 +80,7 @@ func (s *Server) registerControlRoutes(mux *http.ServeMux) {
 	controlMux.HandleFunc("POST "+controlPrefix+"ping", s.handleControlPing)
 	controlMux.HandleFunc("POST "+controlPrefix+"admission/pause", s.handleControlAdmissionPause)
 	controlMux.HandleFunc("POST "+controlPrefix+"admission/resume", s.handleControlAdmissionResume)
+	controlMux.HandleFunc("POST "+controlPrefix+"upgrade", s.handleControlUpgrade)
 
 	// Decision: the group sits on the main mux, not behind the middleware of
 	// the read token, and has its own gate. The read token and the loopback
@@ -237,4 +238,50 @@ func (s *Server) handleControlAdmission(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 	controlAudit(r, action, owner, http.StatusOK, "ok")
+}
+
+// controlUpgradeResponse is the answer of the route upgrade (GH-7059).
+type controlUpgradeResponse struct {
+	Result         UpgradeRequestResult `json:"result"`
+	CurrentVersion string               `json:"current_version"`
+	LatestVersion  string               `json:"latest_version"`
+}
+
+// handleControlUpgrade asks the daemon to start the self-upgrade. POST
+// /api/v1/control/upgrade (GH-7059). The body is read only for its size
+// limit. accepted gives 202; busy and no_update give 409; a daemon with no
+// self-upgrade gives 501 with the result not_supported. The upgrade itself
+// runs later in the upgrader goroutine; pilot_status shows its progress.
+func (s *Server) handleControlUpgrade(w http.ResponseWriter, r *http.Request) {
+	const action = "upgrade_start"
+	if _, ok := readControlBody(w, r); !ok {
+		controlAudit(r, action, "", http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+
+	s.mu.RLock()
+	source, version := s.upgradeRequestSource, s.version
+	s.mu.RUnlock()
+
+	req := UpgradeRequest{Result: UpgradeRequestNotSupported, CurrentVersion: version}
+	if source != nil {
+		req = source.RequestUpgrade()
+	}
+
+	var status int
+	switch req.Result {
+	case UpgradeRequestAccepted:
+		status = http.StatusAccepted
+	case UpgradeRequestBusy, UpgradeRequestNoUpdate:
+		status = http.StatusConflict
+	case UpgradeRequestNotSupported:
+		status = http.StatusNotImplemented
+	default:
+		status = http.StatusInternalServerError
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(controlUpgradeResponse(req))
+	controlAudit(r, action, req.LatestVersion, status, string(req.Result))
 }
