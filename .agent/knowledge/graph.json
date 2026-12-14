@@ -4008,7 +4008,8 @@
           "https://github.com/qf-studio/pilot/issues/7060",
           "https://github.com/qf-studio/pilot/issues/7061",
           "https://github.com/qf-studio/pilot/issues/7072",
-          "https://github.com/qf-studio/pilot/issues/7078"
+          "https://github.com/qf-studio/pilot/issues/7078",
+          "https://github.com/qf-studio/pilot/issues/7082"
         ]
       },
       "TASK-684": {
@@ -4032,6 +4033,19 @@
           "testing",
           "deployment",
           "api"
+        ]
+      },
+      "TASK-686": {
+        "path": ".agent/tasks/TASK-686-write-token-for-the-daemon-api.md",
+        "title": "A write token for the daemon API \u2014 the routes that change state need their own token, so the read token cannot approve, change the billing mode, or write a learning",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "deployment",
+          "workflow",
+          "api",
+          "authentication",
+          "testing"
         ]
       }
     },
@@ -15831,6 +15845,36 @@
       "from": "TASK-685",
       "to": "api",
       "type": "implements"
+    },
+    {
+      "from": "TASK-686",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-686",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-686",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-686",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-686",
+      "to": "authentication",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-686",
+      "to": "testing",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16043,7 +16087,8 @@
       "TASK-682",
       "TASK-683",
       "TASK-684",
-      "TASK-685"
+      "TASK-685",
+      "TASK-686"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16139,7 +16184,8 @@
       "TASK-661",
       "TASK-671",
       "TASK-680",
-      "TASK-683"
+      "TASK-683",
+      "TASK-686"
     ],
     "auto-merge": [
       "mem-103",
@@ -16513,7 +16559,8 @@
       "TASK-682",
       "TASK-683",
       "TASK-684",
-      "TASK-685"
+      "TASK-685",
+      "TASK-686"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16867,7 +16914,8 @@
       "TASK-682",
       "TASK-683",
       "TASK-684",
-      "TASK-685"
+      "TASK-685",
+      "TASK-686"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18064,7 +18112,8 @@
       "TASK-682",
       "TASK-683",
       "TASK-684",
-      "TASK-685"
+      "TASK-685",
+      "TASK-686"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18235,7 +18284,8 @@
       "TASK-673",
       "TASK-679",
       "TASK-680",
-      "TASK-683"
+      "TASK-683",
+      "TASK-686"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18868,10 +18918,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-14T20:53:12.511596+00:00",
+  "last_updated": "2026-12-14T23:09:18.958947+00:00",
   "stats": {
-    "total_nodes": 899,
-    "total_edges": 1039,
+    "total_nodes": 900,
+    "total_edges": 1045,
     "memory_count": 491
   },
   "metadata": {
