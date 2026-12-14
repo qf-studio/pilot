@@ -314,6 +314,38 @@ func (s *Server) Start(ctx context.Context) error {
 	s.daemonCtx = ctx
 	s.mu.Unlock()
 
+	mux := s.newMux()
+
+	addr := fmt.Sprintf("%s:%d", s.config.Host, s.config.Port)
+	s.server = &http.Server{
+		Addr:         addr,
+		Handler:      mux,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	logging.WithComponent("gateway").Info("Gateway starting", slog.String("addr", addr))
+
+	errCh := make(chan error, 1)
+	logging.SafeGo("gateway-server", func() {
+		if err := s.server.ListenAndServe(); err != http.ErrServerClosed {
+			errCh <- err
+		}
+	})
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		return s.Shutdown()
+	}
+}
+
+// newMux builds the main mux of the gateway: the WebSocket, public, API,
+// webhook, custom, dashboard and MCP routes. Start serves it; a test serves
+// it with httptest.
+func (s *Server) newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// WebSocket endpoint for control plane
@@ -384,6 +416,17 @@ func (s *Server) Start(ctx context.Context) error {
 		mux.Handle("/api/v1/", apiMux)
 	}
 
+	// GH-7049: MCP over HTTP exists only with an api-token gateway token.
+	// With claude-code or no auth the path is absent and 404s like any
+	// unknown path: a browser page can reach a loopback port, and the
+	// loopback rule of claude-code would let it in.
+	if token, ok, reason := s.mcpHTTPToken(); ok {
+		mux.Handle(mcpPath, s.mcpHTTPHandler(apiMux, token))
+		logging.WithComponent("gateway").Info("MCP over HTTP is on at " + mcpPath)
+	} else {
+		logging.WithComponent("gateway").Debug("MCP over HTTP is off", slog.String("reason", reason))
+	}
+
 	// Webhook endpoints for adapters (use signature validation, not bearer tokens)
 	mux.HandleFunc("/webhooks/linear", s.handleLinearWebhook)
 	mux.HandleFunc("/webhooks/github", s.handleGithubWebhook)
@@ -403,30 +446,7 @@ func (s *Server) Start(ctx context.Context) error {
 	// Serve embedded React dashboard at /dashboard/ if available
 	s.serveDashboard(mux)
 
-	addr := fmt.Sprintf("%s:%d", s.config.Host, s.config.Port)
-	s.server = &http.Server{
-		Addr:         addr,
-		Handler:      mux,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
-
-	logging.WithComponent("gateway").Info("Gateway starting", slog.String("addr", addr))
-
-	errCh := make(chan error, 1)
-	logging.SafeGo("gateway-server", func() {
-		if err := s.server.ListenAndServe(); err != http.ErrServerClosed {
-			errCh <- err
-		}
-	})
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-		return s.Shutdown()
-	}
+	return mux
 }
 
 // RegisterHandler registers a custom HTTP handler for a path.
