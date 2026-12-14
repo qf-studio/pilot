@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,7 +45,7 @@ type Options struct {
 // controlInstructions with one.
 const (
 	readInstructions    = "Read tools for the state of a running Pilot daemon. Each tool calls one GET route of the daemon API and returns its body as text; no tool changes state."
-	controlInstructions = "Tools for a running Pilot daemon. The control tools pilot_admission_pause, pilot_admission_resume and pilot_upgrade_start change state: each calls one POST control route of the daemon API with the control token. Each other tool only reads: it calls one GET route of the daemon API and returns its body as text."
+	controlInstructions = "Tools for a running Pilot daemon. The control tools pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start and pilot_approval_decide change state: each calls one POST control route of the daemon API with the control token. Each other tool only reads: it calls one GET route of the daemon API and returns its body as text."
 )
 
 // New builds the MCP server with one read-only tool for each entry of the
@@ -106,6 +107,9 @@ func (t toolSpec) inputSchema() map[string]any {
 			prop["minimum"] = 1
 		default:
 			prop["type"] = "string"
+			if len(a.enum) > 0 {
+				prop["enum"] = a.enum
+			}
 		}
 		props[a.name] = prop
 		if a.required {
@@ -163,12 +167,17 @@ func (t toolSpec) callControl(ctx context.Context, c *caller, raw json.RawMessag
 	if err != nil {
 		return "", err
 	}
+	flat := make(map[string]string, len(values))
+	for name := range values {
+		flat[name] = values.Get(name)
+	}
+	if t.check != nil {
+		if err := t.check(flat); err != nil {
+			return "", err
+		}
+	}
 	var payload []byte
 	if t.body != nil {
-		flat := make(map[string]string, len(values))
-		for name := range values {
-			flat[name] = values.Get(name)
-		}
 		if payload, err = json.Marshal(t.body(flat)); err != nil {
 			return "", fmt.Errorf("build the body of %s: %v", t.name, err)
 		}
@@ -239,6 +248,9 @@ func (t toolSpec) resolve(raw json.RawMessage) (string, url.Values, error) {
 				return "", nil, fmt.Errorf("missing argument %s", a.name)
 			}
 			continue
+		}
+		if len(a.enum) > 0 && !slices.Contains(a.enum, value) {
+			return "", nil, fmt.Errorf("argument %s must be one of %s", a.name, strings.Join(a.enum, ", "))
 		}
 		query.Set(a.name, value)
 	}

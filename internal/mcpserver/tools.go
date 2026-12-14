@@ -9,7 +9,11 @@
 // list).
 package mcpserver
 
-import "net/http"
+import (
+	"errors"
+	"net/http"
+	"strings"
+)
 
 // argKind is the JSON type of a tool argument.
 type argKind int
@@ -28,6 +32,9 @@ type toolArg struct {
 	kind        argKind
 	required    bool
 	pathKey     string
+	// enum, when not empty, lists the only values of a text argument; any
+	// other value is a tool error before a call.
+	enum []string
 }
 
 // toolSpec is one entry of a tool table: one route of the daemon API. A read
@@ -52,6 +59,10 @@ type toolSpec struct {
 	// statusErrors maps a status of the daemon to the fixed error text of a
 	// control tool; a status not in it gets the generic text.
 	statusErrors map[int]string
+	// check, when not nil, checks the given arguments of a control tool
+	// together after each one passed alone; an error is a tool error and
+	// no call is made.
+	check func(values map[string]string) error
 }
 
 // control reports whether the entry is a control tool.
@@ -207,7 +218,10 @@ var tools = []toolSpec{
 // on purpose (the default of the destructive mark of a tool that is not
 // read-only is true): a pause adds the owner operator and a second pause
 // changes nothing; a resume ends that owner only; a second upgrade start
-// while one waits or runs answers busy and changes nothing (GH-7059).
+// while one waits or runs answers busy and changes nothing (GH-7059). The
+// one exception is pilot_approval_decide (GH-7060): destructive true and
+// idempotent false, as an approve can merge a pull request, a decision is
+// final and a second decision answers 409.
 var controlTools = []toolSpec{
 	{
 		name:        "pilot_admission_pause",
@@ -234,6 +248,46 @@ var controlTools = []toolSpec{
 		statusErrors: map[int]string{http.StatusNotImplemented: errNoSelfUpgrade},
 		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs) or no_update (no new version), with result, current_version and latest_version; busy and no_update come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
 	},
+	{
+		name:   "pilot_approval_decide",
+		route:  "/api/v1/control/approvals/{requestId}/decision",
+		method: "POST",
+		args: []toolArg{
+			{name: "request_id", kind: argText, required: true, pathKey: "requestId",
+				description: "The requestId of a waiting approval request, as pilot_approvals lists it."},
+			{name: "decision", kind: argText, required: true, enum: approvalDecisions,
+				description: "approve, reject or request_changes. request_changes is valid only for a request of kind pr_approval and starts a fix run on the same branch."},
+			{name: "reason", kind: argText,
+				description: "Why. Needed for request_changes: it is the instruction of the fix run (at most 8192 bytes). Optional for approve and reject (at most 2048 bytes); the reason of a reject is kept as a review learning of the project."},
+		},
+		body: func(v map[string]string) any {
+			return approvalDecisionBody{Decision: v["decision"], Reason: v["reason"]}
+		},
+		check:       checkApprovalDecision,
+		destructive: true,
+		idempotent:  false,
+		description: "Decide an approval request of the daemon: approve, reject or request changes. Get the request id from pilot_approvals first. An approve of a pull request can merge it. A decision is final: it cannot be changed, and a second decision on the same request comes back as a tool error with the daemon answer 409. Ask the person before an approve unless the person already said which request to approve. The decider that the daemon records is fixed by this tool (mcp: and the client name), not chosen by the caller. The answer is requestId, decision, by and decidedAt. JSON object.",
+	},
+}
+
+// approvalDecisions are the decision words of pilot_approval_decide, the
+// words of the decision route of the daemon.
+var approvalDecisions = []string{"approve", "reject", "request_changes"}
+
+// approvalDecisionBody is the JSON body of pilot_approval_decide. It has no
+// field by: the daemon fixes the decider of a control call.
+type approvalDecisionBody struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// checkApprovalDecision refuses a request_changes with no reason before a
+// call: the daemon would answer 400.
+func checkApprovalDecision(v map[string]string) error {
+	if v["decision"] == "request_changes" && strings.TrimSpace(v["reason"]) == "" {
+		return errors.New("request_changes needs a reason")
+	}
+	return nil
 }
 
 // errNoSelfUpgrade is the tool error of pilot_upgrade_start for a daemon

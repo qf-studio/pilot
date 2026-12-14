@@ -16,8 +16,14 @@ import (
 
 const testControlToken = "test-pilot-control-token"
 
-// wantControlToolNames is the control tool table of GH-7054 and GH-7059.
-var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_resume", "pilot_upgrade_start"}
+// wantControlToolNames is the control tool table of GH-7054, GH-7059 and
+// GH-7060.
+var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_resume", "pilot_upgrade_start", "pilot_approval_decide"}
+
+// wantDestructive lists the control tools with the destructive mark true and
+// no idempotent mark (GH-7060); every other control tool has destructive
+// false and idempotent true.
+var wantDestructive = map[string]bool{"pilot_approval_decide": true}
 
 // controlCall is one request that the fake control daemon got.
 type controlCall struct {
@@ -106,11 +112,12 @@ func TestMCPServerControlToolList(t *testing.T) {
 				if a.ReadOnlyHint {
 					t.Errorf("control tool %s has the read-only mark", tool.Name)
 				}
-				if a.DestructiveHint == nil || *a.DestructiveHint {
-					t.Errorf("control tool %s: destructive mark %v, want an explicit false", tool.Name, a.DestructiveHint)
+				destructive := wantDestructive[tool.Name]
+				if a.DestructiveHint == nil || *a.DestructiveHint != destructive {
+					t.Errorf("control tool %s: destructive mark %v, want an explicit %v", tool.Name, a.DestructiveHint, destructive)
 				}
-				if !a.IdempotentHint {
-					t.Errorf("control tool %s has no idempotent mark", tool.Name)
+				if a.IdempotentHint == destructive {
+					t.Errorf("control tool %s: idempotent mark %v, want %v", tool.Name, a.IdempotentHint, !destructive)
 				}
 				if tool.Description == "" {
 					t.Errorf("control tool %s has no description", tool.Name)
@@ -357,6 +364,159 @@ func TestMCPServerControlInstructions(t *testing.T) {
 			}
 			if strings.Contains(readInstructions, tool.name) {
 				t.Errorf("read instructions name the control tool %s", tool.name)
+			}
+		})
+	}
+}
+
+// TestMCPServerControlApprovalDecide covers pilot_approval_decide (GH-7060):
+// it exists only with a control token, has the destructive mark, sends a POST
+// with a JSON body of decision and reason to the control route of the
+// request, refuses a bad request id, a bad decision word and a
+// request_changes with no reason before any call, and gives a 409 as a tool
+// error with the body.
+func TestMCPServerControlApprovalDecide(t *testing.T) {
+	t.Run("only with a control token and destructive", func(t *testing.T) {
+		for _, token := range []string{"", testControlToken} {
+			d := newControlDaemon(t, http.StatusOK, "{}")
+			cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: token})
+			res, err := cs.ListTools(context.Background(), nil)
+			if err != nil {
+				t.Fatalf("ListTools: %v", err)
+			}
+			var found *mcp.Tool
+			for _, tool := range res.Tools {
+				if tool.Name == "pilot_approval_decide" {
+					found = tool
+				}
+			}
+			if token == "" {
+				if found != nil {
+					t.Errorf("pilot_approval_decide exists with no control token")
+				}
+				continue
+			}
+			if found == nil {
+				t.Fatalf("pilot_approval_decide is absent with a control token")
+			}
+			a := found.Annotations
+			if a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint || a.IdempotentHint {
+				t.Errorf("marks = %+v, want read-only false, destructive true, idempotent false", a)
+			}
+			for _, part := range []string{"pilot_approvals", "can merge", "final", "Ask the person"} {
+				if !strings.Contains(found.Description, part) {
+					t.Errorf("description has no %q:\n%s", part, found.Description)
+				}
+			}
+		}
+	})
+
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		args     map[string]any
+		wantErr  bool
+		want     string
+		wantPath string // "" = the daemon gets no call
+		wantBody string
+	}{
+		{
+			name:     "approve",
+			status:   http.StatusOK,
+			body:     `{"requestId":"req-1","decision":"approve","by":"mcp:pilot-mcp"}`,
+			args:     map[string]any{"request_id": "req-1", "decision": "approve"},
+			want:     `{"requestId":"req-1","decision":"approve","by":"mcp:pilot-mcp"}`,
+			wantPath: "/api/v1/control/approvals/req-1/decision",
+			wantBody: `{"decision":"approve"}`,
+		},
+		{
+			name:     "request_changes with a reason and an escaped id",
+			status:   http.StatusOK,
+			body:     `{}`,
+			args:     map[string]any{"request_id": "req 2", "decision": "request_changes", "reason": "rename the flag"},
+			want:     `{}`,
+			wantPath: "/api/v1/control/approvals/req%202/decision",
+			wantBody: `{"decision":"request_changes","reason":"rename the flag"}`,
+		},
+		{
+			name:     "409 second decision",
+			status:   http.StatusConflict,
+			body:     "approval already decided\n",
+			args:     map[string]any{"request_id": "req-1", "decision": "reject"},
+			wantErr:  true,
+			want:     "daemon answered 409: approval already decided",
+			wantPath: "/api/v1/control/approvals/req-1/decision",
+			wantBody: `{"decision":"reject"}`,
+		},
+		{
+			name:    "request id with a slash",
+			args:    map[string]any{"request_id": "req/../../upgrade", "decision": "approve"},
+			wantErr: true,
+			want:    "invalid id",
+		},
+		{
+			name:    "empty request id",
+			args:    map[string]any{"request_id": "", "decision": "approve"},
+			wantErr: true,
+			want:    "invalid id",
+		},
+		{
+			name:    "unknown decision word",
+			args:    map[string]any{"request_id": "req-1", "decision": "merge"},
+			wantErr: true,
+			want:    "argument decision must be one of approve, reject, request_changes",
+		},
+		{
+			name:    "request_changes with no reason",
+			args:    map[string]any{"request_id": "req-1", "decision": "request_changes", "reason": "  "},
+			wantErr: true,
+			want:    "request_changes needs a reason",
+		},
+		{
+			name:    "missing decision",
+			args:    map[string]any{"request_id": "req-1"},
+			wantErr: true,
+			want:    "missing argument decision",
+		},
+		{
+			name:    "a field by",
+			args:    map[string]any{"request_id": "req-1", "decision": "approve", "by": "the-founder"},
+			wantErr: true,
+			want:    "unknown argument by",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status := tt.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			d := newControlDaemon(t, status, tt.body)
+			cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: testControlToken})
+			text, isErr := callTool(t, cs, "pilot_approval_decide", tt.args)
+			if isErr != tt.wantErr || text != tt.want {
+				t.Errorf("result = %q (error %v), want %q (error %v)", text, isErr, tt.want, tt.wantErr)
+			}
+			calls := d.recorded()
+			if tt.wantPath == "" {
+				if len(calls) != 0 {
+					t.Errorf("daemon got %d call(s), want none", len(calls))
+				}
+				return
+			}
+			if len(calls) != 1 {
+				t.Fatalf("daemon got %d call(s), want 1", len(calls))
+			}
+			c := calls[0]
+			if c.method != http.MethodPost || c.path != tt.wantPath {
+				t.Errorf("call = %s %s, want POST %s", c.method, c.path, tt.wantPath)
+			}
+			if c.body != tt.wantBody || c.header.Get("Content-Type") != "application/json" {
+				t.Errorf("body = %q type %q, want %q application/json", c.body, c.header.Get("Content-Type"), tt.wantBody)
+			}
+			if got := c.header.Get("Authorization"); got != "Bearer "+testControlToken {
+				t.Errorf("Authorization = %q, want the control token", got)
 			}
 		})
 	}

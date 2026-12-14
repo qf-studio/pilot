@@ -293,6 +293,16 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	s.decideApproval(w, r, requestID, body)
+}
+
+// decideApproval validates and records one decision and writes the answer.
+// It is the shared body of handleApprovalDecision and
+// handleControlApprovalDecision (GH-7060), so both routes have the same
+// rules, status codes and JSON bodies. It returns the status it wrote and a
+// short word for the audit line of the control route; the word never holds
+// the reason text.
+func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request, requestID string, body decisionRequestBody) (int, string) {
 	var decision approval.Decision
 	switch body.Decision {
 	case "approve":
@@ -303,25 +313,25 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		decision = approval.DecisionChangesRequested
 	default:
 		http.Error(w, `decision must be "approve", "reject" or "request_changes"`, http.StatusBadRequest)
-		return
+		return http.StatusBadRequest, "bad_request"
 	}
 	if strings.TrimSpace(body.By) == "" {
 		http.Error(w, "missing by", http.StatusBadRequest)
-		return
+		return http.StatusBadRequest, "bad_request"
 	}
 	body.Reason = strings.TrimSpace(body.Reason)
 	if decision == approval.DecisionChangesRequested {
 		if body.Reason == "" {
 			http.Error(w, "request_changes needs a reason", http.StatusBadRequest)
-			return
+			return http.StatusBadRequest, "bad_request"
 		}
 		if len(body.Reason) > maxChangesReasonBytes {
 			http.Error(w, "reason exceeds 8192 bytes", http.StatusBadRequest)
-			return
+			return http.StatusBadRequest, "bad_request"
 		}
 	} else if len(body.Reason) > maxLearningReasonBytes {
 		http.Error(w, "reason exceeds 2048 bytes", http.StatusBadRequest)
-		return
+		return http.StatusBadRequest, "bad_request"
 	}
 
 	s.mu.RLock()
@@ -331,17 +341,17 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 
 	if recorder == nil {
 		http.Error(w, "decision recorder not configured", http.StatusServiceUnavailable)
-		return
+		return http.StatusServiceUnavailable, "unavailable"
 	}
 	if store == nil {
 		http.Error(w, "dashboard store not configured", http.StatusServiceUnavailable)
-		return
+		return http.StatusServiceUnavailable, "unavailable"
 	}
 
 	pending, err := findPendingApproval(store, requestID)
 	if err != nil {
 		http.Error(w, "failed to look up approval", http.StatusInternalServerError)
-		return
+		return http.StatusInternalServerError, "lookup_failed"
 	}
 	if pending == nil {
 		// Not currently pending — tell "never existed"/"expired" (404) apart from
@@ -349,16 +359,16 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		exec, execErr := store.GetExecutionByApprovalRequestID(requestID)
 		if execErr == nil && exec != nil && exec.ApprovalDecision != "" {
 			http.Error(w, "approval already decided", http.StatusConflict)
-			return
+			return http.StatusConflict, "already_decided"
 		}
 		http.Error(w, "unknown approval request", http.StatusNotFound)
-		return
+		return http.StatusNotFound, "not_found"
 	}
 
 	changes := decision == approval.DecisionChangesRequested
 	if changes && approvalKind(pending.Metadata) != approval.KindPRApproval {
 		http.Error(w, "request_changes is valid only for a pr_approval request", http.StatusBadRequest)
-		return
+		return http.StatusBadRequest, "bad_request"
 	}
 
 	now := time.Now()
@@ -369,7 +379,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		// The text is the whole point of the decision: never record it
 		// without the text.
 		http.Error(w, "decision recorder cannot carry a reason", http.StatusServiceUnavailable)
-		return
+		return http.StatusServiceUnavailable, "unavailable"
 	case reasoned && (changes || (decision == approval.DecisionRejected && body.Reason != "")):
 		// GH-6305: the reject reason also goes onto the PR state so the daemon
 		// can say it in the PR comment it leaves. GH-6926: for request_changes
@@ -392,7 +402,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 				slog.String("request_id", requestID), slog.Any("error", delErr))
 		}
 		http.Error(w, "approval already decided", http.StatusConflict)
-		return
+		return http.StatusConflict, "already_decided"
 	case errors.Is(recErr, approval.ErrChangesLimitReached):
 		// GH-6926: nothing was stored and the request stays pending, so the
 		// person can still approve or reject it.
@@ -400,7 +410,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 			Code:    "changes_limit_reached",
 			Message: "the review-fix iteration limit is reached for this pull request; approve or reject it",
 		})
-		return
+		return http.StatusConflict, "changes_limit_reached"
 	case changes && errors.Is(recErr, sql.ErrNoRows):
 		// GH-6926: no execution row carries this request, so no tracked PR
 		// can take a fix run. Unlike approve/reject, do not resolve it: keep
@@ -409,7 +419,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 			Code:    "changes_not_possible",
 			Message: "no tracked pull request is linked to this approval request; approve or reject it",
 		})
-		return
+		return http.StatusConflict, "changes_not_possible"
 	case errors.Is(recErr, sql.ErrNoRows):
 		// Unlinked request: no execution row carries this approval_request_id
 		// (SetApprovalRequestID never landed the linkage), so there is
@@ -420,7 +430,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 			slog.String("request_id", requestID), slog.String("decision", body.Decision), slog.String("by", body.By))
 	default:
 		http.Error(w, "failed to record decision", http.StatusInternalServerError)
-		return
+		return http.StatusInternalServerError, "record_failed"
 	}
 
 	if decision == approval.DecisionRejected && body.Reason != "" {
@@ -439,6 +449,7 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		By:        body.By,
 		DecidedAt: now,
 	})
+	return http.StatusOK, "ok"
 }
 
 // findPendingApproval returns the approval_pending row for requestID, or nil if not

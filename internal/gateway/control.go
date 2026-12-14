@@ -81,6 +81,7 @@ func (s *Server) registerControlRoutes(mux *http.ServeMux) {
 	controlMux.HandleFunc("POST "+controlPrefix+"admission/pause", s.handleControlAdmissionPause)
 	controlMux.HandleFunc("POST "+controlPrefix+"admission/resume", s.handleControlAdmissionResume)
 	controlMux.HandleFunc("POST "+controlPrefix+"upgrade", s.handleControlUpgrade)
+	controlMux.HandleFunc("POST "+controlPrefix+"approvals/{requestId}/decision", s.handleControlApprovalDecision)
 
 	// Decision: the group sits on the main mux, not behind the middleware of
 	// the read token, and has its own gate. The read token and the loopback
@@ -284,4 +285,59 @@ func (s *Server) handleControlUpgrade(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(controlUpgradeResponse(req))
 	controlAudit(r, action, req.LatestVersion, status, string(req.Result))
+}
+
+// controlDecisionBody is the body of the control route of a decision
+// (GH-7060). It has no field by: the caller name is fixed by the route.
+type controlDecisionBody struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// controlDecisionByPrefix is the prefix of the caller name of a decision
+// over the control route; the rest is the actor of the audit line.
+const controlDecisionByPrefix = "mcp:"
+
+// handleControlApprovalDecision decides an approval request. POST
+// /api/v1/control/approvals/{requestId}/decision (GH-7060). The rules, the
+// status codes and the answers are those of handleApprovalDecision: both
+// call decideApproval.
+//
+// Decision: the caller name is "mcp:" and the actor of the audit line, not
+// a value of the body. A field by in the body is ignored, so the model of an
+// agent cannot name a person as the decider. The reason text never goes
+// into the audit line.
+func (s *Server) handleControlApprovalDecision(w http.ResponseWriter, r *http.Request) {
+	const action = "approval_decision"
+	requestID := r.PathValue("requestId")
+	raw, ok := readControlBody(w, r)
+	if !ok {
+		controlAudit(r, action, requestID, http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	if requestID == "" {
+		http.Error(w, "missing requestId", http.StatusBadRequest)
+		controlAudit(r, action, requestID, http.StatusBadRequest, "bad_request")
+		return
+	}
+
+	var in controlDecisionBody
+	if err := json.Unmarshal(raw, &in); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		controlAudit(r, action, requestID, http.StatusBadRequest, "bad_request")
+		return
+	}
+
+	target := requestID
+	switch in.Decision {
+	case "approve", "reject", "request_changes":
+		target += " " + in.Decision
+	}
+
+	status, word := s.decideApproval(w, r, requestID, decisionRequestBody{
+		Decision: in.Decision,
+		By:       controlDecisionByPrefix + controlActor(r),
+		Reason:   in.Reason,
+	})
+	controlAudit(r, action, target, status, word)
 }
