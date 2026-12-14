@@ -15,6 +15,7 @@ import (
 	"github.com/qf-studio/pilot/internal/approval"
 	"github.com/qf-studio/pilot/internal/autopilot"
 	"github.com/qf-studio/pilot/internal/briefs"
+	"github.com/qf-studio/pilot/internal/budget"
 	"github.com/qf-studio/pilot/internal/config"
 	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/gateway"
@@ -455,6 +456,17 @@ func (a *adapterHealthProviderAdapter) AdapterHealthSnapshot() []gateway.Adapter
 // PollerUpSnapshot satisfies gateway.PollerUpSource (GH-5588).
 func (a *adapterHealthProviderAdapter) PollerUpSnapshot() map[string]bool {
 	return a.registry.PollerUpSnapshot()
+}
+
+// budgetStatusAdapter wraps budget.Enforcer to satisfy
+// gateway.BudgetStatusSource (GH-7037): GET /api/v1/budget shows the global
+// scope, the same view as `pilot budget` (empty team and user ids).
+type budgetStatusAdapter struct {
+	enforcer *budget.Enforcer
+}
+
+func (a *budgetStatusAdapter) BudgetStatus(ctx context.Context) (*budget.Status, error) {
+	return a.enforcer.GetStatus(ctx, "", "")
 }
 
 // resolveOwnerRepo determines the GitHub owner and repo from config or git remote.

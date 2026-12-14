@@ -1780,6 +1780,12 @@ Examples:
 				p.Gateway().SetAdmissionStatusSource(gwDispatcher)
 				p.Gateway().SetBillingOverrideSource(gwDispatcher) // GH-6052
 			}
+			// GH-7037: the cost budget on GET /api/v1/budget. Gateway mode
+			// builds no GitHub rate-limit tracker, so github_rate reads
+			// have_data false here.
+			if gwEnforcer != nil {
+				p.Gateway().SetBudgetStatusSource(&budgetStatusAdapter{enforcer: gwEnforcer})
+			}
 
 			// GH-1585: Wire autopilot provider to gateway so /api/v1/autopilot returns live PR data
 			if gwAutopilotController != nil {
@@ -3346,6 +3352,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// GH-4864: see the p.Gateway().SetVersion call above for rationale.
 		gwServer.SetVersion(version)
 		gwServer.SetAdapterHealthSource(&adapterHealthProviderAdapter{registry: adapterHealthRegistry})
+		gwServer.SetRateBudgetSource(rateBudgetTracker) // GH-7037: github_rate on GET /api/v1/budget
 
 		if autopilotController != nil {
 			gwServer.SetAutopilotProvider(&autopilotProviderAdapter{controller: autopilotController})
@@ -3869,6 +3876,9 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	var enforcer *budget.Enforcer
 	if cfg.Budget != nil && cfg.Budget.Enabled && store != nil {
 		enforcer = budget.NewEnforcer(cfg.Budget, store)
+		if gwServer != nil {
+			gwServer.SetBudgetStatusSource(&budgetStatusAdapter{enforcer: enforcer}) // GH-7037: GET /api/v1/budget
+		}
 		// Wire alert callback to alerts engine
 		if alertsEngine != nil {
 			enforcer.OnAlert(func(alertType, message, severity string) {
