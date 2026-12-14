@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/qf-studio/pilot/internal/comms"
 )
 
 // --- fixture helpers ---------------------------------------------------
@@ -1063,4 +1065,203 @@ func TestParseDocsGitLog(t *testing.T) {
 	if b.updated.Unix() != 500 || b.created.Unix() != 500 {
 		t.Errorf("b = %+v", b)
 	}
+}
+
+// --- GH-7077: ?project= by name or configured path ----------------------
+
+// docsByNameFixture holds the directories of the TestDocsProjectByName
+// tests, all siblings under one temporary parent: own (the docs project of
+// the daemon, with .agent), second (a configured project with .agent), bare
+// (a configured project with no .agent) and outsider (a directory named x
+// with .agent that is NOT in the config: "../x" seen from own).
+type docsByNameFixture struct {
+	own, second, bare, outsider string
+	registry                    *fakeGitGraphProjects
+}
+
+func buildDocsByNameFixture(t *testing.T) docsByNameFixture {
+	t.Helper()
+	parent := t.TempDir()
+	f := docsByNameFixture{
+		own:      filepath.Join(parent, "own"),
+		second:   filepath.Join(parent, "second"),
+		bare:     filepath.Join(parent, "bare"),
+		outsider: filepath.Join(parent, "x"),
+	}
+	docsWriteFile(t, filepath.Join(f.own, ".agent", "tasks", "own.md"), "# own doc\nneedle\n")
+	docsWriteFile(t, filepath.Join(f.own, ".agent", "knowledge", "memories", "patterns", "p1.md"), "# p1")
+	docsWriteFile(t, filepath.Join(f.second, ".agent", "tasks", "second.md"), "# second doc\nneedle\n")
+	docsWriteFile(t, filepath.Join(f.second, ".agent", "tasks", "big.md"), "# big\n"+strings.Repeat("a", docsMaxFileBytes+1))
+	docsWriteFile(t, filepath.Join(f.second, ".agent", "knowledge", "memories", "patterns", "p1.md"), "# p1")
+	docsWriteFile(t, filepath.Join(f.second, ".agent", "knowledge", "memories", "pitfalls", "f1.md"), "# f1")
+	if err := os.MkdirAll(f.bare, 0o755); err != nil {
+		t.Fatalf("mkdir bare: %v", err)
+	}
+	docsWriteFile(t, filepath.Join(f.outsider, ".agent", "tasks", "outsider.md"), "# outsider secret\nneedle\n")
+	docsWriteFile(t, filepath.Join(f.outsider, ".agent", "DEVELOPMENT-README.md"), "# outsider secret")
+	f.registry = &fakeGitGraphProjects{projects: []*comms.ProjectInfo{
+		{Name: "Pilot", Path: f.own},
+		{Name: "second", Path: f.second},
+		{Name: "bare", Path: f.bare},
+	}}
+	return f
+}
+
+// docsByNameScope is the dashboard scope of the server under test.
+type docsByNameScope int
+
+const (
+	docsScopeAll docsByNameScope = iota
+	docsScopeProject
+	docsScopeNoRegistry // scope all, but no registry set (the GH-5003 server)
+)
+
+func (f docsByNameFixture) server(scope docsByNameScope) *Server {
+	s := newTestServerWithDocsProject(f.own)
+	switch scope {
+	case docsScopeAll:
+		s.SetGitGraphProjects(f.registry)
+	case docsScopeProject:
+		s.SetGitGraphProjects(f.registry)
+		s.SetDashboardProjectPath(f.own)
+	}
+	return s
+}
+
+type docsByNameCase struct {
+	name    string
+	scope   docsByNameScope
+	route   string // tree, file, search or summary
+	project string // the ?project= value; "" = omitted
+	path    string // the ?path= value of the file route
+	status  int
+	errBody string // the "error" value of a refused answer
+	want    string // a text the body of a 200 answer must hold
+}
+
+func runDocsByNameCases(t *testing.T, f docsByNameFixture, tests []docsByNameCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := f.server(tt.scope)
+			q := url.Values{}
+			if tt.project != "" {
+				q.Set("project", tt.project)
+			}
+			var handler func(http.ResponseWriter, *http.Request)
+			switch tt.route {
+			case "tree":
+				handler = s.handleDocsTree
+			case "file":
+				handler = s.handleDocsFile
+				q.Set("path", tt.path)
+			case "search":
+				handler = s.handleDocsSearch
+				q.Set("q", "needle")
+			case "summary":
+				handler = s.handleDocsSummary
+			default:
+				t.Fatalf("unknown route %q", tt.route)
+			}
+			w := newTestResponseRecorder()
+			handler(w, httpTestRequest(t, http.MethodGet, "/api/v1/docs/"+tt.route+"?"+q.Encode(), nil))
+
+			body := w.body.String()
+			if w.status != tt.status {
+				t.Fatalf("status = %d, want %d (body=%s)", w.status, tt.status, body)
+			}
+			if strings.Contains(body, "outsider") {
+				t.Errorf("body holds a file of the directory outside the config: %s", body)
+			}
+			if tt.errBody != "" {
+				var got docsErrorBody
+				if err := json.Unmarshal(w.body.Bytes(), &got); err != nil {
+					t.Fatalf("unmarshal: %v (body=%s)", err, body)
+				}
+				if got.Error != tt.errBody {
+					t.Errorf("error = %q, want %q", got.Error, tt.errBody)
+				}
+			}
+			if tt.want != "" && !strings.Contains(body, tt.want) {
+				t.Errorf("body does not hold %q: %s", tt.want, body)
+			}
+		})
+	}
+}
+
+func TestDocsProjectByName_Tree(t *testing.T) {
+	f := buildDocsByNameFixture(t)
+	tests := []docsByNameCase{
+		{name: "docs project by name in another letter case, scope all", scope: docsScopeAll, route: "tree", project: "pILOT", status: http.StatusOK, want: "tasks/own.md"},
+		{name: "docs project by name in another letter case, scope project", scope: docsScopeProject, route: "tree", project: "pILOT", status: http.StatusOK, want: "tasks/own.md"},
+		{name: "docs project by path, scope project", scope: docsScopeProject, route: "tree", project: f.own, status: http.StatusOK, want: "tasks/own.md"},
+		{name: "no value, scope project", scope: docsScopeProject, route: "tree", status: http.StatusOK, want: "tasks/own.md"},
+
+		{name: "second project by name, scope all", scope: docsScopeAll, route: "tree", project: "second", status: http.StatusOK, want: "tasks/second.md"},
+		{name: "second project by path, scope all", scope: docsScopeAll, route: "tree", project: f.second, status: http.StatusOK, want: "tasks/second.md"},
+		{name: "second project by unclean path, scope all", scope: docsScopeAll, route: "tree", project: f.second + "/", status: http.StatusOK, want: "tasks/second.md"},
+		{name: "project with no .agent by name, scope all", scope: docsScopeAll, route: "tree", project: "bare", status: http.StatusNotFound, errBody: "no .agent directory"},
+		{name: "project with no .agent by path, scope all", scope: docsScopeAll, route: "tree", project: f.bare, status: http.StatusNotFound, errBody: "no .agent directory"},
+
+		{name: "second project by name, scope project", scope: docsScopeProject, route: "tree", project: "second", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "second project by path, scope project", scope: docsScopeProject, route: "tree", project: f.second, status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "project with no .agent by name, scope project", scope: docsScopeProject, route: "tree", project: "bare", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+
+		{name: "unknown name, scope all", scope: docsScopeAll, route: "tree", project: "nope", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "relative value ../x, scope all", scope: docsScopeAll, route: "tree", project: "../x", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "relative value ../x, scope project", scope: docsScopeProject, route: "tree", project: "../x", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "absolute path not in the config, scope all", scope: docsScopeAll, route: "tree", project: f.outsider, status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "absolute path not in the config, scope project", scope: docsScopeProject, route: "tree", project: f.outsider, status: http.StatusNotFound, errBody: docsNotFoundMsg},
+
+		{name: "no registry, no value", scope: docsScopeNoRegistry, route: "tree", status: http.StatusOK, want: "tasks/own.md"},
+		{name: "no registry, docs project by path", scope: docsScopeNoRegistry, route: "tree", project: f.own, status: http.StatusOK, want: "tasks/own.md"},
+		{name: "no registry, docs project by name", scope: docsScopeNoRegistry, route: "tree", project: "Pilot", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "no registry, second project by path", scope: docsScopeNoRegistry, route: "tree", project: f.second, status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "no registry, relative value ../x", scope: docsScopeNoRegistry, route: "tree", project: "../x", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+	}
+	runDocsByNameCases(t, f, tests)
+}
+
+func TestDocsProjectByName_File(t *testing.T) {
+	f := buildDocsByNameFixture(t)
+	tests := []docsByNameCase{
+		{name: "docs project by name in another letter case", scope: docsScopeProject, route: "file", project: "pilot", path: "tasks/own.md", status: http.StatusOK, want: "own doc"},
+		{name: "second project by name, scope all", scope: docsScopeAll, route: "file", project: "SECOND", path: "tasks/second.md", status: http.StatusOK, want: "second doc"},
+		{name: "second project by path, scope all", scope: docsScopeAll, route: "file", project: f.second, path: "tasks/second.md", status: http.StatusOK, want: "second doc"},
+		{name: "second project by name, scope project", scope: docsScopeProject, route: "file", project: "second", path: "tasks/second.md", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "file over 512 KB of the second project", scope: docsScopeAll, route: "file", project: "second", path: "tasks/big.md", status: http.StatusRequestEntityTooLarge, errBody: "file exceeds 512KB limit"},
+		{name: "traversal out of the second project", scope: docsScopeAll, route: "file", project: "second", path: "../../x/.agent/tasks/outsider.md", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "relative value ../x", scope: docsScopeAll, route: "file", project: "../x", path: "tasks/outsider.md", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "project with no .agent", scope: docsScopeAll, route: "file", project: "bare", path: "tasks/a.md", status: http.StatusNotFound, errBody: "no .agent directory"},
+		{name: "no registry, docs project by name", scope: docsScopeNoRegistry, route: "file", project: "Pilot", path: "tasks/own.md", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+	}
+	runDocsByNameCases(t, f, tests)
+}
+
+func TestDocsProjectByName_Search(t *testing.T) {
+	f := buildDocsByNameFixture(t)
+	tests := []docsByNameCase{
+		{name: "docs project by name in another letter case", scope: docsScopeProject, route: "search", project: "PILOT", status: http.StatusOK, want: "tasks/own.md"},
+		{name: "second project by name, scope all", scope: docsScopeAll, route: "search", project: "second", status: http.StatusOK, want: "tasks/second.md"},
+		{name: "second project by path, scope all", scope: docsScopeAll, route: "search", project: f.second, status: http.StatusOK, want: "tasks/second.md"},
+		{name: "second project by name, scope project", scope: docsScopeProject, route: "search", project: "second", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "relative value ../x", scope: docsScopeAll, route: "search", project: "../x", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "absolute path not in the config", scope: docsScopeAll, route: "search", project: f.outsider, status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "no registry, docs project by name", scope: docsScopeNoRegistry, route: "search", project: "Pilot", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+	}
+	runDocsByNameCases(t, f, tests)
+}
+
+func TestDocsProjectByName_Summary(t *testing.T) {
+	f := buildDocsByNameFixture(t)
+	tests := []docsByNameCase{
+		{name: "docs project by name in another letter case", scope: docsScopeProject, route: "summary", project: "pilot", status: http.StatusOK, want: `"total":1`},
+		{name: "second project by name, scope all", scope: docsScopeAll, route: "summary", project: "second", status: http.StatusOK, want: `"total":2`},
+		{name: "second project by path, scope all", scope: docsScopeAll, route: "summary", project: f.second, status: http.StatusOK, want: `"total":2`},
+		{name: "second project by name, scope project", scope: docsScopeProject, route: "summary", project: "second", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "project with no .agent, scope all", scope: docsScopeAll, route: "summary", project: "bare", status: http.StatusNotFound, errBody: "no .agent directory"},
+		{name: "relative value ../x", scope: docsScopeAll, route: "summary", project: "../x", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+		{name: "no registry, docs project by name", scope: docsScopeNoRegistry, route: "summary", project: "Pilot", status: http.StatusNotFound, errBody: docsNotFoundMsg},
+	}
+	runDocsByNameCases(t, f, tests)
 }
