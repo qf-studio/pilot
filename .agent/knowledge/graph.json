@@ -4008,6 +4008,29 @@
           "https://github.com/qf-studio/pilot/issues/7060",
           "https://github.com/qf-studio/pilot/issues/7061"
         ]
+      },
+      "TASK-684": {
+        "path": ".agent/tasks/TASK-684-billing-refusal-read-from-check-annotations.md",
+        "title": "A billing refusal of GitHub Actions is read from the annotation of the check run \u2014 no fix ticket and no closed pull request for a job that never started",
+        "status": "dispatched",
+        "concepts": [
+          "deployment",
+          "api",
+          "context",
+          "testing"
+        ]
+      },
+      "TASK-685": {
+        "path": ".agent/tasks/TASK-685-upgrade-state-true-from-daemon-start.md",
+        "title": "The upgrade state of the daemon is true from its start \u2014 the state answer does not say \"off\" and the upgrade route does not answer \"not supported\" in the first minute",
+        "status": "dispatched",
+        "concepts": [
+          "theory of mind",
+          "context",
+          "testing",
+          "deployment",
+          "api"
+        ]
       }
     },
     "memories": {
@@ -15766,6 +15789,46 @@
       "from": "TASK-683",
       "to": "knowledge",
       "type": "implements"
+    },
+    {
+      "from": "TASK-684",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-684",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-684",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-684",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-685",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-685",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-685",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-685",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15976,7 +16039,9 @@
       "TASK-680",
       "TASK-681",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-684",
+      "TASK-685"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16444,7 +16509,9 @@
       "TASK-680",
       "TASK-681",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-684",
+      "TASK-685"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16796,7 +16863,9 @@
       "TASK-680",
       "TASK-681",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-684",
+      "TASK-685"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17991,7 +18060,9 @@
       "TASK-680",
       "TASK-681",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-684",
+      "TASK-685"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18270,7 +18341,8 @@
       "TASK-661",
       "TASK-662",
       "TASK-678",
-      "TASK-683"
+      "TASK-683",
+      "TASK-685"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -18794,10 +18866,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-13T13:40:38.814590+00:00",
+  "last_updated": "2026-12-14T20:53:12.511596+00:00",
   "stats": {
-    "total_nodes": 897,
-    "total_edges": 1031,
+    "total_nodes": 899,
+    "total_edges": 1039,
     "memory_count": 491
   },
   "metadata": {
