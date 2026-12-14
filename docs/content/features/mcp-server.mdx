@@ -13,6 +13,8 @@ import { Callout } from 'nextra/components'
 
 The server speaks the protocol on stdin and stdout. It is a client of the daemon API: each tool is one GET call to the gateway of the daemon. The command opens no database, no log file and no project directory, and no tool changes state.
 
+For a client that cannot start a command, the gateway of the daemon serves the same tools over HTTP at `/mcp`, with a gateway token only: see [MCP over HTTP](#mcp-over-http).
+
 ## Requirements
 
 - Pilot **v2.338.0** or later (the release that added `pilot mcp`). Check with `pilot version`.
@@ -192,6 +194,52 @@ claude mcp add pilot --env PILOT_MCP_TOKEN=your-token -- pilot mcp --url http://
 ```
 
 The token value on this command line goes into your shell history; to avoid this, add the entry with the placeholder (`--env PILOT_MCP_TOKEN=SET_ME`) and set the real value in the config of the client.
+
+## MCP over HTTP
+
+For a client that cannot start a local command (a hosted agent, a tool with only an address field), the gateway of the daemon serves the same tools over the streamable HTTP transport of MCP at the path `/mcp`.
+
+<Callout type="info">
+For a client on your own machine, the stdio command `pilot mcp` stays the first choice: it needs no token in the client config and it opens its own tunnel to a remote daemon.
+</Callout>
+
+**When the path exists.** Only when the config of the daemon has `auth.type: api-token` with a token that is not empty. With the auth type `claude-code` (the default) or with no auth, the path is not registered and answers 404 like any unknown path: a web page in a browser can reach a loopback port, and the loopback rule of `claude-code` would let it in. At the start, the daemon log has the line `MCP over HTTP is on at /mcp` when the path is on. There is no config key that turns the path on without a token.
+
+**The address.** `http://` + `gateway.host` + `:` + `gateway.port` + `/mcp`, for example `http://127.0.0.1:9090/mcp`. For a remote daemon, forward the gateway port first (see [A Port Forward That You Open](#2-a-port-forward-that-you-open)) and use the local end of the tunnel.
+
+**The header.** Each request carries `Authorization: Bearer` and the token of `auth.token`. With no header or a wrong token the gateway answers 401 with `WWW-Authenticate: Bearer`, before the MCP handler reads the request.
+
+An entry for a client that takes an address (the field names differ between clients; this is the shape of Claude Code and of most `mcpServers` blocks):
+
+```json
+{
+  "mcpServers": {
+    "pilot": {
+      "type": "http",
+      "url": "http://127.0.0.1:9090/mcp",
+      "headers": {
+        "Authorization": "Bearer your-token"
+      }
+    }
+  }
+}
+```
+
+With Claude Code:
+
+```bash
+claude mcp add --transport http pilot http://127.0.0.1:9090/mcp --header "Authorization: Bearer your-token"
+```
+
+The token value on this command line goes into your shell history; to avoid this, add the entry with a placeholder and set the real value in the config of the client.
+
+Rules of the path:
+
+- **The same tools.** The tool table, the 15-second timeout, the cut at 256 KB and the error texts are those of `pilot mcp`. Each tool call is served inside the daemon, through the same token check and the same routes as a call from the network; the gateway makes no network call to itself.
+- **Stateless.** Each request stands alone: the daemon keeps no MCP session, so a restart of the daemon loses nothing. Only POST is served; a GET or a DELETE is 405.
+- **Host header.** A request that reaches a loopback listener with a host name that is not a loopback name (`127.0.0.1`, `localhost`, `[::1]`) is refused with 403, a guard against DNS rebinding.
+- **Origin.** A request from a browser page of another site (an `Origin` or `Sec-Fetch-Site` header of another site) is refused with 403.
+- **Body size.** A request body above 1 MB is refused with 413.
 
 ## Tools
 
