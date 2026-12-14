@@ -200,6 +200,8 @@ type Server struct {
 	daemonCtx                context.Context           // GH-4835: long-lived ctx stashed by Start(), used to dispatch chat tasks outside the HTTP request lifetime
 	version                  string                    // GH-4864: running process's compiled-in version (main.version); "" until SetVersion is called
 	commit                   string                    // GH-4864: VCS commit parsed from version (see commitFromVersion), derived by SetVersion
+	controlToken             string                    // GH-7052: opens /api/v1/control/; "" = no control routes
+	controlOffReason         string                    // GH-7052: why controlToken is "", for the start log
 }
 
 // Config holds gateway server configuration including network binding options.
@@ -416,6 +418,11 @@ func (s *Server) newMux() *http.ServeMux {
 		mux.Handle("/api/v1/", apiMux)
 	}
 
+	// GH-7052: the control group exists only with a control token. Without
+	// one, a path under /api/v1/control/ falls through to the API mux above
+	// and answers as each unknown path of the API.
+	s.registerControlRoutes(mux)
+
 	// GH-7049: MCP over HTTP exists only with an api-token gateway token.
 	// With claude-code or no auth the path is absent and 404s like any
 	// unknown path: a browser page can reach a loopback port, and the
@@ -447,6 +454,12 @@ func (s *Server) newMux() *http.ServeMux {
 	s.serveDashboard(mux)
 
 	return mux
+}
+
+// Handler builds the main mux of the gateway, as Start serves it. A test
+// outside this package serves it with httptest.
+func (s *Server) Handler() http.Handler {
+	return s.newMux()
 }
 
 // RegisterHandler registers a custom HTTP handler for a path.

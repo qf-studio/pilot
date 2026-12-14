@@ -1589,6 +1589,20 @@ func (c *Config) Validate() error {
 	if c.Gateway.Port < 1 || c.Gateway.Port > 65535 {
 		return fmt.Errorf("invalid gateway port: %d", c.Gateway.Port)
 	}
+	// GH-7052: a control token needs the type api-token and a read token,
+	// and must differ from the read token. Checked before the empty-token
+	// check below so a control token with no token names its own key. No
+	// error text holds a token value.
+	if c.Auth != nil && c.Auth.ControlToken != "" {
+		switch {
+		case c.Auth.Type != gateway.AuthTypeAPIToken:
+			return fmt.Errorf("auth.control_token needs auth.type %s, got %q", gateway.AuthTypeAPIToken, c.Auth.Type)
+		case c.Auth.Token == "":
+			return fmt.Errorf("auth.control_token needs auth.token to be set")
+		case c.Auth.ControlToken == c.Auth.Token:
+			return fmt.Errorf("auth.control_token must differ from auth.token")
+		}
+	}
 	if c.Auth != nil && c.Auth.Type == gateway.AuthTypeAPIToken && c.Auth.Token == "" {
 		return fmt.Errorf("API token is required when auth type is api-token")
 	}
@@ -1847,6 +1861,40 @@ func (c *Config) GatewayAuthConfig() *gateway.AuthConfig {
 		return nil
 	}
 	return c.Auth
+}
+
+// GatewayControlToken returns the token that opens the control routes of
+// the gateway under /api/v1/control/ (GH-7052), or "" and the reason for the
+// log when the routes must stay off. The reason never holds a token.
+//
+// The token is returned only when all hold: GatewayAuthConfig is not nil
+// (type api-token with a token), auth.control_token is set, and
+// executor.claude_code.run_as_user is set. Without run_as_user the agent runs with the
+// uid of the daemon, can read the config file with each token, and no
+// firewall rule closes the gateway port for it — so no control route may
+// exist. Like GatewayAuthConfig, this is the only gate both start sites use
+// (through NewGatewayServer); a Validate check alone opens nothing.
+func (c *Config) GatewayControlToken() (token, reason string) {
+	switch {
+	case c.Auth == nil || c.Auth.ControlToken == "":
+		return "", "no control token"
+	case c.GatewayAuthConfig() == nil:
+		return "", "auth type is not " + string(gateway.AuthTypeAPIToken)
+	case c.Executor == nil || c.Executor.ClaudeCode == nil || strings.TrimSpace(c.Executor.ClaudeCode.RunAsUser) == "":
+		return "", "no run_as_user"
+	}
+	return c.Auth.ControlToken, ""
+}
+
+// NewGatewayServer builds the gateway server of the daemon from gwCfg: the
+// read auth of GatewayAuthConfig and the control token of
+// GatewayControlToken, set before any route is registered. Both start sites
+// (gateway mode in internal/pilot/pilot.go, polling mode in
+// cmd/pilot/main.go) call it, so the two cannot drift.
+func (c *Config) NewGatewayServer(gwCfg *gateway.Config) *gateway.Server {
+	server := gateway.NewServerWithAuth(gwCfg, c.GatewayAuthConfig())
+	server.SetControlToken(c.GatewayControlToken())
+	return server
 }
 
 // CheckDeprecations logs warnings for deprecated configuration fields.

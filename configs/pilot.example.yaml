@@ -12,6 +12,7 @@ gateway:
 auth:
   type: "claude-code"  # "claude-code" (local) or "api-token" (remote)
   # token: "${PILOT_GATEWAY_TOKEN}"  # Required if type is "api-token"; ${ENV_VAR} is expanded on load.
+  # control_token: "${PILOT_CONTROL_TOKEN}"  # Opens the routes under /api/v1/control/ that change the state of the daemon; it needs type "api-token" and executor.claude_code.run_as_user, and must differ from token (GH-7052).
   # A non-empty api-token here enforces bearer auth (`Authorization: Bearer <token>`)
   # on every /api/v1/* route (GH-4784) — required once the gateway binds beyond
   # loopback (e.g. a reverse proxy). Leaving type "claude-code" or token empty
