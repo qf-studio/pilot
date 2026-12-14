@@ -14,6 +14,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -3592,6 +3593,171 @@ func TestHandleCIFailed_JobsNeverStarted_BillingRefusal(t *testing.T) {
 	snap := c.metrics.Snapshot()
 	if got := snap.CIRuns["infra_retry"]; got != 1 {
 		t.Errorf("CIRuns[infra_retry] = %d, want 1", got)
+	}
+}
+
+// gh7069AnnotationBillingTestServer mocks the 2026-12-14 billing-refusal
+// shape (GH-7069): one failed check whose output title, summary and text are
+// null, whose job log is empty, whose step lookup fails (no step data), and
+// whose only text is one failure annotation carrying the billing message.
+// With rerunResolvable, only the first jobs-API request fails (the step
+// lookup of the classification); later ones resolve the owning workflow run
+// so the infra re-run of the pre-merge path can proceed. Without it, every
+// jobs-API request fails.
+func gh7069AnnotationBillingTestServer(t *testing.T, sha string, rerunResolvable bool, rerunCalled *bool, extra func(w http.ResponseWriter, r *http.Request) bool) *httptest.Server {
+	t.Helper()
+	const billingText = "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+	var jobLookups atomic.Int32
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if extra != nil && extra(w, r) {
+			return
+		}
+		switch {
+		case r.URL.Path == "/repos/owner/repo/commits/"+sha+"/check-runs":
+			resp := github.CheckRunsResponse{
+				TotalCount: 1,
+				CheckRuns: []github.CheckRun{
+					{ID: 120, Name: "build", Status: "completed", Conclusion: "failure", Output: &github.CheckOutput{}},
+				},
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(mustJSON(t, resp))
+		case r.URL.Path == "/repos/owner/repo/check-runs/120/annotations":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(mustJSON(t, []ghadapter.CheckRunAnnotation{{AnnotationLevel: "failure", Message: billingText}}))
+		case r.URL.Path == "/repos/owner/repo/actions/jobs/120/logs":
+			// A never-started job has no log at all.
+			w.WriteHeader(http.StatusNotFound)
+		case r.URL.Path == "/repos/owner/repo/actions/jobs/120":
+			if jobLookups.Add(1) == 1 || !rerunResolvable {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(ghadapter.WorkflowJob{ID: 120, RunID: 700, Name: "build", Status: "completed"})
+		case r.URL.Path == "/repos/owner/repo/actions/runs/700/rerun-failed-jobs" && r.Method == http.MethodPost:
+			if rerunCalled != nil {
+				*rerunCalled = true
+			}
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{}"))
+		}
+	}))
+}
+
+// TestHandleCIFailed_JobsNeverStarted_BillingRefusalInAnnotation is the
+// GH-7069 replay: the billing text sits only in the annotation of the check
+// run and the step lookup fails. The controller must still classify it
+// infra_billing — fire the billing alert, re-run the job, create no fix
+// issue, and leave the pull request open.
+func TestHandleCIFailed_JobsNeverStarted_BillingRefusalInAnnotation(t *testing.T) {
+	rerunCalled := false
+	issueCreated := false
+	prClosed := false
+
+	server := gh7069AnnotationBillingTestServer(t, "billingannsha1", true, &rerunCalled, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/repos/owner/repo/issues" && r.Method == http.MethodPost:
+			issueCreated = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(mustJSON(t, github.Issue{Number: 912}))
+			return true
+		case r.URL.Path == "/repos/owner/repo/pulls/64" && r.Method == http.MethodPatch:
+			prClosed = true
+			w.WriteHeader(http.StatusOK)
+			return true
+		}
+		return false
+	})
+	defer server.Close()
+
+	ghClient := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	stepClient := ghadapter.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	cfg := DefaultConfig()
+	cfg.Environment = EnvDev
+
+	c := NewController(cfg, ghClient, nil, "owner", "repo", WithStepLogClient(stepClient))
+	sink := &fakeAlertSink{}
+	c.SetAlertsEngine(sink)
+
+	prState := &PRState{
+		PRNumber: 64,
+		HeadSHA:  "billingannsha1",
+		Stage:    StageCIFailed,
+	}
+
+	if err := c.handleCIFailed(context.Background(), prState); err != nil {
+		t.Fatalf("handleCIFailed returned unexpected error: %v", err)
+	}
+
+	if !rerunCalled {
+		t.Error("expected RerunFailedJobs to be called for the billing-refusal-classified failure")
+	}
+	if issueCreated {
+		t.Error("no fix issue should be created for a billing refusal reported only in an annotation")
+	}
+	if prClosed {
+		t.Error("PR must not be closed for a billing refusal reported only in an annotation")
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("expected exactly 1 alert event, got %d", len(sink.events))
+	}
+	if sink.events[0].Type != alerts.EventType("ci_billing_refusal") {
+		t.Errorf("alert Type = %q, want ci_billing_refusal", sink.events[0].Type)
+	}
+}
+
+// TestHandlePostMergeCI_BillingRefusalInAnnotation_NoFixIssue is the GH-7069
+// post-merge counterpart: the same annotation-only billing refusal on the
+// merge commit must never reach the fix-issue spawn.
+func TestHandlePostMergeCI_BillingRefusalInAnnotation_NoFixIssue(t *testing.T) {
+	issueCreated := false
+
+	server := gh7069AnnotationBillingTestServer(t, "pmbillingannsha1", false, nil, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/repos/owner/repo/issues" && r.Method == http.MethodPost {
+			issueCreated = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(mustJSON(t, github.Issue{Number: 913}))
+			return true
+		}
+		return false
+	})
+	defer server.Close()
+
+	ghClient := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	stepClient := ghadapter.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	c := NewController(DefaultConfig(), ghClient, nil, "owner", "repo", WithStepLogClient(stepClient))
+	sink := &fakeAlertSink{}
+	c.SetAlertsEngine(sink)
+
+	prState := &PRState{
+		PRNumber:             503,
+		Stage:                StagePostMergeCI,
+		PostMergeSHA:         "pmbillingannsha1",
+		PostMergeCIStartedAt: time.Now(),
+	}
+	c.mu.Lock()
+	c.activePRs[503] = prState
+	c.mu.Unlock()
+
+	if err := c.handlePostMergeCI(context.Background(), prState); err != nil {
+		t.Fatalf("handlePostMergeCI returned unexpected error: %v", err)
+	}
+
+	if issueCreated {
+		t.Error("no fix issue should be spawned for a post-merge billing refusal reported only in an annotation")
+	}
+	billingAlerts := 0
+	for _, ev := range sink.events {
+		if ev.Type == alerts.EventType("ci_billing_refusal") {
+			billingAlerts++
+		}
+	}
+	if billingAlerts != 1 {
+		t.Errorf("ci_billing_refusal alerts = %d, want 1 (events: %+v)", billingAlerts, sink.events)
 	}
 }
 
