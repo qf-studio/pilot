@@ -342,13 +342,18 @@ func (rt *mcpTunnelTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	// deadline: its request runs under a context free of the timer of the
 	// caller, with the same time limit from now. A cancel of the tool call
 	// (context.Canceled) still ends it; the end of the old deadline does not.
+	// The client also ends the call through req.Cancel, a channel it closes
+	// when its timer fires (this round tripper is no *http.Transport), so the
+	// copy of the request drops that channel too.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), mcpTunnelCallTimeout)
 	stopAfter := context.AfterFunc(req.Context(), func() {
 		if errors.Is(req.Context().Err(), context.Canceled) {
 			cancel()
 		}
 	})
-	resp, err := rt.base.RoundTrip(req.WithContext(ctx))
+	fresh := req.WithContext(ctx)
+	fresh.Cancel = nil //nolint:staticcheck // the deprecated field is how the client cancels this request
+	resp, err := rt.base.RoundTrip(fresh)
 	if err != nil {
 		stopAfter()
 		cancel()

@@ -552,8 +552,9 @@ func TestMcpTunnelCmdServesToolsThroughTunnel(t *testing.T) {
 // mcpTunnelScript is a tunnel command for the tests of the start again
 // (GH-7045): each run appends a line to the count file; a run from laterFrom
 // on does what later says ("fail": end with exit status 3 and the line
-// "broken tunnel"; "hang": run with no listener); every other run serves the
-// fake route on {port} until the stop file exists.
+// "broken tunnel"; "hang": run with no listener; "slow": wait 2 s, then
+// serve); every other run serves the fake route on {port} until the stop
+// file exists.
 type mcpTunnelScript struct {
 	command   string
 	stopFile  string
@@ -571,6 +572,8 @@ func newMcpTunnelScript(t *testing.T, laterFrom int, later string) mcpTunnelScri
 		cmd += cond + "echo broken tunnel >&2; exit 3; fi; "
 	case "hang":
 		cmd += cond + "exec sleep 30; fi; "
+	case "slow":
+		cmd += cond + "sleep 2; fi; "
 	}
 	sc.command = cmd + mcpTunnelHelper("serve", "{port}", "'"+sc.stopFile+"'")
 	return sc
@@ -760,6 +763,49 @@ func TestMcpTunnelCallsAtTheSameTimeStartOnce(t *testing.T) {
 			}
 			if n := strings.Count(errOut.String(), "starting the tunnel again"); n != 1 {
 				t.Errorf("stderr holds the start line %d times, want 1: %q", n, errOut.String())
+			}
+		})
+	}
+}
+
+// TestMcpTunnelStartAgainOutlastsCallTimeout pins the fresh deadline of a
+// call that waited for a start again: the timer of the client ends while the
+// tunnel starts, and the call still gets the body of the daemon. A client
+// timeout of 1 s stands for the 15 s of the caller against a start of 2 s.
+func TestMcpTunnelStartAgainOutlastsCallTimeout(t *testing.T) {
+	tests := []struct {
+		name          string
+		clientTimeout time.Duration
+	}{
+		{name: "a start again longer than the client timeout", clientTimeout: time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sc := newMcpTunnelScript(t, 2, "slow")
+			errOut := &mcpTestBuffer{}
+			tunnel, err := mcpTunnelOpen(t, sc.command, 20*time.Second, errOut)
+			if err != nil {
+				t.Fatalf("startMcpTunnel: %v (stderr %q)", err, errOut.String())
+			}
+			port := mcpTunnelPort(t, tunnel.baseURL)
+			sc.end(t, errOut)
+
+			client := &http.Client{Transport: tunnel.transport(), Timeout: tt.clientTimeout}
+			began := time.Now()
+			resp, err := client.Get(tunnel.baseURL + mcpTunnelDefaultCheck)
+			if err != nil {
+				t.Fatalf("call after the end: %v (after %s), want the body of the daemon", err, time.Since(began))
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || string(body) != mcpTunnelFakeBody(port) {
+				t.Errorf("body = %q, %v; want %q", body, err, mcpTunnelFakeBody(port))
+			}
+			if took := time.Since(began); took < tt.clientTimeout {
+				t.Errorf("the call took %s, want a start again longer than the client timeout %s", took, tt.clientTimeout)
+			}
+			if n := sc.runs(t); n != 2 {
+				t.Errorf("the tunnel command ran %d times, want 2", n)
 			}
 		})
 	}
