@@ -19,13 +19,14 @@ import (
 
 const testToken = "test-pilot-api-token"
 
-// wantToolNames is the tool table of GH-6997, pilot_daemon_log of GH-6998 and
-// pilot_alerts of GH-7036.
+// wantToolNames is the tool table of GH-6997, pilot_daemon_log of GH-6998,
+// pilot_alerts of GH-7036 and pilot_budget of GH-7037.
 var wantToolNames = []string{
 	"pilot_status", "pilot_queue", "pilot_history", "pilot_run_logs", "pilot_metrics",
 	"pilot_autopilot", "pilot_execution", "pilot_execution_events", "pilot_task",
 	"pilot_task_events", "pilot_usage", "pilot_daily_cap", "pilot_approvals",
 	"pilot_briefs", "pilot_docs_search", "pilot_daemon_log", "pilot_alerts",
+	"pilot_budget",
 }
 
 // daemonCall is one request that the fake daemon got.
@@ -129,8 +130,8 @@ func TestMCPServerListsReadOnlyTools(t *testing.T) {
 			t.Errorf("tool %s has no description", tool.Name)
 		}
 	}
-	if len(got) != 17 {
-		t.Errorf("server lists %d tools, want 17", len(got))
+	if len(got) != 18 {
+		t.Errorf("server lists %d tools, want 18", len(got))
 	}
 	want := append([]string(nil), wantToolNames...)
 	sort.Strings(got)
@@ -176,6 +177,7 @@ func TestMCPServerCallsRoutes(t *testing.T) {
 		}, "/api/v1/daemon-log", "component=autopilot&contains=merge+gate&level=warn&limit=50&since=2026-12-10T09%3A00%3A00Z&task=GH-12&until=2026-12-10T10%3A00%3A00Z"},
 		{"alerts", "pilot_alerts", nil, "/api/v1/alerts", ""},
 		{"alerts with limit", "pilot_alerts", map[string]any{"limit": 5}, "/api/v1/alerts", "limit=5"},
+		{"budget", "pilot_budget", nil, "/api/v1/budget", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

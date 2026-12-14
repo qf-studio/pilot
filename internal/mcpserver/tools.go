@@ -165,4 +165,9 @@ var tools = []toolSpec{
 		args:        []toolArg{argLimit("last fired alerts (default 50, at most 200)")},
 		description: "The alerts that are active now and the last fired alerts of the daemon, each text masked for secrets on read: enabled (false when alerts are off), active (id, rule, type, severity, title, message, source, project_path, metadata, created_at and channels), history (the newest fired alerts first: alert_id, rule, source, fired_at and delivered_to) and history_scope. The history lives in memory only: it starts empty after a restart or an upgrade of the daemon; the active alerts come back from the store. JSON object.",
 	},
+	{
+		name:        "pilot_budget",
+		route:       "/api/v1/budget",
+		description: "The cost budget of the day and the month with the pause state, and the GitHub rate-limit window of the daemon: cost (enabled false when the budget is off, else scope, daily_spent, daily_limit, daily_percent, monthly_spent, monthly_limit, monthly_percent, is_paused, pause_reason, blocked_tasks and last_updated) and github_rate (have_data false until the daemon has seen a GitHub answer with rate-limit headers, else remaining, limit, reset_at and floor_engaged). The token usage is in pilot_usage and the daily ticket cap in pilot_daily_cap. JSON object.",
+	},
 }

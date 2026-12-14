@@ -20,8 +20,10 @@ import (
 	"github.com/qf-studio/pilot/internal/adapters/linear"
 	"github.com/qf-studio/pilot/internal/alerts"
 	"github.com/qf-studio/pilot/internal/approval"
+	"github.com/qf-studio/pilot/internal/budget"
 	"github.com/qf-studio/pilot/internal/comms"
 	"github.com/qf-studio/pilot/internal/executor"
+	"github.com/qf-studio/pilot/internal/ghbudget"
 	"github.com/qf-studio/pilot/internal/logging"
 	github "github.com/qf-studio/studio-sdk/sdk/integrations/github"
 )
@@ -106,6 +108,19 @@ type AlertReadSource interface {
 	GetAlertHistory(limit int) []alerts.AlertHistory
 }
 
+// BudgetStatusSource exposes the cost budget of the day and the month with
+// the pause state to GET /api/v1/budget (GH-7037). The start code wraps
+// *budget.Enforcer and asks for the global scope (empty team and user ids).
+type BudgetStatusSource interface {
+	BudgetStatus(ctx context.Context) (*budget.Status, error)
+}
+
+// RateBudgetSource exposes the GitHub rate-limit window to GET
+// /api/v1/budget (GH-7037). *ghbudget.Tracker implements it.
+type RateBudgetSource interface {
+	Snapshot() ghbudget.State
+}
+
 // UpgradeStatus is a point-in-time view of the self-upgrade (GH-7035): the
 // in-memory phase of the upgrader joined with the last version check. Defined
 // here rather than importing internal/upgrade, mirroring AdapterHealthStatus.
@@ -164,6 +179,8 @@ type Server struct {
 	admissionSource          AdmissionStatusSource // GH-5862: admission pause on /api/v1/status
 	billingOverrideSource    BillingOverrideSource // GH-6052: runtime billing-mode override
 	upgradeSource            UpgradeStatusSource   // GH-7035: self-upgrade state on /api/v1/status
+	budgetStatusSource       BudgetStatusSource    // GH-7037: cost budget on /api/v1/budget; nil = budget off
+	rateBudgetSource         RateBudgetSource      // GH-7037: GitHub rate-limit window on /api/v1/budget; nil = no tracker
 	dashboardStore           DashboardStore
 	dashboardProjectPath     string           // Project path filter for dashboard metrics/queue/history APIs ("" = all projects)
 	dashboardStatsWindowDays int              // GH-4735: rolling window (days) for windowed cost/success stats; 0 = use default
@@ -331,6 +348,7 @@ func (s *Server) Start(ctx context.Context) error {
 	apiMux.HandleFunc("POST /api/v1/learnings", s.handleLearnings)             // GH-6011
 	apiMux.HandleFunc("GET /api/v1/executions/usage", s.handleExecutionsUsage) // GH-5676
 	apiMux.HandleFunc("GET /api/v1/executions/daily-cap", s.handleDailyCap)    // GH-5809
+	apiMux.HandleFunc("/api/v1/budget", s.handleBudget)                        // GH-7037
 	apiMux.HandleFunc("GET /api/v1/briefs/latest", s.handleBriefsLatest)       // GH-5791
 	apiMux.HandleFunc("GET /api/v1/briefs", s.handleBriefs)                    // GH-5791
 	apiMux.HandleFunc("GET /api/v1/executions/{id}", s.handleExecutionRead)    // GH-5790
@@ -553,6 +571,24 @@ func (s *Server) SetBillingOverrideSource(source BillingOverrideSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.billingOverrideSource = source
+}
+
+// SetBudgetStatusSource wires the cost budget into GET /api/v1/budget
+// (GH-7037). Call it at both daemon construction sites when the enforcer is
+// not nil; without it the route answers cost.enabled false.
+func (s *Server) SetBudgetStatusSource(source BudgetStatusSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.budgetStatusSource = source
+}
+
+// SetRateBudgetSource wires the GitHub rate-limit tracker into GET
+// /api/v1/budget (GH-7037); without it the route answers
+// github_rate.have_data false.
+func (s *Server) SetRateBudgetSource(source RateBudgetSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rateBudgetSource = source
 }
 
 // SetUpgradeStatusSource wires the self-upgrade state into /api/v1/status
