@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -267,6 +268,63 @@ func TestMCPServerSendsToken(t *testing.T) {
 			}
 			if c.query != "limit=3" || strings.Contains(c.path, testToken) {
 				t.Errorf("call = %s?%s, want /api/v1/history?limit=3 and no token in the URL", c.path, c.query)
+			}
+		})
+	}
+}
+
+// countingTransport counts the requests it sends with the default
+// transport.
+type countingTransport struct{ n atomic.Int32 }
+
+func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.n.Add(1)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// TestMCPServerUsesTransport pins Options.Transport (GH-7045): a set round
+// tripper carries each call, with the call timeout and the rule of no
+// redirect; nil keeps the default transport.
+func TestMCPServerUsesTransport(t *testing.T) {
+	tests := []struct {
+		name      string
+		transport *countingTransport
+		status    int
+		wantError string
+	}{
+		{name: "no transport", status: http.StatusOK},
+		{name: "a transport carries the call", transport: &countingTransport{}, status: http.StatusOK},
+		{name: "a redirect stays an answer", transport: &countingTransport{}, status: http.StatusFound, wantError: "daemon answered 302"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newFakeDaemon(t, tt.status, "{}")
+			opts := Options{BaseURL: d.srv.URL}
+			var rt http.RoundTripper
+			if tt.transport != nil {
+				opts.Transport = tt.transport
+				rt = tt.transport
+			}
+			c := newCaller(opts.BaseURL, opts.Token, opts.Transport)
+			if c.client.Transport != rt || c.client.Timeout != callTimeout || c.client.CheckRedirect == nil {
+				t.Errorf("client = %+v, want the transport, the call timeout and the redirect rule", c.client)
+			}
+			cs := connect(t, opts)
+			text, isErr := callTool(t, cs, "pilot_status", nil)
+			if tt.wantError != "" {
+				if !isErr || !strings.Contains(text, tt.wantError) {
+					t.Errorf("result = %q (error %v), want %q", text, isErr, tt.wantError)
+				}
+			} else if isErr || text != "{}" {
+				t.Errorf("result = %q (error %v), want the body", text, isErr)
+			}
+			if tt.transport != nil {
+				if n := tt.transport.n.Load(); n != 1 {
+					t.Errorf("the transport sent %d requests, want 1", n)
+				}
+			}
+			if n := len(d.recorded()); n != 1 {
+				t.Errorf("daemon got %d call(s), want 1", n)
 			}
 		})
 	}

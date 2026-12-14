@@ -35,12 +35,14 @@ type caller struct {
 	client  *http.Client
 }
 
-func newCaller(baseURL, token string) *caller {
+// newCaller builds the caller; a nil transport is the default transport.
+func newCaller(baseURL, token string, transport http.RoundTripper) *caller {
 	return &caller{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
 		client: &http.Client{
-			Timeout: callTimeout,
+			Transport: transport,
+			Timeout:   callTimeout,
 			// A tool calls one fixed route: a redirect is an answer to report,
 			// not a call to follow.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
