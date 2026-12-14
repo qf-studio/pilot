@@ -6948,20 +6948,57 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						// (rejected) attempt's leftovers. preAttemptSHA is only set for
 						// direct-mode (non-worktree) execution — worktree mode is already
 						// isolated and this is a no-op there.
+						retryPromptCtx := retryPromptContext{}
 						if preAttemptSHA != "" {
-							// GH-4876: use a fresh context for the reset instead of the
-							// (possibly exhausted) attempt ctx, matching the dirt-discard
-							// reset pattern — a parent deadline that has already run out
-							// must not doom a retry that is otherwise recoverable.
-							resetCtx, resetCancel := context.WithTimeout(context.Background(), 30*time.Second)
 							// GH-5718: an adopted preserved commit is the retry baseline.
 							// In direct mode it was already pushed (before the gates), so
 							// rewinding to preAttemptSHA would drop it and the retry's
 							// commit would diverge from the remote branch.
 							resetTarget := preAttemptSHA
-							if adoption != nil {
+							adoptedBaseline := adoption != nil
+							if adoptedBaseline {
 								resetTarget = adoption.sha
 							}
+							// Capture the rejected attempt's diff before the reset
+							// discards it, so the retry prompt can still show what
+							// was tried. Capture failure is non-fatal: the reset and
+							// retry proceed with an "unavailable" note in the prompt.
+							// Use a separate context so a slow diff cannot eat into the
+							// reset's timeout budget.
+							//
+							// GH-5718: with an adopted commit the reset target is
+							// already at HEAD, so the reset is a no-op and a tree
+							// diff against it is empty. Show the adopted commit's
+							// diff against its parent instead, and keep the prompt
+							// wording that says the commit stays as the baseline.
+							retryPromptCtx.WorkspaceReset = true
+							retryPromptCtx.AdoptedBaseline = adoptedBaseline
+							diffCtx, diffCancel := context.WithTimeout(context.Background(), 10*time.Second)
+							var prevDiff string
+							var prevDiffTruncated bool
+							var diffErr error
+							if adoptedBaseline {
+								prevDiff, prevDiffTruncated, diffErr = git.DiffCommitAgainstParent(diffCtx, adoption.sha)
+							} else {
+								prevDiff, prevDiffTruncated, diffErr = git.DiffAgainstCommit(diffCtx, resetTarget)
+							}
+							diffCancel()
+							if diffErr != nil {
+								log.Warn("Failed to capture previous attempt diff before quality-gate retry reset",
+									slog.String("task_id", task.ID),
+									slog.Int("retry_attempt", retryAttempt+1),
+									slog.Bool("adopted_baseline", adoptedBaseline),
+									slog.Any("error", diffErr),
+								)
+							} else {
+								retryPromptCtx.PreviousDiff = prevDiff
+								retryPromptCtx.PreviousDiffTruncated = prevDiffTruncated
+							}
+							// GH-4876: use a fresh context for the reset instead of the
+							// (possibly exhausted) attempt ctx, matching the dirt-discard
+							// reset pattern — a parent deadline that has already run out
+							// must not doom a retry that is otherwise recoverable.
+							resetCtx, resetCancel := context.WithTimeout(context.Background(), 30*time.Second)
 							resetErr := git.ResetHardToCommit(resetCtx, resetTarget)
 							resetCancel()
 							if resetErr != nil {
@@ -7004,7 +7041,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						}
 
 						// Build retry prompt with feedback
-						retryPrompt := r.buildRetryPrompt(task, outcome.RetryFeedback, retryAttempt+1)
+						retryPrompt := r.buildRetryPrompt(task, outcome.RetryFeedback, retryAttempt+1, retryPromptCtx)
 						if refusedCommit != "" && preAttemptSHA == "" {
 							// GH-7254: the edits are still there. In direct mode the
 							// reset above removed them, so the retry starts over.

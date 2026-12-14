@@ -598,10 +598,38 @@ func (r *Runner) buildLocalModePrompt(task *Task) (prompt string) {
 	return sb.String()
 }
 
+// retryPromptContext describes the workspace state a quality-gate retry runs
+// against. In direct mode the clone is hard-reset to the pre-attempt baseline
+// before the retry prompt is built (GH-4594/GH-5718), so the previous attempt's
+// changes are no longer in the working tree and must be supplied as captured
+// diff context instead of pointing the agent at `git diff HEAD~1`.
+type retryPromptContext struct {
+	// WorkspaceReset is true when the workspace was hard-reset to the clean
+	// pre-attempt baseline before this prompt was built.
+	WorkspaceReset bool
+	// AdoptedBaseline is true when the rejected attempt's work was preserved
+	// and adopted as a commit (GH-5718). That commit stays at HEAD as the
+	// retry baseline, so the reset is a no-op and the prompt must not claim
+	// the work was discarded. PreviousDiff then holds the adopted commit's
+	// diff against its parent.
+	AdoptedBaseline bool
+	// PreviousDiff is the bounded unified diff of the rejected attempt
+	// relative to the reset baseline, captured before the reset (or of the
+	// adopted commit against its parent when AdoptedBaseline is true).
+	PreviousDiff string
+	// PreviousDiffTruncated is true when PreviousDiff hit the capture cap.
+	PreviousDiffTruncated bool
+}
+
 // buildRetryPrompt constructs a prompt for Claude Code to fix quality gate failures.
-// Includes git diff context and explicit strategy-switch instruction to avoid
-// repeating the same failed approach (GH-bench: ALGORITHM_VARIANCE fix).
-func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int) (prompt string) {
+// In non-reset (worktree) mode it includes git diff context and explicit
+// strategy-switch instruction to avoid repeating the same failed approach
+// (GH-bench: ALGORITHM_VARIANCE fix). In reset mode (direct mode, GH-4594) the
+// previous attempt is gone from the tree, so the prompt points at the captured
+// attempt diff and tells the agent to start from the clean baseline. When the
+// attempt was adopted as a preserved commit (GH-5718), the prompt says that
+// commit stays at HEAD as the baseline and shows its diff against its parent.
+func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retryCtx retryPromptContext) (prompt string) {
 	defer sanitizePromptReturn("buildRetryPrompt", &prompt)
 	var sb strings.Builder
 
@@ -612,20 +640,74 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int) (pro
 	sb.WriteString(feedback)
 	sb.WriteString("\n\n")
 
-	sb.WriteString("## What You Previously Tried\n\n")
-	sb.WriteString("Check `git diff HEAD~1` and `git log --oneline -3` to see your previous changes.\n")
-	sb.WriteString("Your previous approach was WRONG. Delete it and start over with a completely different algorithm.\n\n")
+	if retryCtx.WorkspaceReset {
+		sb.WriteString("## Workspace State\n\n")
+		if retryCtx.AdoptedBaseline {
+			sb.WriteString("The previous attempt's work was preserved as an adopted commit and stays at HEAD as the baseline for this retry.\n")
+			sb.WriteString("The workspace was not rolled back past that commit; keep it and build on top of it.\n\n")
+
+			sb.WriteString("## What You Previously Tried\n\n")
+			if strings.TrimSpace(retryCtx.PreviousDiff) == "" {
+				sb.WriteString("The adopted commit's diff against its parent is unavailable, but the adopted commit stays as the baseline at HEAD.\n\n")
+			} else {
+				sb.WriteString("The adopted commit's diff against its parent:\n\n")
+				sb.WriteString("```diff\n")
+				sb.WriteString(strings.TrimRight(retryCtx.PreviousDiff, "\n"))
+				sb.WriteString("\n```\n")
+				if retryCtx.PreviousDiffTruncated {
+					sb.WriteString("\n(The adopted commit's diff above was truncated.)\n")
+				}
+				sb.WriteString("\n")
+			}
+		} else {
+			sb.WriteString("The workspace was reset to the clean pre-attempt baseline before this retry.\n")
+			sb.WriteString("The previous attempt's changes were discarded and are no longer in the working tree.\n")
+			sb.WriteString("Start from the clean baseline; nothing from the previous attempt remains to be deleted.\n\n")
+
+			sb.WriteString("## What You Previously Tried\n\n")
+			if strings.TrimSpace(retryCtx.PreviousDiff) == "" {
+				sb.WriteString("The previous attempt's diff is unavailable (no tracked changes were captured before the reset).\n\n")
+			} else {
+				sb.WriteString("The previous attempt's diff against the baseline was captured before the reset:\n\n")
+				sb.WriteString("```diff\n")
+				sb.WriteString(strings.TrimRight(retryCtx.PreviousDiff, "\n"))
+				sb.WriteString("\n```\n")
+				if retryCtx.PreviousDiffTruncated {
+					sb.WriteString("\n(The previous diff above was truncated.)\n")
+				}
+				sb.WriteString("\n")
+			}
+		}
+	} else {
+		sb.WriteString("## What You Previously Tried\n\n")
+		sb.WriteString("Check `git diff HEAD~1` and `git log --oneline -3` to see your previous changes.\n")
+		sb.WriteString("Your previous approach was WRONG. Delete it and start over with a completely different algorithm.\n\n")
+	}
 
 	sb.WriteString("## Original Task\n\n")
 	sb.WriteString(task.Description)
 	sb.WriteString("\n\n")
 
 	sb.WriteString("## Instructions\n\n")
-	sb.WriteString("1. Run `git diff HEAD~1` to see what you tried before\n")
-	sb.WriteString("2. DELETE your previous approach entirely\n")
-	sb.WriteString("3. Implement a COMPLETELY DIFFERENT solution\n")
-	sb.WriteString("4. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
-	sb.WriteString("5. If tests pass, STOP.\n\n")
+	if retryCtx.WorkspaceReset {
+		if retryCtx.AdoptedBaseline {
+			sb.WriteString("1. Review the adopted commit's diff above (the adopted commit stays at HEAD as the baseline)\n")
+			sb.WriteString("2. Build on top of the adopted commit and implement a fix that addresses the gate feedback above\n")
+			sb.WriteString("3. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
+			sb.WriteString("4. If tests pass, STOP.\n\n")
+		} else {
+			sb.WriteString("1. Review the previous attempt's diff above (those changes are no longer in the tree)\n")
+			sb.WriteString("2. Start from the clean baseline and implement a DIFFERENT solution that addresses the gate feedback above\n")
+			sb.WriteString("3. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
+			sb.WriteString("4. If tests pass, STOP.\n\n")
+		}
+	} else {
+		sb.WriteString("1. Run `git diff HEAD~1` to see what you tried before\n")
+		sb.WriteString("2. DELETE your previous approach entirely\n")
+		sb.WriteString("3. Implement a COMPLETELY DIFFERENT solution\n")
+		sb.WriteString("4. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
+		sb.WriteString("5. If tests pass, STOP.\n\n")
+	}
 	// GH-7254: a LocalMode task ends with the files of the workspace, not with a
 	// commit. A task with no branch keeps the sentence: a subtask of a split
 	// ticket has none, and only its own session commits its work.
