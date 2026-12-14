@@ -3942,7 +3942,11 @@
           "https://github.com/qf-studio/pilot/issues/7015",
           "https://github.com/qf-studio/pilot/issues/7016",
           "https://github.com/qf-studio/pilot/issues/7017",
-          "https://github.com/qf-studio/pilot/issues/7028"
+          "https://github.com/qf-studio/pilot/issues/7028",
+          "https://github.com/qf-studio/pilot/issues/7035",
+          "https://github.com/qf-studio/pilot/issues/7036",
+          "https://github.com/qf-studio/pilot/issues/7037",
+          "https://github.com/qf-studio/pilot/issues/7045"
         ]
       },
       "TASK-681": {
@@ -3977,6 +3981,23 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7013",
           "https://github.com/qf-studio/pilot/issues/7014"
+        ]
+      },
+      "TASK-683": {
+        "path": ".agent/tasks/TASK-683-mcp-control-tools.md",
+        "title": "MCP control tools \u2014 an operator's agent pauses admission, starts the upgrade, retries a ticket and decides an approval, with a separate control token and an audit line",
+        "status": "planned",
+        "concepts": [
+          "deployment",
+          "frontend",
+          "authentication",
+          "testing",
+          "context",
+          "theory of mind",
+          "knowledge",
+          "database",
+          "api",
+          "workflow"
         ]
       }
     },
@@ -15691,6 +15712,51 @@
       "from": "TASK-682",
       "to": "knowledge",
       "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "frontend",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "authentication",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-683",
+      "to": "knowledge",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -15900,7 +15966,8 @@
       "TASK-679",
       "TASK-680",
       "TASK-681",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -15995,7 +16062,8 @@
       "TASK-659",
       "TASK-661",
       "TASK-671",
-      "TASK-680"
+      "TASK-680",
+      "TASK-683"
     ],
     "auto-merge": [
       "mem-103",
@@ -16366,7 +16434,8 @@
       "TASK-679",
       "TASK-680",
       "TASK-681",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16477,7 +16546,8 @@
       "TASK-674",
       "TASK-678",
       "TASK-680",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16716,7 +16786,8 @@
       "TASK-679",
       "TASK-680",
       "TASK-681",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -16987,7 +17058,8 @@
       "TASK-651",
       "TASK-676",
       "TASK-680",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "gateway": [
       "TASK-01",
@@ -17275,7 +17347,8 @@
       "TASK-678",
       "TASK-680",
       "TASK-681",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "labels": [
       "mem-100",
@@ -17908,7 +17981,8 @@
       "TASK-679",
       "TASK-680",
       "TASK-681",
-      "TASK-682"
+      "TASK-682",
+      "TASK-683"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18078,7 +18152,8 @@
       "TASK-672",
       "TASK-673",
       "TASK-679",
-      "TASK-680"
+      "TASK-680",
+      "TASK-683"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18185,7 +18260,8 @@
       "TASK-657",
       "TASK-661",
       "TASK-662",
-      "TASK-678"
+      "TASK-678",
+      "TASK-683"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -18709,10 +18785,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-12T08:55:06.834329+00:00",
+  "last_updated": "2026-12-13T13:40:38.814590+00:00",
   "stats": {
-    "total_nodes": 896,
-    "total_edges": 1022,
+    "total_nodes": 897,
+    "total_edges": 1031,
     "memory_count": 491
   },
   "metadata": {
