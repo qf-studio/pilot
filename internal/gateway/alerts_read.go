@@ -90,7 +90,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range source.ActiveAlerts() {
 		metadata := make(map[string]string, len(a.Alert.Metadata))
 		for k, v := range a.Alert.Metadata {
-			metadata[k] = redactAlertText(v)
+			metadata[redactAlertText(k)] = redactAlertText(v)
 		}
 		channels := append([]string{}, a.Channels...)
 		resp.Active = append(resp.Active, activeAlertEntry{
@@ -127,7 +127,7 @@ func historyEntry(h alerts.AlertHistory) alertHistoryEntry {
 }
 
 // redactAlertText masks secret values in one text of an alert: an adapter
-// error in a title, a message or a metadata value can hold one, and a secret
+// error in a title, a message, a source or a metadata key or value can hold one, and a secret
 // registered after the alert fired is masked too.
 func redactAlertText(s string) string {
 	return string(secretpatterns.RedactBytes([]byte(s)))

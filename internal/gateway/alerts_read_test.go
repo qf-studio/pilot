@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -250,6 +251,99 @@ func TestHandleAlertsRedactsOnRead(t *testing.T) {
 				t.Errorf("%s = %q, want the mask %q", tt.name, got, secretpatterns.Redacted)
 			}
 		})
+	}
+}
+
+// mutation pin: the real *alerts.Engine stops satisfying AlertReadSource or GetAlertHistory stops giving the newest entries first -> this test fails
+func TestHandleAlertsRealEngineNewestFirst(t *testing.T) {
+	var _ AlertReadSource = (*alerts.Engine)(nil)
+
+	config := &alerts.AlertConfig{
+		Enabled: true,
+		Rules: []alerts.AlertRule{
+			{Name: "config-error", Type: alerts.AlertTypeServiceUnhealthy, Enabled: true, Severity: alerts.SeverityWarning},
+		},
+	}
+	engine := alerts.NewEngine(config, alerts.WithDispatcher(alerts.NewDispatcher(config)))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := engine.Start(ctx); err != nil {
+		t.Fatalf("start the engine: %v", err)
+	}
+	t.Cleanup(engine.Stop)
+
+	sources := []string{"adapter:github", "adapter:linear", "adapter:slack"}
+	for _, source := range sources {
+		engine.ProcessEvent(alerts.Event{Type: alerts.EventTypeConfigError, Source: source, Error: source + " verification failed", Timestamp: time.Now()})
+	}
+	engine.Flush(10 * time.Second)
+
+	code, body, resp := getAlerts(t, newAlertsServer(engine), http.MethodGet, "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", code, body)
+	}
+	if !resp.Enabled {
+		t.Error("enabled = false, want true with the engine wired")
+	}
+	if len(resp.Active) != len(sources) {
+		t.Errorf("active = %d entries, want %d (body=%s)", len(resp.Active), len(sources), body)
+	}
+	if len(resp.History) != len(sources) {
+		t.Fatalf("history = %d entries, want %d (body=%s)", len(resp.History), len(sources), body)
+	}
+	for i, h := range resp.History {
+		if want := sources[len(sources)-1-i]; h.Source != want {
+			t.Errorf("history[%d].source = %q, want %q (newest first)", i, h.Source, want)
+		}
+	}
+}
+
+// mutation pin: the source of an active alert or of a history entry is sent without redactAlertText -> this test fails
+func TestHandleAlertsRedactsSource(t *testing.T) {
+	secretpatterns.ResetSecretValuesForTest()
+	t.Cleanup(secretpatterns.ResetSecretValuesForTest)
+
+	const secret = "late-registered-fake-source-secret"
+	src := newAlertsSource()
+	src.active[0].Alert.Source = "adapter:" + secret
+	src.history[2].Source = "adapter:" + secret
+	secretpatterns.RegisterSecretValues(secret)
+
+	code, body, resp := getAlerts(t, newAlertsServer(src), http.MethodGet, "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", code, body)
+	}
+	if strings.Contains(body, secret) {
+		t.Fatalf("answer holds the secret: %s", body)
+	}
+	if got := resp.Active[0].Source; !strings.Contains(got, secretpatterns.Redacted) {
+		t.Errorf("active source = %q, want the mask %q", got, secretpatterns.Redacted)
+	}
+	if got := resp.History[0].Source; !strings.Contains(got, secretpatterns.Redacted) {
+		t.Errorf("history source = %q, want the mask %q", got, secretpatterns.Redacted)
+	}
+}
+
+// mutation pin: a metadata key is copied without redactAlertText -> this test fails
+func TestHandleAlertsRedactsMetadataKey(t *testing.T) {
+	secretpatterns.ResetSecretValuesForTest()
+	t.Cleanup(secretpatterns.ResetSecretValuesForTest)
+
+	const secret = "late-registered-fake-key-secret"
+	src := newAlertsSource()
+	src.active[0].Alert.Metadata = map[string]string{"token " + secret: "rejected"}
+	secretpatterns.RegisterSecretValues(secret)
+
+	code, body, resp := getAlerts(t, newAlertsServer(src), http.MethodGet, "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", code, body)
+	}
+	if strings.Contains(body, secret) {
+		t.Fatalf("answer holds the secret: %s", body)
+	}
+	want := "token " + secretpatterns.Redacted
+	if got, ok := resp.Active[0].Metadata[want]; !ok || got != "rejected" {
+		t.Errorf("metadata = %v, want the key %q with the value rejected", resp.Active[0].Metadata, want)
 	}
 }
 

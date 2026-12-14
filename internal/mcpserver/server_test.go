@@ -386,3 +386,28 @@ func TestMCPServerImportsNoStore(t *testing.T) {
 		t.Fatal("no source file checked")
 	}
 }
+
+// mutation pin: argLimit puts the bounds of the limit between "The number of" and "to read" -> this test fails
+func TestToolLimitDescriptionWordOrder(t *testing.T) {
+	const wantAlerts = "The number of last fired alerts to read (default 50, at most 200; a whole number above 0). Without it the daemon uses its default."
+	found := false
+	for _, tool := range tools {
+		for _, arg := range tool.args {
+			if arg.name != "limit" {
+				continue
+			}
+			if strings.Contains(arg.description, ") to read") {
+				t.Errorf("tool %s: limit description has the bounds before \"to read\": %q", tool.name, arg.description)
+			}
+			if tool.name == "pilot_alerts" {
+				found = true
+				if arg.description != wantAlerts {
+					t.Errorf("pilot_alerts limit description = %q\nwant %q", arg.description, wantAlerts)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("pilot_alerts has no limit argument")
+	}
+}

@@ -256,3 +256,54 @@ func TestActiveAlertPersistence_RehydrateSeedsCooldown(t *testing.T) {
 			"since the persisted alert fired only 1m ago against a 10m cooldown")
 	}
 }
+
+// mutation pin: rehydrateActiveAlerts builds the restored Alert without a Severity -> this test fails
+func TestActiveAlertPersistence_RehydrateKeepsSeverity(t *testing.T) {
+	store, err := memory.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("memory.NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	config := &AlertConfig{
+		Enabled: true,
+		Rules: []AlertRule{
+			{Name: "config-error", Type: AlertTypeServiceUnhealthy, Enabled: true, Severity: SeverityCritical},
+		},
+		Defaults: AlertDefaults{DefaultSeverity: SeverityInfo},
+	}
+	created := time.Now().Add(-time.Hour)
+	for _, row := range []*memory.ActiveAlert{
+		{RuleName: "config-error", Source: "adapter:github", AlertID: "a1", AlertType: string(AlertTypeServiceUnhealthy), CreatedAt: created},
+		{RuleName: "removed-rule", Source: "adapter:linear", AlertID: "a2", AlertType: string(AlertTypeServiceUnhealthy), CreatedAt: created},
+	} {
+		if err := store.UpsertActiveAlert(row); err != nil {
+			t.Fatalf("UpsertActiveAlert: %v", err)
+		}
+	}
+
+	// A restart: a fresh engine restores the rows from the store.
+	engine := NewEngine(config, WithActiveAlertStore(store))
+
+	want := map[string]Severity{
+		"config-error": SeverityCritical, // the severity of the configured rule
+		"removed-rule": SeverityInfo,     // a rule gone from the config: defaults.default_severity
+	}
+	got := engine.ActiveAlerts()
+	if len(got) != len(want) {
+		t.Fatalf("restored %d active alerts, want %d", len(got), len(want))
+	}
+	for _, snap := range got {
+		if snap.Alert.Severity != want[snap.RuleName] {
+			t.Errorf("rule %s: severity = %q, want %q", snap.RuleName, snap.Alert.Severity, want[snap.RuleName])
+		}
+	}
+
+	// Without a default severity in the config the fallback is warning.
+	config.Defaults.DefaultSeverity = ""
+	for _, snap := range NewEngine(config, WithActiveAlertStore(store)).ActiveAlerts() {
+		if snap.RuleName == "removed-rule" && snap.Alert.Severity != SeverityWarning {
+			t.Errorf("rule removed-rule without a default: severity = %q, want warning", snap.Alert.Severity)
+		}
+	}
+}
