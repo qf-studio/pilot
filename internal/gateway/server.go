@@ -90,6 +90,14 @@ type AdmissionStatusSource interface {
 	AdmissionStatus() executor.AdmissionStatus
 }
 
+// AdmissionControlSource pauses and resumes the admission of new tickets for
+// one owner (GH-7053): the control routes admission/pause and
+// admission/resume. *executor.Dispatcher implements it.
+type AdmissionControlSource interface {
+	PauseAdmissionFor(owner string)
+	ResumeAdmissionFor(owner string)
+}
+
 // BillingOverrideSource exposes the runtime billing-mode override (GH-6052) to
 // /api/v1/billing-mode and /api/v1/status. *executor.Dispatcher implements it.
 // SetBillingOverride wraps executor.ErrBillingOverrideInvalid for a request
@@ -176,11 +184,12 @@ type Server struct {
 	chatSource               ChatMetricsSource // GH-5677: wired into prometheusExporter for pilot_chat_* counters
 	autopilotProvider        AutopilotProvider
 	adapterHealthSource      AdapterHealthSource
-	admissionSource          AdmissionStatusSource // GH-5862: admission pause on /api/v1/status
-	billingOverrideSource    BillingOverrideSource // GH-6052: runtime billing-mode override
-	upgradeSource            UpgradeStatusSource   // GH-7035: self-upgrade state on /api/v1/status
-	budgetStatusSource       BudgetStatusSource    // GH-7037: cost budget on /api/v1/budget; nil = budget off
-	rateBudgetSource         RateBudgetSource      // GH-7037: GitHub rate-limit window on /api/v1/budget; nil = no tracker
+	admissionSource          AdmissionStatusSource  // GH-5862: admission pause on /api/v1/status
+	admissionControl         AdmissionControlSource // GH-7053: control routes admission/pause and admission/resume
+	billingOverrideSource    BillingOverrideSource  // GH-6052: runtime billing-mode override
+	upgradeSource            UpgradeStatusSource    // GH-7035: self-upgrade state on /api/v1/status
+	budgetStatusSource       BudgetStatusSource     // GH-7037: cost budget on /api/v1/budget; nil = budget off
+	rateBudgetSource         RateBudgetSource       // GH-7037: GitHub rate-limit window on /api/v1/budget; nil = no tracker
 	dashboardStore           DashboardStore
 	dashboardProjectPath     string           // Project path filter for dashboard metrics/queue/history APIs ("" = all projects)
 	dashboardStatsWindowDays int              // GH-4735: rolling window (days) for windowed cost/success stats; 0 = use default
@@ -595,6 +604,15 @@ func (s *Server) SetAdmissionStatusSource(source AdmissionStatusSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.admissionSource = source
+}
+
+// SetAdmissionControlSource wires the dispatcher's admission pause into the
+// control routes admission/pause and admission/resume (GH-7053). Call it next
+// to SetAdmissionStatusSource, with the same dispatcher.
+func (s *Server) SetAdmissionControlSource(source AdmissionControlSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admissionControl = source
 }
 
 // SetBillingOverrideSource wires the dispatcher's runtime billing-mode override

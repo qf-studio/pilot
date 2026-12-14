@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/logging"
 )
 
@@ -77,6 +78,8 @@ func (s *Server) registerControlRoutes(mux *http.ServeMux) {
 	// Each control route is registered for POST only: the mux answers 405
 	// to another method.
 	controlMux.HandleFunc("POST "+controlPrefix+"ping", s.handleControlPing)
+	controlMux.HandleFunc("POST "+controlPrefix+"admission/pause", s.handleControlAdmissionPause)
+	controlMux.HandleFunc("POST "+controlPrefix+"admission/resume", s.handleControlAdmissionResume)
 
 	// Decision: the group sits on the main mux, not behind the middleware of
 	// the read token, and has its own gate. The read token and the loopback
@@ -161,4 +164,77 @@ func (s *Server) handleControlPing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	controlAudit(r, "ping", "daemon", http.StatusOK, "ok")
+}
+
+// controlAdmissionResponse is the answer of admission/pause and
+// admission/resume: the admission state after the call.
+type controlAdmissionResponse struct {
+	Paused bool     `json:"paused"`
+	Owners []string `json:"owners"`
+}
+
+// handleControlAdmissionPause pauses the admission of new tickets for the
+// operator owner. POST /api/v1/control/admission/pause (GH-7053).
+func (s *Server) handleControlAdmissionPause(w http.ResponseWriter, r *http.Request) {
+	s.handleControlAdmission(w, r, "admission_pause", true)
+}
+
+// handleControlAdmissionResume ends the pause of the operator owner only. A
+// pause of another owner stays: the answer is then 200 with paused true and
+// that owner in the list. POST /api/v1/control/admission/resume (GH-7053).
+func (s *Server) handleControlAdmissionResume(w http.ResponseWriter, r *http.Request) {
+	s.handleControlAdmission(w, r, "admission_resume", false)
+}
+
+// handleControlAdmission is the body of both admission routes. The owner is
+// always executor.AdmissionPauseOwnerOperator.
+//
+// Decision: the request body is read only for its size limit and never
+// parsed. An owner from the caller would let a resume end the pause of the
+// self-upgrade, the usage limit, the billing key or the platform breaker.
+func (s *Server) handleControlAdmission(w http.ResponseWriter, r *http.Request, action string, pause bool) {
+	const owner = executor.AdmissionPauseOwnerOperator
+	if _, ok := readControlBody(w, r); !ok {
+		controlAudit(r, action, owner, http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+
+	s.mu.RLock()
+	control, status := s.admissionControl, s.admissionSource
+	s.mu.RUnlock()
+	if status == nil {
+		status, _ = control.(AdmissionStatusSource)
+	}
+	if control == nil || status == nil {
+		http.Error(w, "admission control not available", http.StatusServiceUnavailable)
+		controlAudit(r, action, owner, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+
+	if pause {
+		wasHeld := false
+		for _, o := range status.AdmissionStatus().Owners {
+			if o == owner {
+				wasHeld = true
+				break
+			}
+		}
+		control.PauseAdmissionFor(owner)
+		if !wasHeld {
+			logging.WithComponent("gateway").Warn("admission paused by the operator: the pause stays until a resume call or the next start of the daemon",
+				slog.String("owner", owner),
+				slog.String("by", controlActor(r)))
+		}
+	} else {
+		control.ResumeAdmissionFor(owner)
+	}
+
+	st := status.AdmissionStatus()
+	resp := controlAdmissionResponse{Paused: st.Paused, Owners: st.Owners}
+	if resp.Owners == nil {
+		resp.Owners = []string{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+	controlAudit(r, action, owner, http.StatusOK, "ok")
 }
