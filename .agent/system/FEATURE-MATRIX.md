@@ -1,6 +1,6 @@
 # Pilot Feature Matrix
 
-**Last Updated:** 2026-12-13 (GH-5217)
+**Last Updated:** 2026-12-14 (GH-5217)
 
 ## Legend
 
