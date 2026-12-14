@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,13 +27,28 @@ const (
 
 	// maxErrorBodyRunes is the length of the body that an error answer quotes.
 	maxErrorBodyRunes = 500
+
+	// actorHeader names the client of a control call in the audit line of
+	// the daemon; actorName is its fixed value.
+	actorHeader = "X-Pilot-Actor"
+	actorName   = "pilot-mcp"
 )
 
-// caller sends GET calls to the daemon API.
+// Fixed error texts of a control call.
+var (
+	errControlTokenRefused = errors.New("the daemon refused the control token")
+	errNoControlRoutes     = errors.New("the daemon has no control routes (they need a control token and run_as_user in its config)")
+)
+
+// caller sends GET calls with the read token and POST calls with the
+// control token to the daemon API.
 type caller struct {
 	baseURL string
 	token   string
-	client  *http.Client
+	// controlToken is the bearer token of a control call; the read token
+	// never goes with one.
+	controlToken string
+	client       *http.Client
 }
 
 // newCaller builds the caller; a nil transport is the default transport.
@@ -90,12 +106,60 @@ func (c *caller) address() string {
 // answer. Every error text is fixed text, the address, a status and the
 // body of the daemon: the token is in none of them.
 func (c *caller) get(ctx context.Context, path string) (string, error) {
-	req, err := http.NewRequestWithContext(WithCallContext(ctx), http.MethodGet, c.baseURL+path, nil)
+	status, body, err := c.do(ctx, http.MethodGet, path, c.token, nil)
 	if err != nil {
-		return "", fmt.Errorf("invalid daemon address %s", c.address())
+		return "", err
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	switch status {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", errors.New("the daemon refused the token")
+	default:
+		return "", statusError(status, body)
+	}
+	return answer(body), nil
+}
+
+// post sends a control call to path with the control token, never the read
+// token, and the actor header, and returns the body of a 200 or 202 answer.
+// As with get, no error text holds a token.
+func (c *caller) post(ctx context.Context, path string, payload []byte) (string, error) {
+	status, body, err := c.do(ctx, http.MethodPost, path, c.controlToken, payload)
+	if err != nil {
+		return "", err
+	}
+	switch status {
+	case http.StatusOK, http.StatusAccepted:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", errControlTokenRefused
+	case http.StatusNotFound:
+		return "", errNoControlRoutes
+	default:
+		// A 409 (a state that refuses the change) comes back with the body.
+		return "", statusError(status, body)
+	}
+	return answer(body), nil
+}
+
+// do sends one call with the bearer token and returns the status and the
+// body, read up to one byte above maxAnswerBytes.
+func (c *caller) do(ctx context.Context, method, path, token string, payload []byte) (int, []byte, error) {
+	var reqBody io.Reader
+	if payload != nil {
+		reqBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(WithCallContext(ctx), method, c.baseURL+path, reqBody)
+	if err != nil {
+		return 0, nil, fmt.Errorf("invalid daemon address %s", c.address())
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if method != http.MethodGet {
+		req.Header.Set(actorHeader, actorName)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -104,27 +168,28 @@ func (c *caller) get(ctx context.Context, path string) (string, error) {
 		if errors.As(err, &ue) {
 			cause = ue.Err
 		}
-		return "", fmt.Errorf("daemon not reachable at %s: %v", c.address(), cause)
+		return 0, nil, fmt.Errorf("daemon not reachable at %s: %v", c.address(), cause)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("daemon not reachable at %s: reading the answer: %v", c.address(), err)
+		return 0, nil, fmt.Errorf("daemon not reachable at %s: reading the answer: %v", c.address(), err)
 	}
+	return resp.StatusCode, body, nil
+}
 
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return "", errors.New("the daemon refused the token")
-	default:
-		return "", fmt.Errorf("daemon answered %d: %s", resp.StatusCode, firstRunes(strings.TrimSpace(string(body)), maxErrorBodyRunes))
-	}
+// statusError quotes the status and the start of the body of the daemon.
+func statusError(status int, body []byte) error {
+	return fmt.Errorf("daemon answered %d: %s", status, firstRunes(strings.TrimSpace(string(body)), maxErrorBodyRunes))
+}
 
+// answer is the text of a body, cut at maxAnswerBytes.
+func answer(body []byte) string {
 	if len(body) > maxAnswerBytes {
-		return string(cutAtRune(body[:maxAnswerBytes])) + "\n" + answerCutLine, nil
+		return string(cutAtRune(body[:maxAnswerBytes])) + "\n" + answerCutLine
 	}
-	return string(body), nil
+	return string(body)
 }
 
 // firstRunes returns the first n runes of s.
