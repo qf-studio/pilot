@@ -106,6 +106,28 @@ type AlertReadSource interface {
 	GetAlertHistory(limit int) []alerts.AlertHistory
 }
 
+// UpgradeStatus is a point-in-time view of the self-upgrade (GH-7035): the
+// in-memory phase of the upgrader joined with the last version check. Defined
+// here rather than importing internal/upgrade, mirroring AdapterHealthStatus.
+type UpgradeStatus struct {
+	// Phase is idle, draining, waiting, installing or awaiting_restart.
+	Phase           string
+	CurrentVersion  string
+	LatestVersion   string // "" while the version check has no answer yet
+	UpdateAvailable bool
+	ReleasesBehind  int
+	DrainStartedAt  time.Time // zero when no drain runs
+	MaxWaitUntil    time.Time // zero when no drain runs
+	BlockedBy       []string
+}
+
+// UpgradeStatusSource exposes the self-upgrade state to /api/v1/status
+// (GH-7035). Only polling mode runs a self-upgrade, so gateway mode leaves it
+// nil and the answer reads {"state":"off"}.
+type UpgradeStatusSource interface {
+	UpgradeStatus() UpgradeStatus
+}
+
 // PollerUpSource exposes per-adapter poller up/down state for the
 // pilot_poller_up Prometheus gauge (GH-5588). An AdapterHealthSource that also
 // implements it is wired into the exporter automatically.
@@ -141,6 +163,7 @@ type Server struct {
 	adapterHealthSource      AdapterHealthSource
 	admissionSource          AdmissionStatusSource // GH-5862: admission pause on /api/v1/status
 	billingOverrideSource    BillingOverrideSource // GH-6052: runtime billing-mode override
+	upgradeSource            UpgradeStatusSource   // GH-7035: self-upgrade state on /api/v1/status
 	dashboardStore           DashboardStore
 	dashboardProjectPath     string           // Project path filter for dashboard metrics/queue/history APIs ("" = all projects)
 	dashboardStatsWindowDays int              // GH-4735: rolling window (days) for windowed cost/success stats; 0 = use default
@@ -532,6 +555,14 @@ func (s *Server) SetBillingOverrideSource(source BillingOverrideSource) {
 	s.billingOverrideSource = source
 }
 
+// SetUpgradeStatusSource wires the self-upgrade state into /api/v1/status
+// (GH-7035). Polling mode calls it next to the self-upgrade goroutine.
+func (s *Server) SetUpgradeStatusSource(source UpgradeStatusSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upgradeSource = source
+}
+
 // SetGitGraphPath sets the project path used by the /api/v1/gitgraph endpoint.
 // Defaults to "." if not set.
 func (s *Server) SetGitGraphPath(path string) {
@@ -769,6 +800,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ahSource := s.adapterHealthSource
 	admSource := s.admissionSource
 	billingSource := s.billingOverrideSource
+	upgSource := s.upgradeSource
 	s.mu.RUnlock()
 
 	resp := map[string]interface{}{
@@ -800,7 +832,41 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		resp["billing_config_mode"] = st.ConfigMode
 	}
 
+	resp["upgrade"] = upgradeStatusBody(upgSource)
+
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// upgradeStatusBody builds the "upgrade" object of /api/v1/status (GH-7035).
+// With no source it is {"state":"off"}. The state is "available" when the
+// upgrader is idle and the version check sees a newer release; else it is the
+// phase. Times are RFC 3339 texts, "" when no drain runs; blocked_by is never
+// null.
+func upgradeStatusBody(source UpgradeStatusSource) map[string]interface{} {
+	if source == nil {
+		return map[string]interface{}{"state": "off"}
+	}
+	st := source.UpgradeStatus()
+	state := st.Phase
+	if state == "" {
+		state = "idle"
+	}
+	if state == "idle" && st.UpdateAvailable {
+		state = "available"
+	}
+	blockedBy := st.BlockedBy
+	if blockedBy == nil {
+		blockedBy = []string{}
+	}
+	return map[string]interface{}{
+		"state":            state,
+		"current_version":  st.CurrentVersion,
+		"latest_version":   st.LatestVersion,
+		"releases_behind":  st.ReleasesBehind,
+		"drain_started_at": formatBillingUntil(st.DrainStartedAt),
+		"max_wait_until":   formatBillingUntil(st.MaxWaitUntil),
+		"blocked_by":       blockedBy,
+	}
 }
 
 // handleTasks returns current tasks

@@ -4598,6 +4598,18 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// below only pages an operator starting on the second consecutive
 	// drain timeout instead of every 5-minute retry.
 	drainAlertGate := &drainTimeoutAlertGate{}
+	// GH-7035: the upgrader reports its phase, the drain times and the
+	// blocking runs here; /api/v1/status (and the MCP tool pilot_status) reads
+	// it joined with the last version check. Memory only: an exec restart
+	// starts the new binary idle.
+	hotUpgradeState := upgrade.NewHotUpgradeStateHolder()
+	if gwServer != nil {
+		gwServer.SetUpgradeStatusSource(&upgradeStatusAdapter{
+			state:   hotUpgradeState,
+			latest:  versionChecker.GetLatestInfo,
+			current: version,
+		})
+	}
 	go func() {
 		for {
 			select {
@@ -4653,6 +4665,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 					OnMaxWait: func(waited time.Duration, blockedBy []string) {
 						reportUpgradeMaxWait(alertsEngine, version, info.Latest, waited, blockedBy)
 					},
+					OnStateChange: hotUpgradeState.Set,
 					OnProgress: func(pct int, msg string) {
 						upgradeNotify(program, dashboard.NotifyUpgradeProgress(pct, msg)(), fmt.Sprintf("upgrade progress %d%%: %s", pct, msg))
 					},
