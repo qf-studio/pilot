@@ -367,3 +367,31 @@ func TestNavigatorCopy_OptionEmpty_LinksAsToday(t *testing.T) {
 		t.Errorf("sudo ran %q with the option empty", calls)
 	}
 }
+
+// TASK-549: a README that is a link in the worktree is not followed: the
+// target outside the worktree never reaches the clone.
+func TestCopyNavigatorBack_ReadmeLinkNotFollowed(t *testing.T) {
+	for _, v := range copyBackVariants() {
+		t.Run(v.name, func(t *testing.T) {
+			clone, _ := newCopyBackRepos(t)
+			target := filepath.Join(t.TempDir(), "README.md")
+			writeTestFile(t, target, copyBackFilledReadme("outside"))
+			wt, run := v.worktree(t)
+			if err := os.MkdirAll(filepath.Join(wt, ".agent"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(wt, filepath.FromSlash(navigatorCopyBackReadme))); err != nil {
+				t.Fatal(err)
+			}
+
+			res, err := run(t, clone)
+			if err != nil {
+				t.Fatalf("copy-back: %v", err)
+			}
+			if res.readme || res.merged != 0 {
+				t.Errorf("result = %+v, want nothing written", res)
+			}
+			assertNoPath(t, filepath.Join(clone, filepath.FromSlash(navigatorCopyBackReadme)))
+		})
+	}
+}

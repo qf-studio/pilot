@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/logging"
 )
 
 const copyBackMemoryRel = ".agent/knowledge/memories/patterns/copy-back.md"
@@ -214,6 +216,12 @@ func TestCopyNavigatorBackFromWorktree_RefusesGitTrackedPaths(t *testing.T) {
 	// The worktree copy is newer and different: only the tracked check stops it.
 	writeCopyBackFile(t, wt, rel, "worktree rewrite", time.Now())
 	writeCopyBackFile(t, wt, ".agent/sops/untracked.md", "fresh", time.Now())
+	// TASK-549: a tracked placeholder README on the clone; the README rule
+	// alone would replace it with the filled one of the worktree.
+	writeCopyBackFile(t, clone, navigatorCopyBackReadme, placeholderReadme, older)
+	runGit(t, clone, "add", navigatorCopyBackReadme)
+	runGit(t, clone, "commit", "-m", "track readme")
+	writeCopyBackFile(t, wt, navigatorCopyBackReadme, copyBackFilledReadme("worktree"), time.Now())
 
 	n, err := CopyNavigatorBackFromWorktree(wt, clone)
 	if err != nil {
@@ -221,6 +229,9 @@ func TestCopyNavigatorBackFromWorktree_RefusesGitTrackedPaths(t *testing.T) {
 	}
 	if got := readCopyBackFile(t, clone, rel); got != "tracked content" {
 		t.Errorf("tracked file = %q, copy-back must never write a git-tracked path", got)
+	}
+	if got := readCopyBackFile(t, clone, navigatorCopyBackReadme); got != placeholderReadme {
+		t.Errorf("tracked README = %q, copy-back must never write a git-tracked path", got)
 	}
 	if n != 1 || readCopyBackFile(t, clone, ".agent/sops/untracked.md") != "fresh" {
 		t.Errorf("untracked sibling should still be copied (merged=%d)", n)
@@ -454,6 +465,232 @@ func TestRunner_CopyNavigatorBack_SkippedWhenProjectNavigatorDisabled(t *testing
 			hasInfo := strings.Contains(logs.String(), "level=INFO")
 			if hasInfo == !tt.wantWritten {
 				t.Errorf("INFO line present = %v, want %v; logs:\n%s", hasInfo, tt.wantWritten, logs.String())
+			}
+		})
+	}
+}
+
+// TASK-549: the README of the Navigator docs flows back to the clone.
+
+// placeholderReadme is a README as the scaffold writes it: a context section
+// with skeleton text (navigatorReadmeTextHasPlaceholder is true).
+const placeholderReadme = "# Development\n\n## Key Files\n\n_List the files a new session should read first — fill in as the project grows._\n"
+
+// copyBackFilledReadme is a README whose context section has real text.
+func copyBackFilledReadme(name string) string {
+	return "# Development\n\n## Key Files\n\n- `" + name + "/main.go` — the entry point\n"
+}
+
+// copyBackVariant is one of the two copy-back functions: the plain copy and
+// the copy of the run_as_user option that follows no link.
+type copyBackVariant struct {
+	name string
+	// worktree returns an empty git worktree for the variant and the
+	// function that runs the copy-back from it to clone. Files are written
+	// into the worktree before run.
+	worktree func(t *testing.T) (wt string, run func(t *testing.T, clone string) (navigatorCopyBack, error))
+}
+
+func copyBackVariants() []copyBackVariant {
+	return []copyBackVariant{
+		{
+			name: "CopyNavigatorBackFromWorktree",
+			worktree: func(t *testing.T) (string, func(*testing.T, string) (navigatorCopyBack, error)) {
+				setRunAsStateForTest(t, nil, "")
+				wt := t.TempDir()
+				runGit(t, wt, "init", "-q", "-b", "main")
+				return wt, func(_ *testing.T, clone string) (navigatorCopyBack, error) {
+					return copyNavigatorBackFromWorktree(wt, clone)
+				}
+			},
+		},
+		{
+			name: "copyNavigatorBackNoFollow",
+			worktree: func(t *testing.T) (string, func(*testing.T, string) (navigatorCopyBack, error)) {
+				f := newAgentFilesFixture(t, "")
+				runGit(t, f.ws, "init", "-q", "-b", "main")
+				return f.ws, func(t *testing.T, clone string) (navigatorCopyBack, error) {
+					f.lock(t)
+					return copyNavigatorBackNoFollow(f.ws, clone)
+				}
+			},
+		},
+	}
+}
+
+// TestCopyNavigatorBack_ReadmeReachesTheClone is the README rule of the
+// copy-back (mergeNavigatorReadmeBack), each case for both functions.
+func TestCopyNavigatorBack_ReadmeReachesTheClone(t *testing.T) {
+	older := time.Now().Add(-2 * time.Hour)
+	newer := time.Now().Add(-1 * time.Hour)
+	tests := []struct {
+		name string
+		// clone is the README on the clone; "" is none and no .agent at all.
+		clone       string
+		cloneTime   time.Time
+		trackClone  bool
+		worktree    string
+		wtTime      time.Time
+		want        string
+		wantWritten bool
+	}{
+		{
+			name:        "the clone has no .agent: the README is copied",
+			worktree:    placeholderReadme,
+			wtTime:      newer,
+			want:        placeholderReadme,
+			wantWritten: true,
+		},
+		{
+			name:        "a placeholder on the clone is replaced by a filled README",
+			clone:       placeholderReadme,
+			cloneTime:   newer, // the clone is newer: the README rule does not look at the time
+			worktree:    copyBackFilledReadme("wt"),
+			wtTime:      older,
+			want:        copyBackFilledReadme("wt"),
+			wantWritten: true,
+		},
+		{
+			name:      "a filled README on the clone is kept against a placeholder",
+			clone:     copyBackFilledReadme("clone"),
+			cloneTime: older,
+			worktree:  placeholderReadme,
+			wtTime:    newer,
+			want:      copyBackFilledReadme("clone"),
+		},
+		{
+			name:      "a filled README on the clone is kept against a different filled README",
+			clone:     copyBackFilledReadme("clone"),
+			cloneTime: older,
+			worktree:  copyBackFilledReadme("wt"),
+			wtTime:    newer,
+			want:      copyBackFilledReadme("clone"),
+		},
+		{
+			name:      "a placeholder on the clone is kept against a placeholder",
+			clone:     placeholderReadme + "\n",
+			cloneTime: older,
+			worktree:  placeholderReadme,
+			wtTime:    newer,
+			want:      placeholderReadme + "\n",
+		},
+		{
+			name:       "a README git tracks on the clone is never written",
+			clone:      placeholderReadme,
+			cloneTime:  older,
+			trackClone: true,
+			worktree:   copyBackFilledReadme("wt"),
+			wtTime:     newer,
+			want:       placeholderReadme,
+		},
+	}
+	for _, v := range copyBackVariants() {
+		for _, tc := range tests {
+			t.Run(v.name+"/"+tc.name, func(t *testing.T) {
+				clone, _ := newCopyBackRepos(t)
+				if tc.clone != "" {
+					writeCopyBackFile(t, clone, navigatorCopyBackReadme, tc.clone, tc.cloneTime)
+				}
+				if tc.trackClone {
+					runGit(t, clone, "add", navigatorCopyBackReadme)
+					runGit(t, clone, "commit", "-q", "-m", "track readme")
+				}
+				wt, run := v.worktree(t)
+				writeCopyBackFile(t, wt, navigatorCopyBackReadme, tc.worktree, tc.wtTime)
+				// Outside the copy-back: never copied, README or not.
+				writeCopyBackFile(t, wt, ".agent/.nav-config.json", "{}", tc.wtTime)
+				writeCopyBackFile(t, wt, ".agent/tasks/TASK-1.md", "task", tc.wtTime)
+
+				res, err := run(t, clone)
+				if err != nil {
+					t.Fatalf("copy-back: %v", err)
+				}
+				if got := readCopyBackFile(t, clone, navigatorCopyBackReadme); got != tc.want {
+					t.Errorf("clone README = %q, want %q", got, tc.want)
+				}
+				wantMerged := 0
+				if tc.wantWritten {
+					wantMerged = 1
+				}
+				if res.readme != tc.wantWritten || res.merged != wantMerged {
+					t.Errorf("result = %+v, want readme %v and merged %d", res, tc.wantWritten, wantMerged)
+				}
+				for _, rel := range []string{".agent/.nav-config.json", ".agent/tasks/TASK-1.md"} {
+					assertNoPath(t, filepath.Join(clone, filepath.FromSlash(rel)))
+				}
+			})
+		}
+	}
+}
+
+// TestCopyNavigatorBack_ScaffoldInitializesTheClone runs the real functions:
+// the scaffold in a worktree, then the copy-back; the clone is initialized,
+// so the next run does not scaffold again.
+func TestCopyNavigatorBack_ScaffoldInitializesTheClone(t *testing.T) {
+	for _, v := range copyBackVariants() {
+		t.Run(v.name, func(t *testing.T) {
+			clone, _ := newCopyBackRepos(t)
+			wt, run := v.worktree(t)
+			// The embedded templates only (see fixtureClone).
+			init := &NavigatorInitializer{templatesPath: "", log: logging.WithComponent("test")}
+			if err := init.Initialize(wt); err != nil {
+				t.Fatal(err)
+			}
+			if init.IsInitialized(clone) {
+				t.Fatal("clone initialized before the copy-back")
+			}
+
+			res, err := run(t, clone)
+			if err != nil {
+				t.Fatalf("copy-back: %v", err)
+			}
+			if !res.readme {
+				t.Errorf("result = %+v, want the README written", res)
+			}
+			if !init.IsInitialized(clone) {
+				t.Error("IsInitialized(clone) = false after the copy-back, want true")
+			}
+			if !navigatorReadmeHasPlaceholder(clone) {
+				t.Error("the clone README is not the scaffold's placeholder README")
+			}
+		})
+	}
+}
+
+// TestRunner_CopyNavigatorBack_LogNamesReadme: the INFO line of the copy-back
+// names the README when it was written, and only then.
+func TestRunner_CopyNavigatorBack_LogNamesReadme(t *testing.T) {
+	tests := []struct {
+		name      string
+		clone     string
+		wantNamed bool
+	}{
+		{"README written", "", true},
+		{"README kept", copyBackFilledReadme("clone"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clone, wt := newCopyBackRepos(t)
+			if tt.clone != "" {
+				writeCopyBackFile(t, clone, navigatorCopyBackReadme, tt.clone, time.Now().Add(-time.Hour))
+			}
+			writeCopyBackFile(t, wt, navigatorCopyBackReadme, placeholderReadme, time.Now())
+
+			var logs bytes.Buffer
+			runner := NewRunnerWithBackend(&ctxRespectingBackend{})
+			runner.log = slog.New(slog.NewTextHandler(&logs, nil))
+			runner.copyNavigatorBack("TASK-549", wt, clone)
+
+			named := strings.Contains(logs.String(), "readme="+navigatorCopyBackReadme)
+			if named != tt.wantNamed {
+				t.Errorf("log names the README = %v, want %v; logs:\n%s", named, tt.wantNamed, logs.String())
+			}
+			wantMerged := "files_merged=0"
+			if tt.wantNamed {
+				wantMerged = "files_merged=1"
+			}
+			if !strings.Contains(logs.String(), wantMerged) {
+				t.Errorf("logs lack %s:\n%s", wantMerged, logs.String())
 			}
 		})
 	}
