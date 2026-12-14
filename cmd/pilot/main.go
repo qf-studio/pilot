@@ -1778,7 +1778,8 @@ Examples:
 			// GH-5862: surface the dispatcher's admission pause on /api/v1/status.
 			if gwDispatcher != nil {
 				p.Gateway().SetAdmissionStatusSource(gwDispatcher)
-				p.Gateway().SetBillingOverrideSource(gwDispatcher) // GH-6052
+				p.Gateway().SetAdmissionControlSource(gwDispatcher) // GH-7053
+				p.Gateway().SetBillingOverrideSource(gwDispatcher)  // GH-6052
 			}
 			// GH-7037: the cost budget on GET /api/v1/budget. Gateway mode
 			// builds no GitHub rate-limit tracker, so github_rate reads
@@ -3853,7 +3854,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// GH-5862: surface the admission pause on /api/v1/status in polling mode.
 	if gwServer != nil && dispatcher != nil {
 		gwServer.SetAdmissionStatusSource(dispatcher)
-		gwServer.SetBillingOverrideSource(dispatcher) // GH-6052
+		gwServer.SetAdmissionControlSource(dispatcher) // GH-7053
+		gwServer.SetBillingOverrideSource(dispatcher)  // GH-6052
 	}
 
 	// GH-6830: keep pilot_project_inflight_runs live (polling mode). The

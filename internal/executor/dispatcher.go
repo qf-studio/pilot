@@ -3603,6 +3603,13 @@ func (d *Dispatcher) QueuedOrRunningCount(projectPath string) int {
 // owner tracking.
 const admissionPauseDefaultOwner = "default"
 
+// AdmissionPauseOwnerOperator is the Dispatcher.PauseAdmissionFor /
+// ResumeAdmissionFor owner key for a pause by an operator through the
+// control routes of the gateway (GH-7053). Distinct from the self-upgrade,
+// usage-limit, billing-key and platform-breaker owners, so an operator
+// resume never ends a pause of one of them.
+const AdmissionPauseOwnerOperator = "operator"
+
 // PauseAdmission stops every project worker (existing and future — the flag
 // is read by ensureWorker's freshly-created workers too) from picking up a
 // new queued task. Tasks already running when this is called are unaffected
