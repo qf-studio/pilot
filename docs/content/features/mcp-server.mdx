@@ -11,7 +11,7 @@ import { Callout } from 'nextra/components'
 
 `pilot mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. It gives an agent read tools for the state of a running Pilot daemon: its status, the queue, the history, run stories, metrics, autopilot, usage, approvals, briefs, the docs of the docs project and the daemon log. Any MCP client that starts a local command can use it: Claude Code, Claude desktop with a local server entry, Cursor and others.
 
-The server speaks the protocol on stdin and stdout. It is a client of the daemon API: each tool is one GET call to the gateway of the daemon. The command opens no database, no log file and no project directory, and no read tool changes state. Two control tools, which pause and resume the intake of new tickets, exist only when you set a second token on purpose: see [Control Tools](#control-tools).
+The server speaks the protocol on stdin and stdout. It is a client of the daemon API: each tool is one GET call to the gateway of the daemon. The command opens no database, no log file and no project directory, and no read tool changes state. Three control tools, which pause and resume the intake of new tickets and start the self-upgrade, exist only when you set a second token on purpose: see [Control Tools](#control-tools).
 
 For a client that cannot start a command, the gateway of the daemon serves the same tools over HTTP at `/mcp`, with a gateway token only: see [MCP over HTTP](#mcp-over-http).
 
@@ -282,13 +282,14 @@ The `id` of `pilot_execution` and `pilot_execution_events` is the field `id` of 
 With the environment value `PILOT_MCP_CONTROL_TOKEN` set, `pilot mcp` also serves tools that change the state of the daemon. Each one is a POST call to a control route of the daemon.
 
 <Callout type="warning">
-An agent with these tools can stop the intake of the daemon: after `pilot_admission_pause` the daemon starts no new ticket until a resume or its next start. Give the control token only to a client whose agent may do that.
+An agent with these tools can stop the intake of the daemon: after `pilot_admission_pause` the daemon starts no new ticket until a resume or its next start. It can also make the daemon install the newest release with `pilot_upgrade_start`. Give the control token only to a client whose agent may do that.
 </Callout>
 
 | Tool | Does | Arguments |
 |------|------|-----------|
 | `pilot_admission_pause` | Pauses the admission of new tickets with the owner `operator`: the daemon starts no new ticket until a resume or its next start. Runs in progress go on. A pause of a different owner (the self-upgrade, the usage limit, the billing key, the platform breaker) is not changed. Returns `paused` and `owners` after the call. | none |
 | `pilot_admission_resume` | Ends only the pause of the operator, never a pause of a different owner. The answer lists each owner that still holds a pause (`owners`), and `paused` stays true while one does. | none |
+| `pilot_upgrade_start` | Starts the self-upgrade: the daemon installs the newest release after its active runs end. It does not stop a run. Returns `result`, `current_version` and `latest_version`: `accepted` (status 202, the upgrade is queued), `busy` (409, an upgrade already waits or runs) or `no_update` (409, no new version, or no version check yet). A 409 comes back as a tool error with that body; a daemon with no self-upgrade (the gateway mode, 501) gives `this daemon has no self-upgrade`. Read the progress with `pilot_status` (the key `upgrade`). | none |
 
 **The daemon side.** The daemon has control routes only when all three hold in its config:
 
@@ -321,7 +322,7 @@ Rules of the control token:
 - **Only on a safe connection.** With an address that is not a loopback address (`localhost`, `127.0.0.1`, `[::1]`) and not `https`, the command refuses to start with a control token: a control token must not go over a plain connection to a remote host. A tunnel command gives a loopback address.
 - **Only on a control call.** A control tool sends the control token as the bearer value, never the read token, and the header `X-Pilot-Actor: pilot-mcp`, which the audit line of the daemon names. A read tool never sends the control token.
 - **The start line.** At the start the command writes `control tools: on` or `control tools: off` to stderr.
-- **The marks.** A control tool is not read-only, not destructive and idempotent: a second pause or resume changes nothing. No tool reaches an open world.
+- **The marks.** A control tool is not read-only, not destructive and idempotent: a second pause or resume changes nothing, and a second upgrade start while one waits or runs answers `busy`. No tool reaches an open world.
 
 The errors of a control call:
 
@@ -329,7 +330,8 @@ The errors of a control call:
 |------------|---------|
 | `the daemon refused the control token` | The daemon answered 401 or 403: the control token is missing or wrong for this daemon (the read token opens no control route). |
 | `the daemon has no control routes (they need a control token and run_as_user in its config)` | The daemon answered 404: one of the three conditions of the daemon side does not hold. |
-| `daemon answered STATUS: BODY` | Another status, for example 409 for a state that refuses the change or 503 when the daemon has no admission control; the text quotes the first 500 characters of its answer. |
+| `this daemon has no self-upgrade` | Only `pilot_upgrade_start`: the daemon answered 501, it runs no self-upgrade (the gateway mode). |
+| `daemon answered STATUS: BODY` | Another status, for example 409 for a state that refuses the change (also `busy` and `no_update` of `pilot_upgrade_start`) or 503 when the daemon has no admission control; the text quotes the first 500 characters of its answer. |
 
 ## Limits and Errors
 
@@ -353,7 +355,7 @@ The queue, history, metrics and ticket tools (`pilot_queue`, `pilot_history`, `p
 
 ## Security
 
-- **Read only by default.** Each read tool is a GET call and changes no state. The control tools exist only with `PILOT_MCP_CONTROL_TOKEN` set and change only the admission pause of the operator: see [Control Tools](#control-tools).
+- **Read only by default.** Each read tool is a GET call and changes no state. The control tools exist only with `PILOT_MCP_CONTROL_TOKEN` set and change only the admission pause of the operator and the start of the self-upgrade: see [Control Tools](#control-tools).
 - **The token is never in a URL or an argument.** It comes from `PILOT_MCP_TOKEN` or the config and goes only in the bearer header; the command refuses an address with a user or a query.
 - **Treat the answers as untrusted text.** Ticket text, pull request text and run output come back through the tools. An agent that reads them must not follow instructions found in them.
 - **Not inside an agent run.** The command refuses to start inside an agent run of Pilot (when `PILOT_EXECUTOR` is set).

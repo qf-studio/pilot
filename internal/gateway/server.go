@@ -151,6 +151,37 @@ type UpgradeStatusSource interface {
 	UpgradeStatus() UpgradeStatus
 }
 
+// UpgradeRequestResult is the result word of a request to start the
+// self-upgrade (GH-7059): the answer of POST /api/v1/control/upgrade.
+type UpgradeRequestResult string
+
+const (
+	// UpgradeRequestAccepted means the request is queued for the upgrader.
+	UpgradeRequestAccepted UpgradeRequestResult = "accepted"
+	// UpgradeRequestBusy means an upgrade already waits or runs.
+	UpgradeRequestBusy UpgradeRequestResult = "busy"
+	// UpgradeRequestNoUpdate means the last version check sees no newer
+	// release, or has no answer yet.
+	UpgradeRequestNoUpdate UpgradeRequestResult = "no_update"
+	// UpgradeRequestNotSupported means the daemon runs no self-upgrade.
+	UpgradeRequestNotSupported UpgradeRequestResult = "not_supported"
+)
+
+// UpgradeRequest is the answer of UpgradeRequestSource.RequestUpgrade: the
+// result word and the versions the decision saw.
+type UpgradeRequest struct {
+	Result         UpgradeRequestResult
+	CurrentVersion string
+	LatestVersion  string // "" while the version check has no answer yet
+}
+
+// UpgradeRequestSource starts the self-upgrade on request (GH-7059): the
+// control route upgrade. Only polling mode runs a self-upgrade, so gateway
+// mode leaves it nil and the route answers 501.
+type UpgradeRequestSource interface {
+	RequestUpgrade() UpgradeRequest
+}
+
 // PollerUpSource exposes per-adapter poller up/down state for the
 // pilot_poller_up Prometheus gauge (GH-5588). An AdapterHealthSource that also
 // implements it is wired into the exporter automatically.
@@ -188,6 +219,7 @@ type Server struct {
 	admissionControl         AdmissionControlSource // GH-7053: control routes admission/pause and admission/resume
 	billingOverrideSource    BillingOverrideSource  // GH-6052: runtime billing-mode override
 	upgradeSource            UpgradeStatusSource    // GH-7035: self-upgrade state on /api/v1/status
+	upgradeRequestSource     UpgradeRequestSource   // GH-7059: control route upgrade; nil = no self-upgrade (501)
 	budgetStatusSource       BudgetStatusSource     // GH-7037: cost budget on /api/v1/budget; nil = budget off
 	rateBudgetSource         RateBudgetSource       // GH-7037: GitHub rate-limit window on /api/v1/budget; nil = no tracker
 	dashboardStore           DashboardStore
@@ -648,6 +680,15 @@ func (s *Server) SetUpgradeStatusSource(source UpgradeStatusSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.upgradeSource = source
+}
+
+// SetUpgradeRequestSource wires the start of the self-upgrade into the
+// control route upgrade (GH-7059). Polling mode calls it next to
+// SetUpgradeStatusSource; gateway mode never does.
+func (s *Server) SetUpgradeRequestSource(source UpgradeRequestSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upgradeRequestSource = source
 }
 
 // SetGitGraphPath sets the project path used by the /api/v1/gitgraph endpoint.

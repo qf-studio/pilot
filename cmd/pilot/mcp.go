@@ -68,8 +68,9 @@ approvals, briefs, docs search) through the daemon API. No read tool changes
 state, and the command opens no store, log file or project directory.
 
 With PILOT_MCP_CONTROL_TOKEN set, the server also has the control tools
-pilot_admission_pause and pilot_admission_resume: POST calls to the control
-routes of the daemon with that token (never the read token). The control
+pilot_admission_pause, pilot_admission_resume and pilot_upgrade_start: POST
+calls to the control routes of the daemon with that token (never the read
+token). The control
 token comes only from the environment, never from a flag or the config file.
 With it, an address that is not a loopback address and not https is refused.
 

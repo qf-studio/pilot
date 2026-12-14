@@ -53,6 +53,46 @@ func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
 	return st
 }
 
+// upgradeRequester starts the self-upgrade for the control route upgrade
+// (GH-7059). It applies the same checks as the consumer of requests, so the
+// caller learns at once what the daemon does with the request.
+type upgradeRequester struct {
+	state    *upgrade.HotUpgradeStateHolder // the holder the status source reads
+	latest   func() *upgrade.VersionInfo    // VersionChecker.GetLatestInfo; nil info before the first check
+	current  string
+	requests chan<- struct{} // upgradeRequestCh of the upgrader goroutine
+}
+
+func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
+	req := gateway.UpgradeRequest{CurrentVersion: r.current}
+	info := r.latest()
+	if info != nil {
+		if info.Current != "" {
+			req.CurrentVersion = info.Current
+		}
+		req.LatestVersion = info.Latest
+	}
+	// The same three conditions as the consumer of upgradeRequestCh, which
+	// drops such a request with only a notice.
+	if info == nil || !info.UpdateAvail || info.LatestRelease == nil {
+		req.Result = gateway.UpgradeRequestNoUpdate
+		return req
+	}
+	if phase := r.state.Snapshot().Phase; phase != upgrade.HotUpgradePhaseIdle {
+		req.Result = gateway.UpgradeRequestBusy
+		return req
+	}
+	// Decision: never block on the channel. A full channel means a request
+	// already waits for the upgrader; an HTTP handler must not wait for it.
+	select {
+	case r.requests <- struct{}{}:
+		req.Result = gateway.UpgradeRequestAccepted
+	default:
+		req.Result = gateway.UpgradeRequestBusy
+	}
+	return req
+}
+
 // reportUpgradeFailure makes a self-upgrade failure loud (GH-4468): before
 // this, the auto-upgrade path only logged progress at INFO and a failure
 // left no ERROR line and no alert — an operator found out from the TUI hours

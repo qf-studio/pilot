@@ -4622,6 +4622,14 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			latest:  versionChecker.GetLatestInfo,
 			current: version,
 		})
+		// GH-7059: POST /api/v1/control/upgrade sends to the same channel
+		// as the version checker and the dashboard key u.
+		gwServer.SetUpgradeRequestSource(&upgradeRequester{
+			state:    hotUpgradeState,
+			latest:   versionChecker.GetLatestInfo,
+			current:  version,
+			requests: upgradeRequestCh,
+		})
 	}
 	go func() {
 		for {

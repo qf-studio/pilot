@@ -9,6 +9,8 @@
 // list).
 package mcpserver
 
+import "net/http"
+
 // argKind is the JSON type of a tool argument.
 type argKind int
 
@@ -47,6 +49,9 @@ type toolSpec struct {
 	// tool is read-only and idempotent.
 	destructive bool
 	idempotent  bool
+	// statusErrors maps a status of the daemon to the fixed error text of a
+	// control tool; a status not in it gets the generic text.
+	statusErrors map[int]string
 }
 
 // control reports whether the entry is a control tool.
@@ -198,10 +203,11 @@ var tools = []toolSpec{
 // one is a POST call to a control route of the daemon with the control token.
 // New adds them only with a control token.
 //
-// Decision: the admission tools set destructive false and idempotent true
+// Decision: the control tools set destructive false and idempotent true
 // on purpose (the default of the destructive mark of a tool that is not
 // read-only is true): a pause adds the owner operator and a second pause
-// changes nothing; a resume ends that owner only.
+// changes nothing; a resume ends that owner only; a second upgrade start
+// while one waits or runs answers busy and changes nothing (GH-7059).
 var controlTools = []toolSpec{
 	{
 		name:        "pilot_admission_pause",
@@ -219,4 +225,17 @@ var controlTools = []toolSpec{
 		idempotent:  true,
 		description: "End the admission pause of the operator. It ends only the pause of the operator, never a pause of a different owner: the answer lists each owner that still holds a pause (owners) and paused stays true while one does. JSON object.",
 	},
+	{
+		name:         "pilot_upgrade_start",
+		route:        "/api/v1/control/upgrade",
+		method:       "POST",
+		destructive:  false,
+		idempotent:   true,
+		statusErrors: map[int]string{http.StatusNotImplemented: errNoSelfUpgrade},
+		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs) or no_update (no new version), with result, current_version and latest_version; busy and no_update come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
+	},
 }
+
+// errNoSelfUpgrade is the tool error of pilot_upgrade_start for a daemon
+// that runs no self-upgrade (status 501, the gateway mode).
+const errNoSelfUpgrade = "this daemon has no self-upgrade"

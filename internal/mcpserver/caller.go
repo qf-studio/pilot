@@ -122,11 +122,15 @@ func (c *caller) get(ctx context.Context, path string) (string, error) {
 
 // post sends a control call to path with the control token, never the read
 // token, and the actor header, and returns the body of a 200 or 202 answer.
-// As with get, no error text holds a token.
-func (c *caller) post(ctx context.Context, path string, payload []byte) (string, error) {
+// A status in fixed gives its fixed error text (GH-7059). As with get, no
+// error text holds a token.
+func (c *caller) post(ctx context.Context, path string, payload []byte, fixed map[int]string) (string, error) {
 	status, body, err := c.do(ctx, http.MethodPost, path, c.controlToken, payload)
 	if err != nil {
 		return "", err
+	}
+	if text, ok := fixed[status]; ok {
+		return "", errors.New(text)
 	}
 	switch status {
 	case http.StatusOK, http.StatusAccepted:
