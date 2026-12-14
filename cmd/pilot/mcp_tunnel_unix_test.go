@@ -34,6 +34,10 @@ const mcpTunnelHelperEnv = "PILOT_MCP_TUNNEL_TEST_HELPER"
 // failed test leaves no process behind for long.
 const mcpTunnelHelperLife = 60 * time.Second
 
+// mcpTunnelHoldPath is the route of the serve helper that holds its request
+// until the request ends.
+const mcpTunnelHoldPath = "/hold"
+
 // TestMcpTunnelHelperProcess is no test: it is the helper process that the
 // tunnel commands of the tests start. Its arguments come after "--":
 //
@@ -44,7 +48,8 @@ const mcpTunnelHelperLife = 60 * time.Second
 //	once PORT                         answer 404 "helper port PORT" on 127.0.0.1:PORT
 //	                                  one time, then end
 //	serve PORT STOPFILE               answer 200 {"via":"tunnel","port":"PORT"} on
-//	                                  127.0.0.1:PORT; remove STOPFILE and end once it exists
+//	                                  127.0.0.1:PORT (the route /hold answers only when its
+//	                                  request ends); remove STOPFILE and end once it exists
 func TestMcpTunnelHelperProcess(t *testing.T) {
 	if os.Getenv(mcpTunnelHelperEnv) != "1" {
 		t.Skip("helper process of the tunnel tests")
@@ -128,7 +133,13 @@ func TestMcpTunnelHelperProcess(t *testing.T) {
 			os.Exit(3)
 		}
 		go func() {
-			_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == mcpTunnelHoldPath {
+					select {
+					case <-r.Context().Done():
+					case <-time.After(life):
+					}
+				}
 				_, _ = w.Write([]byte(`{"via":"tunnel","port":"` + args[1] + `"}`))
 			}))
 		}()
@@ -803,6 +814,69 @@ func TestMcpTunnelStartAgainOutlastsCallTimeout(t *testing.T) {
 			}
 			if took := time.Since(began); took < tt.clientTimeout {
 				t.Errorf("the call took %s, want a start again longer than the client timeout %s", took, tt.clientTimeout)
+			}
+			if n := sc.runs(t); n != 2 {
+				t.Errorf("the tunnel command ran %d times, want 2", n)
+			}
+		})
+	}
+}
+
+// TestMcpTunnelStartAgainCancelAfterCallTimeout pins GH-7047: a call that
+// waited for a start again longer than the timer of the client still ends on
+// a cancel of the tool call that comes after that timer fired, during the
+// start or while the daemon holds the request, and not only at the end of
+// the fresh deadline (mcpTunnelCallTimeout). The request carries the context
+// of the tool call the way the caller of internal/mcpserver marks it. A
+// client timeout of 1 s stands for the 15 s of the caller against a start of
+// 2 s.
+func TestMcpTunnelStartAgainCancelAfterCallTimeout(t *testing.T) {
+	const clientTimeout = time.Second
+	tests := []struct {
+		name        string
+		path        string
+		cancelAfter time.Duration
+	}{
+		{name: "a cancel during the start again", path: mcpTunnelDefaultCheck, cancelAfter: 1500 * time.Millisecond},
+		{name: "a cancel while the daemon holds the request", path: mcpTunnelHoldPath, cancelAfter: 3500 * time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sc := newMcpTunnelScript(t, 2, "slow")
+			errOut := &mcpTestBuffer{}
+			tunnel, err := mcpTunnelOpen(t, sc.command, 20*time.Second, errOut)
+			if err != nil {
+				t.Fatalf("startMcpTunnel: %v (stderr %q)", err, errOut.String())
+			}
+			sc.end(t, errOut)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(mcpserver.WithCallContext(ctx), http.MethodGet, tunnel.baseURL+tt.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &http.Client{Transport: tunnel.transport(), Timeout: clientTimeout}
+			began := time.Now()
+			cancelTimer := time.AfterFunc(tt.cancelAfter, cancel)
+			defer cancelTimer.Stop()
+			resp, err := client.Do(req)
+			if err == nil {
+				// The body read ends with the cancel too.
+				_, err = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+			}
+			took := time.Since(began)
+			// The client turns the error into the text of its timeout once its
+			// timer fired, so the cause is matched by its text.
+			if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+				t.Errorf("call = %v, want %q from the cancel of the tool call", err, context.Canceled)
+			}
+			if took < tt.cancelAfter {
+				t.Errorf("the call ended after %s, before the cancel at %s", took, tt.cancelAfter)
+			}
+			if limit := tt.cancelAfter + 3*time.Second; took > limit {
+				t.Errorf("the call ended after %s, want an end soon after the cancel at %s (not at the fresh deadline of %s)", took, tt.cancelAfter, mcpTunnelCallTimeout)
 			}
 			if n := sc.runs(t); n != 2 {
 				t.Errorf("the tunnel command ran %d times, want 2", n)

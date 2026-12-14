@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"go/parser"
 	"go/token"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -325,6 +327,76 @@ func TestMCPServerUsesTransport(t *testing.T) {
 			}
 			if n := len(d.recorded()); n != 1 {
 				t.Errorf("daemon got %d call(s), want 1", n)
+			}
+		})
+	}
+}
+
+// recordingTransport keeps the context of the request and the context of
+// the tool call that CallContext gives, and sends with the default transport.
+type recordingTransport struct {
+	reqCtx, callCtx context.Context
+}
+
+func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.reqCtx, r.callCtx = req.Context(), CallContext(req)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// TestCallerMarksCallContext pins GH-7047: the request of a call gives the
+// context of the tool call through CallContext, free of the time limit of
+// the HTTP client, so a transport sees a cancel of the call after that time
+// limit; a request that no tool sent gives its own context.
+func TestCallerMarksCallContext(t *testing.T) {
+	tests := []struct {
+		name     string
+		viaTool  bool
+		wantCall bool
+	}{
+		{name: "a call of the caller", viaTool: true, wantCall: true},
+		{name: "a request that no tool sent", viaTool: false, wantCall: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newFakeDaemon(t, http.StatusOK, "{}")
+			rt := &recordingTransport{}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.viaTool {
+				c := newCaller(d.srv.URL, "", rt)
+				if body, err := c.get(ctx, "/api/v1/status"); err != nil || body != "{}" {
+					t.Fatalf("get = %q, %v; want the body", body, err)
+				}
+			} else {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.srv.URL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := (&http.Client{Transport: rt, Timeout: callTimeout}).Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = resp.Body.Close()
+			}
+			if _, ok := rt.reqCtx.Deadline(); !ok {
+				t.Fatalf("the request context has no deadline, want the time limit of the client")
+			}
+			_, callHasDeadline := rt.callCtx.Deadline()
+			if tt.wantCall {
+				if callHasDeadline {
+					t.Errorf("CallContext has a deadline, want the context of the tool call without the time limit of the client")
+				}
+				cancel()
+				select {
+				case <-rt.callCtx.Done():
+				case <-time.After(time.Second):
+					t.Fatal("CallContext did not end on a cancel of the tool call")
+				}
+				if !errors.Is(rt.callCtx.Err(), context.Canceled) {
+					t.Errorf("CallContext error = %v, want context.Canceled", rt.callCtx.Err())
+				}
+			} else if rt.callCtx != rt.reqCtx {
+				t.Errorf("CallContext = %v, want the context of the request", rt.callCtx)
 			}
 		})
 	}

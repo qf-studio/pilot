@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/mcpserver"
 )
 
 // The tunnel of pilot mcp (GH-7016): with --tunnel-command the command opens
@@ -342,12 +344,16 @@ func (rt *mcpTunnelTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	// deadline: its request runs under a context free of the timer of the
 	// caller, with the same time limit from now. A cancel of the tool call
 	// (context.Canceled) still ends it; the end of the old deadline does not.
+	// The cancel is watched on the context of the tool call, not on
+	// req.Context(): once the timer of the client fired, req.Context() keeps
+	// DeadlineExceeded and never shows a later cancel (GH-7047).
 	// The client also ends the call through req.Cancel, a channel it closes
 	// when its timer fires (this round tripper is no *http.Transport), so the
 	// copy of the request drops that channel too.
+	call := mcpserver.CallContext(req)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), mcpTunnelCallTimeout)
-	stopAfter := context.AfterFunc(req.Context(), func() {
-		if errors.Is(req.Context().Err(), context.Canceled) {
+	stopAfter := context.AfterFunc(call, func() {
+		if errors.Is(call.Err(), context.Canceled) {
 			cancel()
 		}
 	})
