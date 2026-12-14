@@ -3967,15 +3967,20 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	ghPollerRegistry := newGithubPollerRegistry()
 	// GH-7061: POST /api/v1/control/tasks/{taskId}/retry. Only this mode
 	// runs the re-arm probes that read the retry gesture; the gateway mode
-	// sets no source and the route answers 501.
+	// sets no source and the route answers 501. The SDK pollers add their
+	// checkers to the registry through pollingDeps below.
 	taskRetryReg := newTaskRetryRegistry()
-	if gwServer != nil {
-		gwServer.SetTaskRetrySource(taskRetryReg)
-	}
 	polledRepos := make(map[string]bool) // Track repos already polled to avoid duplicates
 
 	if cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.Enabled &&
 		cfg.Adapters.GitHub.Polling != nil && cfg.Adapters.GitHub.Polling.Enabled {
+
+		// GH-7067: the retry source only when GitHub polling runs. With it
+		// off no poller adds a checker, and the route must answer 501 (no
+		// source), not 409 "no GitHub poller" from an empty registry.
+		if gwServer != nil {
+			gwServer.SetTaskRetrySource(taskRetryReg)
+		}
 
 		token, tokenSource := resolveGitHubToken(cfg)
 

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -359,6 +360,11 @@ type controlTaskRetryResponse struct {
 	Error   string          `json:"error,omitempty"`
 }
 
+// ErrTaskRetryStore marks an error of a TaskRetrySource that comes from the
+// read of the last execution row, before any call to GitHub (GH-7067): the
+// route answers 500 with its own text, not 502 "a call to GitHub failed".
+var ErrTaskRetryStore = errors.New("reading the task store failed")
+
 // taskRetryStatus maps a result word of TaskRetrySource to the status of
 // the answer: 202 for the applied gesture, 404 for an unknown task, 409 for
 // each other refusal. "not retriable" may carry ": STATUS".
@@ -422,7 +428,7 @@ func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) 
 		resp.Result = "not supported"
 		status = http.StatusNotImplemented
 	} else {
-		result, changes, err := source.RetryTask(taskID, projectPath)
+		result, changes, err := source.RetryTask(r.Context(), taskID, projectPath)
 		if changes != nil {
 			resp.Changes = changes
 		}
@@ -432,8 +438,13 @@ func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) 
 			logging.WithComponent(controlAuditComponent).Warn("task retry stopped on an error",
 				slog.String("task_id", taskID), slog.Int("changes", len(resp.Changes)), slog.Any("error", err))
 			resp.Result = "error"
-			resp.Error = "a call to GitHub failed; the changes listed were made"
-			status = http.StatusBadGateway
+			if errors.Is(err, ErrTaskRetryStore) {
+				resp.Error = "reading the task store failed; no label was changed"
+				status = http.StatusInternalServerError
+			} else {
+				resp.Error = "a call to GitHub failed; the changes listed were made"
+				status = http.StatusBadGateway
+			}
 		}
 	}
 

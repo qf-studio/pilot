@@ -90,10 +90,12 @@ var retryGestures = map[string]func(issue *github.Issue, triggerLabel string) []
 	// findOldestUnprocessedIssue) takes the issue again once it has none of
 	// pilot-in-progress, pilot-blocked, pilot-needs-clarification and
 	// pilot-done; pilot-failed has its own rule there (an in-memory count of
-	// tries for each process). The trigger label stays; it is added when it
-	// is absent.
+	// tries for each process). pilot-in-progress is removed too (GH-7067): a
+	// dropped pickup leaves it behind for good, and the row is not queued or
+	// running here, so no run owns it. The trigger label stays; it is added
+	// when it is absent.
 	"failed": func(issue *github.Issue, triggerLabel string) []retryLabelChange {
-		out := retryRemoveIfPresent(issue, github.LabelFailed, github.LabelBlocked, github.LabelNeedsClarification)
+		out := retryRemoveIfPresent(issue, github.LabelFailed, github.LabelBlocked, github.LabelNeedsClarification, github.LabelInProgress)
 		if !github.HasLabel(issue, triggerLabel) {
 			out = append(out, retryLabelChange{add: true, label: triggerLabel})
 		}
@@ -127,7 +129,7 @@ func (c terminalCompletionChecker) applyRetryGesture(ctx context.Context, taskID
 		return gateway.TaskRetryUnknownTask, nil, nil
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("reading the last execution of %s: %w", taskID, err)
+		return "", nil, fmt.Errorf("reading the last execution of %s: %w: %w", taskID, gateway.ErrTaskRetryStore, err)
 	}
 
 	switch exec.Status {

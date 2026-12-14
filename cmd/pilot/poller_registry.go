@@ -44,7 +44,9 @@ type PollerDeps struct {
 
 	// TaskRetry is the source of the control route tasks/{taskId}/retry
 	// (GH-7061): the GitHub SDK poller of each project adds its re-arm
-	// checker here. Nil when the gateway is off or in tests.
+	// checker here. main.go builds it in polling mode whether or not a
+	// gateway runs (the gateway gets it as its retry source only when GitHub
+	// polling is on); nil only in tests.
 	TaskRetry *taskRetryRegistry
 
 	// AdapterHealth tracks panic/restart/disabled state for every adapter

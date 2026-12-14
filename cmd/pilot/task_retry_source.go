@@ -35,8 +35,9 @@ func (r *taskRetryRegistry) add(projectPath string, c terminalCompletionChecker)
 
 // RetryTask implements gateway.TaskRetrySource. An empty projectPath takes
 // the project of the newest row of the task, so a daemon with one project
-// needs no project value.
-func (r *taskRetryRegistry) RetryTask(taskID, projectPath string) (gateway.TaskRetryResult, []string, error) {
+// needs no project value. The gesture runs under ctx, the context of the
+// request (GH-7067): a client that goes away stops the label calls.
+func (r *taskRetryRegistry) RetryTask(ctx context.Context, taskID, projectPath string) (gateway.TaskRetryResult, []string, error) {
 	r.mu.RLock()
 	target, ok := r.targets[projectPath]
 	var anyTarget terminalCompletionChecker
@@ -57,7 +58,7 @@ func (r *taskRetryRegistry) RetryTask(taskID, projectPath string) (gateway.TaskR
 			return gateway.TaskRetryUnknownTask, nil, nil
 		}
 		if err != nil {
-			return "", nil, fmt.Errorf("reading the last execution of %s: %w", taskID, err)
+			return "", nil, fmt.Errorf("reading the last execution of %s: %w: %w", taskID, gateway.ErrTaskRetryStore, err)
 		}
 		r.mu.RLock()
 		target, ok = r.targets[exec.ProjectPath]
@@ -67,7 +68,7 @@ func (r *taskRetryRegistry) RetryTask(taskID, projectPath string) (gateway.TaskR
 		}
 		projectPath = exec.ProjectPath
 	}
-	return target.applyRetryGesture(context.Background(), taskID, projectPath)
+	return target.applyRetryGesture(ctx, taskID, projectPath)
 }
 
 var _ gateway.TaskRetrySource = (*taskRetryRegistry)(nil)
