@@ -182,7 +182,7 @@ func (t toolSpec) callControl(ctx context.Context, c *caller, raw json.RawMessag
 			return "", fmt.Errorf("build the body of %s: %v", t.name, err)
 		}
 	}
-	return c.post(ctx, route, payload, t.statusErrors)
+	return c.post(ctx, route, payload, t.statusErrors, t.notFoundTexts)
 }
 
 func toolError(err error) *mcp.CallToolResult {

@@ -59,6 +59,11 @@ type toolSpec struct {
 	// statusErrors maps a status of the daemon to the fixed error text of a
 	// control tool; a status not in it gets the generic text.
 	statusErrors map[int]string
+	// notFoundTexts are the plain 404 texts that the route of a control tool
+	// writes for a missing object (GH-7072). A 404 with one of them, or with
+	// a JSON body with a field result, comes back with the body of the
+	// daemon; each other 404 gets the text of absent control routes.
+	notFoundTexts []string
 	// check, when not nil, checks the given arguments of a control tool
 	// together after each one passed alone; an error is a tool error and
 	// no call is made.
@@ -268,7 +273,10 @@ var controlTools = []toolSpec{
 		check:       checkApprovalDecision,
 		destructive: true,
 		idempotent:  false,
-		description: "Decide an approval request of the daemon: approve, reject or request changes. Get the request id from pilot_approvals first. An approve of a pull request can merge it. A decision is final: it cannot be changed, and a second decision on the same request comes back as a tool error with the daemon answer 409. Ask the person before an approve unless the person already said which request to approve. The decider that the daemon records is fixed by this tool (mcp: and the client name), not chosen by the caller. The answer is requestId, decision, by and decidedAt. JSON object.",
+		// decideApproval (internal/gateway/approvals.go) answers an unknown
+		// or expired request with this 404 text.
+		notFoundTexts: []string{"unknown approval request"},
+		description:   "Decide an approval request of the daemon: approve, reject or request changes. Get the request id from pilot_approvals first. An approve of a pull request can merge it. A decision is final: it cannot be changed, and a second decision on the same request comes back as a tool error with the daemon answer 409. Ask the person before an approve unless the person already said which request to approve. The decider that the daemon records is fixed by this tool (mcp: and the client name), not chosen by the caller. The answer is requestId, decision, by and decidedAt. JSON object.",
 	},
 	{
 		name:   "pilot_task_retry",
@@ -285,7 +293,7 @@ var controlTools = []toolSpec{
 		destructive:  false,
 		idempotent:   false,
 		statusErrors: map[int]string{http.StatusNotImplemented: errNoTaskRetry},
-		description:  "Retry a GitHub ticket whose last run failed, was held for a person, stalled or was canceled. It changes labels on the issue so that the daemon starts the ticket again at one of its next polls; it does not queue a run itself. The answer lists the label changes (result and changes; result gesture applied, status 202). A refusal comes back as a tool error with the daemon answer: 404 unknown task, 409 in progress, already done, not retriable, issue closed, open pull request or retry budget used up. Read the result later with pilot_task. JSON object.",
+		description:  "Retry a GitHub ticket whose last run failed, was held for a person, stalled or was canceled. It changes labels on the issue so that the daemon starts the ticket again at one of its next polls; it does not queue a run itself. The answer lists the label changes (result and changes; result gesture applied, status 202). A refusal comes back as a tool error with the daemon answer: 404 unknown task or unknown project; 409 in progress (also while the issue has the label pilot-in-progress), already done, not retriable, issue closed, open pull request, retry budget used up, project needed (rows of the task are in more than one project: the answer lists them in projects; call again with project) or repository not clear (the project has more than one repository). A retry does not reset the retry counts of the daemon. Read the result later with pilot_task. JSON object.",
 	},
 }
 

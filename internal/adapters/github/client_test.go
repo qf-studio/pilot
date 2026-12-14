@@ -240,6 +240,7 @@ func TestRemoveLabel(t *testing.T) {
 		name       string
 		label      string
 		statusCode int
+		body       string
 		wantErr    bool
 	}{
 		{
@@ -255,9 +256,25 @@ func TestRemoveLabel(t *testing.T) {
 			wantErr:    false, // 404 is OK for RemoveLabel
 		},
 		{
+			// GH-7072: GitHub answers a removed label with a JSON body; a
+			// check of the error text took only an empty body as a 404.
+			name:       "not found with the JSON body of GitHub",
+			label:      "pilot",
+			statusCode: http.StatusNotFound,
+			body:       `{"message":"Label does not exist","documentation_url":"https://docs.github.com/rest/issues/labels#remove-a-label-from-an-issue","status":"404"}`,
+			wantErr:    false,
+		},
+		{
 			name:       "server error",
 			label:      "bug",
 			statusCode: http.StatusInternalServerError,
+			wantErr:    true,
+		},
+		{
+			name:       "server error with a JSON body",
+			label:      "bug",
+			statusCode: http.StatusInternalServerError,
+			body:       `{"message":"Server Error"}`,
 			wantErr:    true,
 		},
 	}
@@ -274,6 +291,9 @@ func TestRemoveLabel(t *testing.T) {
 					t.Errorf("unexpected path: %s, want %s", r.URL.Path, expectedPath)
 				}
 				w.WriteHeader(tt.statusCode)
+				if tt.body != "" {
+					_, _ = w.Write([]byte(tt.body))
+				}
 			}))
 			defer server.Close()
 

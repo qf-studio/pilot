@@ -453,6 +453,28 @@ func TestMCPServerControlApprovalDecide(t *testing.T) {
 			wantBody: `{"decision":"reject"}`,
 		},
 		{
+			// GH-7072: the 404 text of decideApproval for an unknown request
+			// comes back with the body.
+			name:     "404 unknown approval request",
+			status:   http.StatusNotFound,
+			body:     "unknown approval request\n",
+			args:     map[string]any{"request_id": "req-9", "decision": "approve"},
+			wantErr:  true,
+			want:     "daemon answered 404: unknown approval request",
+			wantPath: "/api/v1/control/approvals/req-9/decision",
+			wantBody: `{"decision":"approve"}`,
+		},
+		{
+			name:     "plain 404 no control routes",
+			status:   http.StatusNotFound,
+			body:     "404 page not found\n",
+			args:     map[string]any{"request_id": "req-9", "decision": "approve"},
+			wantErr:  true,
+			want:     errNoControlRoutes.Error(),
+			wantPath: "/api/v1/control/approvals/req-9/decision",
+			wantBody: `{"decision":"approve"}`,
+		},
+		{
 			name:    "request id with a slash",
 			args:    map[string]any{"request_id": "req/../../upgrade", "decision": "approve"},
 			wantErr: true,
@@ -532,7 +554,8 @@ func TestMCPServerControlApprovalDecide(t *testing.T) {
 // slash before any call, and gives a 409, a 404 and a 501 as tool errors.
 //
 // mutation pin: always send the project in the body -> the case "no
-// project" fails on its body.
+// project" fails on its body; map each 404 to the text of absent control
+// routes -> the case "404 unknown task" fails (GH-7072).
 func TestMCPServerControlTaskRetry(t *testing.T) {
 	t.Run("only with a control token and its marks", func(t *testing.T) {
 		for _, token := range []string{"", testControlToken} {
@@ -613,6 +636,48 @@ func TestMCPServerControlTaskRetry(t *testing.T) {
 			args:     map[string]any{"task_id": "GH-12"},
 			wantErr:  true,
 			want:     `daemon answered 409: {"result":"in progress","changes":[]}`,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{}`,
+		},
+		{
+			// GH-7072: the 404 of the route for an unknown task has a JSON
+			// body with a field result; it is not the 404 of absent routes.
+			name:     "404 unknown task",
+			status:   http.StatusNotFound,
+			body:     `{"result":"unknown task","changes":[]}`,
+			args:     map[string]any{"task_id": "GH-12"},
+			wantErr:  true,
+			want:     `daemon answered 404: {"result":"unknown task","changes":[]}`,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{}`,
+		},
+		{
+			name:     "404 unknown project",
+			status:   http.StatusNotFound,
+			body:     `{"result":"unknown project","changes":[]}`,
+			args:     map[string]any{"task_id": "GH-12", "project": "/srv/other"},
+			wantErr:  true,
+			want:     `daemon answered 404: {"result":"unknown project","changes":[]}`,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{"project":"/srv/other"}`,
+		},
+		{
+			name:     "plain 404 no control routes",
+			status:   http.StatusNotFound,
+			body:     "404 page not found\n",
+			args:     map[string]any{"task_id": "GH-12"},
+			wantErr:  true,
+			want:     errNoControlRoutes.Error(),
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{}`,
+		},
+		{
+			name:     "409 project needed",
+			status:   http.StatusConflict,
+			body:     `{"result":"project needed","changes":[],"projects":["/srv/a","/srv/b"]}`,
+			args:     map[string]any{"task_id": "GH-12"},
+			wantErr:  true,
+			want:     `daemon answered 409: {"result":"project needed","changes":[],"projects":["/srv/a","/srv/b"]}`,
 			wantPath: "/api/v1/control/tasks/GH-12/retry",
 			wantBody: `{}`,
 		},

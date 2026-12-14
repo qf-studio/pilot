@@ -1665,6 +1665,10 @@ const (
 // has to reconcile later.
 const dispatcherRepickHardCap = 5
 
+// DispatcherRepickHardCap is dispatcherRepickHardCap for cmd/pilot: the retry
+// route refuses a failed task at this count of consecutive drops (GH-7072).
+const DispatcherRepickHardCap = dispatcherRepickHardCap
+
 // dispatcherStallRepickCap is the hard ceiling on consecutive stall-watchdog
 // kills for one task before beginWithGenerationRetry stops granting
 // stall-carved-out retries and stalls the task instead (GH-4502). Stall-kills

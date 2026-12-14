@@ -353,11 +353,12 @@ type controlTaskRetryBody struct {
 }
 
 // controlTaskRetryResponse is the answer of the control route of a retry.
-// Changes is never null.
+// Changes is never null. Projects is set for the result "project needed".
 type controlTaskRetryResponse struct {
-	Result  TaskRetryResult `json:"result"`
-	Changes []string        `json:"changes"`
-	Error   string          `json:"error,omitempty"`
+	Result   TaskRetryResult `json:"result"`
+	Changes  []string        `json:"changes"`
+	Projects []string        `json:"projects,omitempty"`
+	Error    string          `json:"error,omitempty"`
 }
 
 // ErrTaskRetryStore marks an error of a TaskRetrySource that comes from the
@@ -365,18 +366,27 @@ type controlTaskRetryResponse struct {
 // route answers 500 with its own text, not 502 "a call to GitHub failed".
 var ErrTaskRetryStore = errors.New("reading the task store failed")
 
+// taskRetryTriggerOffResult is the result word and the audit outcome of a
+// gesture that left the trigger label off the issue (GH-7072).
+const taskRetryTriggerOffResult TaskRetryResult = "trigger label off"
+
+// taskRetryBadIDText is the 400 text of a task id that is not "GH-" and a
+// number (GH-7072).
+const taskRetryBadIDText = "retry covers GitHub tickets only (GH- and a number)"
+
 // taskRetryStatus maps a result word of TaskRetrySource to the status of
-// the answer: 202 for the applied gesture, 404 for an unknown task, 409 for
-// each other refusal. "not retriable" may carry ": STATUS".
+// the answer: 202 for the applied gesture, 404 for an unknown task or
+// project, 409 for each other refusal. "not retriable" may carry ": STATUS".
 func taskRetryStatus(result TaskRetryResult) int {
 	switch {
 	case result == TaskRetryApplied:
 		return http.StatusAccepted
-	case result == TaskRetryUnknownTask:
+	case result == TaskRetryUnknownTask, result == TaskRetryUnknownProject:
 		return http.StatusNotFound
 	case result == TaskRetryInProgress, result == TaskRetryAlreadyDone,
 		result == TaskRetryIssueClosed, result == TaskRetryOpenPullRequest,
-		result == TaskRetryBudgetUsedUp,
+		result == TaskRetryBudgetUsedUp, result == TaskRetryProjectNeeded,
+		result == TaskRetryRepositoryNotClear,
 		result == TaskRetryNotRetriable, strings.HasPrefix(string(result), string(TaskRetryNotRetriable)+":"):
 		return http.StatusConflict
 	default:
@@ -386,8 +396,15 @@ func taskRetryStatus(result TaskRetryResult) int {
 
 // handleControlTaskRetry applies the retry gesture of a GitHub ticket. POST
 // /api/v1/control/tasks/{taskId}/retry (GH-7061), optional body
-// {"project": PATH}: the project counts only on a daemon that serves more
-// than one project, the rule of GET /api/v1/tasks/{taskId}.
+// {"project": PATH}. The task id is "GH-" and a number (ParseGitHubTaskID).
+//
+// Decision: the body field project, when it is given, decides the project,
+// also on a daemon with the dashboard scope of one project (GH-7072). A
+// retry changes labels on a real issue: the scope rule of the read routes
+// would act on the same number in the wrong project. With no body project
+// the scope path is used; the source answers "unknown project" (404) for a
+// project with no GitHub poller and "project needed" (409) when no project
+// is given and rows of the task are in more than one project.
 //
 // Decision: the answer says that the gesture is on the issue, not that the
 // ticket is queued: the poller and the re-arm probes act at their next tick.
@@ -401,8 +418,8 @@ func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) 
 		controlAudit(r, action, taskID, http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
-	if !strings.HasPrefix(taskID, "GH-") {
-		http.Error(w, "retry covers GitHub tickets only", http.StatusBadRequest)
+	if _, ok := ParseGitHubTaskID(taskID); !ok {
+		http.Error(w, taskRetryBadIDText, http.StatusBadRequest)
 		controlAudit(r, action, taskID, http.StatusBadRequest, "bad_request")
 		return
 	}
@@ -418,7 +435,7 @@ func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) 
 	s.mu.RLock()
 	source, projectPath := s.taskRetrySource, s.dashboardProjectPath
 	s.mu.RUnlock()
-	if projectPath == "" {
+	if in.Project != "" {
 		projectPath = in.Project
 	}
 
@@ -428,20 +445,28 @@ func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) 
 		resp.Result = "not supported"
 		status = http.StatusNotImplemented
 	} else {
-		result, changes, err := source.RetryTask(r.Context(), taskID, projectPath)
-		if changes != nil {
-			resp.Changes = changes
+		out, err := source.RetryTask(r.Context(), taskID, projectPath)
+		if out.Changes != nil {
+			resp.Changes = out.Changes
 		}
-		resp.Result = result
-		status = taskRetryStatus(result)
+		resp.Result = out.Result
+		resp.Projects = out.Projects
+		status = taskRetryStatus(out.Result)
 		if err != nil {
 			logging.WithComponent(controlAuditComponent).Warn("task retry stopped on an error",
 				slog.String("task_id", taskID), slog.Int("changes", len(resp.Changes)), slog.Any("error", err))
 			resp.Result = "error"
-			if errors.Is(err, ErrTaskRetryStore) {
+			resp.Projects = nil
+			var triggerOff *TaskRetryTriggerOffError
+			switch {
+			case errors.Is(err, ErrTaskRetryStore):
 				resp.Error = "reading the task store failed; no label was changed"
 				status = http.StatusInternalServerError
-			} else {
+			case errors.As(err, &triggerOff):
+				resp.Result = taskRetryTriggerOffResult
+				resp.Error = "a call to GitHub failed; the trigger label is OFF the issue; add it by hand (" + triggerOff.Label + "); the changes listed were made"
+				status = http.StatusBadGateway
+			default:
 				resp.Error = "a call to GitHub failed; the changes listed were made"
 				status = http.StatusBadGateway
 			}

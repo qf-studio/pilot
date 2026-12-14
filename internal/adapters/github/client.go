@@ -634,16 +634,19 @@ func (c *Client) AddLabels(ctx context.Context, owner, repo string, number int, 
 	return c.doRequest(ctx, http.MethodPost, path, reqBody, nil)
 }
 
-// RemoveLabel removes a label from an issue
+// RemoveLabel removes a label from an issue. A 404 of the API returns nil:
+// the label is not on the issue, the end state the caller wants. GitHub
+// answers that 404 with a JSON body, so the check reads the status of the
+// typed APIError, not the error text (GH-7072).
 func (c *Client) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
 	// GitHub API is case-sensitive for label names in URL path, normalize to lowercase
 	path := fmt.Sprintf("/repos/%s/%s/issues/%d/labels/%s", owner, repo, number, strings.ToLower(label))
 	err := c.doRequest(ctx, http.MethodDelete, path, nil, nil)
-	// 404 is OK - label might not exist
-	if err != nil && err.Error() != "API error (status 404): " {
-		return err
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // UpdateIssueState updates an issue's state (open/closed)

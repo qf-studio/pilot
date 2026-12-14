@@ -298,6 +298,73 @@ func (t *repickBackoffTracker) recordSuccess(key string) {
 	}
 }
 
+// openWait ends the backoff window of key and keeps each count (GH-7072):
+// the next try may run now, and consecutiveDrops, claimLostDrops and the
+// other persisted counts stay as they are, so the next drop goes on from
+// them and dispatcherRepickHardCap still counts every drop. The retry route
+// calls it; recordSuccess would reset the counts, and an agent that retries
+// after each failure would keep a task below the hard cap for ever.
+//
+// The persisted row is read again before the write: the dispatcher writes
+// consecutive_drops to the store itself (beginWithGenerationRetry), so the
+// in-memory count can be older than the row.
+func (t *repickBackoffTracker) openWait(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.entries[key]
+	if !ok {
+		e = t.hydrateLocked(key)
+	}
+	if e != nil {
+		e.nextAllowedAt = time.Time{}
+		e.gateLogged = false
+	}
+	if t.persist == nil {
+		return
+	}
+	drops, _, found, err := t.persist.RepickBackoffState(key)
+	if err != nil {
+		logging.WithComponent("dispatch").Warn("failed to read persisted repick backoff state",
+			slog.String("key", key), slog.Any("error", err))
+		return
+	}
+	if !found {
+		return
+	}
+	if e != nil {
+		e.consecutiveDrops = drops
+	}
+	if err := t.persist.SetRepickBackoffState(key, drops, time.Time{}); err != nil {
+		logging.WithComponent("dispatch").Warn("failed to open persisted repick backoff state",
+			slog.String("key", key), slog.Any("error", err))
+	}
+}
+
+// consecutiveDropCount returns the count of consecutive drops of key, the
+// counter that dispatcherRepickHardCap gates on: the persisted value when a
+// persister is wired (the dispatcher writes it too), else the in-memory one.
+func (t *repickBackoffTracker) consecutiveDropCount(key string) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	count := 0
+	if e, ok := t.entries[key]; ok {
+		count = e.consecutiveDrops
+	}
+	if t.persist == nil {
+		return count
+	}
+	drops, _, found, err := t.persist.RepickBackoffState(key)
+	if err != nil {
+		logging.WithComponent("dispatch").Warn("failed to read persisted repick backoff state",
+			slog.String("key", key), slog.Any("error", err))
+		return count
+	}
+	if found && drops > count {
+		count = drops
+	}
+	return count
+}
+
 // repickBackoff is the process-wide tracker consulted by handleIssueGeneric.
 // A single shared instance is safe: keys are namespaced by project path, so
 // tasks from different adapters/projects never collide.
