@@ -1,6 +1,6 @@
 # TASK-683: MCP control tools — an operator's agent pauses admission, starts the upgrade, retries a ticket and decides an approval, with a separate control token and an audit line
 
-**Status**: 📝 **12-14 14:52Z: the founder gave the four design answers (section "Decided by the founder"). The leg texts K4 (upgrade start), K5 (approval decision) and K6 (ticket retry) are written; K1 to K3 pass the dry run; the probes of K4 to K6 name code that K1 and K3 add, so their dry run passes only after those merge (the check stops an early dispatch). Not dispatched: the go for the dispatch and the go for the token change on the box are open.** Before: 📝 **12-13 13:40Z: the plan is written after a research of the code. Three leg texts are ready (the control token and the control routes base, the pause and resume of admission, the control tools of `pilot mcp`). The leg texts of the upgrade start, the approval decision and the ticket retry wait for the founder's design answers (section "Waits for you"). Nothing is dispatched: the founder decided "plan now, dispatch later" on 12-13.**
+**Status**: 🚀 **12-14 15:06Z: three tickets dispatched with the founder's go ("go dispatch it all"), labels `pilot` + `no-decompose`, one after the other: the control token and the control route base ([#7052](https://github.com/qf-studio/pilot/issues/7052)), the pause and resume of admission ([#7053](https://github.com/qf-studio/pilot/issues/7053), after #7052), the control tools of `pilot mcp` ([#7054](https://github.com/qf-studio/pilot/issues/7054), after #7053). TASK-680 #7049 (HTTP `/mcp`) merged before the dispatch, so #7052 has no wait. Held: K4, K5, K6 until #7054 merges (their checks name code of the first three); a research of the retry gesture runs before K6.** Before: 📝 **12-14 14:52Z: the founder gave the four design answers (section "Decided by the founder"). The leg texts K4 (upgrade start), K5 (approval decision) and K6 (ticket retry) are written; K1 to K3 pass the dry run; the probes of K4 to K6 name code that K1 and K3 add, so their dry run passes only after those merge (the check stops an early dispatch). Not dispatched: the go for the dispatch and the go for the token change on the box are open.** Before: 📝 **12-13 13:40Z: the plan is written after a research of the code. Three leg texts are ready (the control token and the control routes base, the pause and resume of admission, the control tools of `pilot mcp`). The leg texts of the upgrade start, the approval decision and the ticket retry wait for the founder's design answers (section "Waits for you"). Nothing is dispatched: the founder decided "plan now, dispatch later" on 12-13.**
 **Created**: 2026-12-13
 **Assignee**: Pilot (legs), the session (plan, reviews)
 
@@ -50,9 +50,9 @@ An MCP client with a separate control token can do four actions on a running dae
 ## Route
 
 ### Phase 1: The base and the first action
-- [ ] 1. The daemon gets a control token in its config, a control route group that exists only with that token and with `run_as_user`, and one audit line for each call
-- [ ] 2. A route pauses and a route resumes the admission of new tickets, with the fixed owner `operator` (needs 1)
-- [ ] 3. `pilot mcp` gets control tools: a second token from the environment, tools that are not read-only, and the two tools for admission (needs 2)
+- [ ] 1. The daemon gets a control token in its config, a control route group that exists only with that token and with `run_as_user`, and one audit line for each call (#7052)
+- [ ] 2. A route pauses and a route resumes the admission of new tickets, with the fixed owner `operator` (#7053, needs 1)
+- [ ] 3. `pilot mcp` gets control tools: a second token from the environment, tools that are not read-only, and the two tools for admission (#7054, needs 2)
 
 ### Phase 2: The other actions
 - [ ] 4. A route and a tool start the self-upgrade; the answer says accepted, busy, or no new version (needs 1, and the upgrade state of TASK-680 #7035)
@@ -67,10 +67,10 @@ An MCP client with a separate control token can do four actions on a running dae
 - [ ] The existing POST routes (billing mode, approval decision, learnings) stay open to loopback callers on a daemon with the type `claude-code`; a separate decision can move them later
 
 ### Waits for you
-- [ ] The go for the dispatch of the six tickets (K1 after TASK-680 #7049 merges: both change the route list of the gateway server)
 - [ ] The go for the token change on the founder box (route step 7): each API caller of the box must then send the gateway token
 
 ### Decided by the founder (2026-12-14)
+- [x] The go for the dispatch of the six tickets ("go dispatch it all").
 - [x] The control routes exist only with `auth.type: api-token`, a control token and `run_as_user`.
 - [x] The approval tool can approve, reject and ask for changes.
 - [x] The retry covers GitHub tickets in the states failed, needs_human, stalled and canceled; it applies the label gesture and reports "gesture applied".
@@ -483,3 +483,9 @@ go test -race -count=1 ./internal/gateway/ ./internal/config/ ./internal/mcpserv
 ---
 
 **Last Updated**: 2026-12-13
+
+## Refs
+
+- K1 → https://github.com/qf-studio/pilot/issues/7052
+- K2 → https://github.com/qf-studio/pilot/issues/7053
+- K3 → https://github.com/qf-studio/pilot/issues/7054
