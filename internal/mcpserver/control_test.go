@@ -16,14 +16,17 @@ import (
 
 const testControlToken = "test-pilot-control-token"
 
-// wantControlToolNames is the control tool table of GH-7054, GH-7059 and
-// GH-7060.
-var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_resume", "pilot_upgrade_start", "pilot_approval_decide"}
+// wantControlToolNames is the control tool table of GH-7054, GH-7059,
+// GH-7060 and GH-7061.
+var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_resume", "pilot_upgrade_start", "pilot_approval_decide", "pilot_task_retry"}
 
-// wantDestructive lists the control tools with the destructive mark true and
-// no idempotent mark (GH-7060); every other control tool has destructive
-// false and idempotent true.
+// wantDestructive lists the control tools with the destructive mark true
+// (GH-7060); every other control tool has destructive false.
 var wantDestructive = map[string]bool{"pilot_approval_decide": true}
+
+// wantNotIdempotent lists the control tools with no idempotent mark (GH-7060,
+// GH-7061); every other control tool has idempotent true.
+var wantNotIdempotent = map[string]bool{"pilot_approval_decide": true, "pilot_task_retry": true}
 
 // controlCall is one request that the fake control daemon got.
 type controlCall struct {
@@ -116,8 +119,8 @@ func TestMCPServerControlToolList(t *testing.T) {
 				if a.DestructiveHint == nil || *a.DestructiveHint != destructive {
 					t.Errorf("control tool %s: destructive mark %v, want an explicit %v", tool.Name, a.DestructiveHint, destructive)
 				}
-				if a.IdempotentHint == destructive {
-					t.Errorf("control tool %s: idempotent mark %v, want %v", tool.Name, a.IdempotentHint, !destructive)
+				if idempotent := !wantNotIdempotent[tool.Name]; a.IdempotentHint != idempotent {
+					t.Errorf("control tool %s: idempotent mark %v, want %v", tool.Name, a.IdempotentHint, idempotent)
 				}
 				if tool.Description == "" {
 					t.Errorf("control tool %s has no description", tool.Name)
@@ -514,6 +517,162 @@ func TestMCPServerControlApprovalDecide(t *testing.T) {
 			}
 			if c.body != tt.wantBody || c.header.Get("Content-Type") != "application/json" {
 				t.Errorf("body = %q type %q, want %q application/json", c.body, c.header.Get("Content-Type"), tt.wantBody)
+			}
+			if got := c.header.Get("Authorization"); got != "Bearer "+testControlToken {
+				t.Errorf("Authorization = %q, want the control token", got)
+			}
+		})
+	}
+}
+
+// TestMCPServerControlTaskRetry covers pilot_task_retry (GH-7061): it exists
+// only with a control token with read-only, destructive and idempotent false,
+// sends a POST to the retry route of the escaped task id with the project in
+// the body only when it is given, refuses an empty task id or one with a
+// slash before any call, and gives a 409, a 404 and a 501 as tool errors.
+//
+// mutation pin: always send the project in the body -> the case "no
+// project" fails on its body.
+func TestMCPServerControlTaskRetry(t *testing.T) {
+	t.Run("only with a control token and its marks", func(t *testing.T) {
+		for _, token := range []string{"", testControlToken} {
+			d := newControlDaemon(t, http.StatusOK, "{}")
+			cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: token})
+			res, err := cs.ListTools(context.Background(), nil)
+			if err != nil {
+				t.Fatalf("ListTools: %v", err)
+			}
+			var found *mcp.Tool
+			for _, tool := range res.Tools {
+				if tool.Name == "pilot_task_retry" {
+					found = tool
+				}
+			}
+			if token == "" {
+				if found != nil {
+					t.Errorf("pilot_task_retry exists with no control token")
+				}
+				continue
+			}
+			if found == nil {
+				t.Fatalf("pilot_task_retry is absent with a control token")
+			}
+			a := found.Annotations
+			if a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.IdempotentHint {
+				t.Errorf("marks = %+v, want read-only false, destructive false, idempotent false", a)
+			}
+			for _, part := range []string{"GitHub ticket", "failed", "held for a person", "stalled", "canceled", "changes labels", "next polls", "lists the label changes", "pilot_task"} {
+				if !strings.Contains(found.Description, part) {
+					t.Errorf("description has no %q:\n%s", part, found.Description)
+				}
+			}
+		}
+	})
+
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		args     map[string]any
+		wantErr  bool
+		want     string
+		wantPath string // "" = the daemon gets no call
+		wantBody string
+	}{
+		{
+			name:     "no project",
+			status:   http.StatusAccepted,
+			body:     `{"result":"gesture applied","changes":["remove pilot","add pilot"]}`,
+			args:     map[string]any{"task_id": "GH-12"},
+			want:     `{"result":"gesture applied","changes":["remove pilot","add pilot"]}`,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{}`,
+		},
+		{
+			name:     "with a project",
+			status:   http.StatusAccepted,
+			body:     `{}`,
+			args:     map[string]any{"task_id": "GH-12", "project": "/srv/app"},
+			want:     `{}`,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{"project":"/srv/app"}`,
+		},
+		{
+			name:     "escaped task id",
+			status:   http.StatusAccepted,
+			body:     `{}`,
+			args:     map[string]any{"task_id": "GH 12"},
+			want:     `{}`,
+			wantPath: "/api/v1/control/tasks/GH%2012/retry",
+			wantBody: `{}`,
+		},
+		{
+			name:     "409 refusal",
+			status:   http.StatusConflict,
+			body:     `{"result":"in progress","changes":[]}`,
+			args:     map[string]any{"task_id": "GH-12"},
+			wantErr:  true,
+			want:     `daemon answered 409: {"result":"in progress","changes":[]}`,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{}`,
+		},
+		{
+			name:     "501 no retry",
+			status:   http.StatusNotImplemented,
+			body:     `{"result":"not supported","changes":[]}`,
+			args:     map[string]any{"task_id": "GH-12"},
+			wantErr:  true,
+			want:     errNoTaskRetry,
+			wantPath: "/api/v1/control/tasks/GH-12/retry",
+			wantBody: `{}`,
+		},
+		{
+			name:    "task id with a slash",
+			args:    map[string]any{"task_id": "GH-12/../../upgrade"},
+			wantErr: true,
+			want:    "invalid id",
+		},
+		{
+			name:    "empty task id",
+			args:    map[string]any{"task_id": ""},
+			wantErr: true,
+			want:    "invalid id",
+		},
+		{
+			name:    "missing task id",
+			args:    map[string]any{},
+			wantErr: true,
+			want:    "invalid id",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status := tt.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			d := newControlDaemon(t, status, tt.body)
+			cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: testControlToken})
+			text, isErr := callTool(t, cs, "pilot_task_retry", tt.args)
+			if isErr != tt.wantErr || text != tt.want {
+				t.Errorf("result = %q (error %v), want %q (error %v)", text, isErr, tt.want, tt.wantErr)
+			}
+			calls := d.recorded()
+			if tt.wantPath == "" {
+				if len(calls) != 0 {
+					t.Errorf("daemon got %d call(s), want none", len(calls))
+				}
+				return
+			}
+			if len(calls) != 1 {
+				t.Fatalf("daemon got %d call(s), want 1", len(calls))
+			}
+			c := calls[0]
+			if c.method != http.MethodPost || c.path != tt.wantPath {
+				t.Errorf("call = %s %s, want POST %s", c.method, c.path, tt.wantPath)
+			}
+			if c.body != tt.wantBody {
+				t.Errorf("body = %q, want %q", c.body, tt.wantBody)
 			}
 			if got := c.header.Get("Authorization"); got != "Bearer "+testControlToken {
 				t.Errorf("Authorization = %q, want the control token", got)

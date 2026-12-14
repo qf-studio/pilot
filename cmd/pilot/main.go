@@ -3965,6 +3965,13 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// callbacks route through this so they reach the SDK poller and stay scoped
 	// to the correct repo.
 	ghPollerRegistry := newGithubPollerRegistry()
+	// GH-7061: POST /api/v1/control/tasks/{taskId}/retry. Only this mode
+	// runs the re-arm probes that read the retry gesture; the gateway mode
+	// sets no source and the route answers 501.
+	taskRetryReg := newTaskRetryRegistry()
+	if gwServer != nil {
+		gwServer.SetTaskRetrySource(taskRetryReg)
+	}
 	polledRepos := make(map[string]bool) // Track repos already polled to avoid duplicates
 
 	if cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.Enabled &&
@@ -4305,6 +4312,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		AutopilotStateStore:  autopilotStateStore,
 		AutopilotControllers: autopilotControllers,
 		GitHubPollers:        ghPollerRegistry, // GH-4110: SDK poller registers itself here
+		TaskRetry:            taskRetryReg,     // GH-7061: SDK poller adds its re-arm checker here
 		AdapterHealth:        adapterHealthRegistry,
 	}
 	StartAdapterPollers(ctx, pollingDeps, adapterPollerRegistrations())

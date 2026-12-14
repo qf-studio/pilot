@@ -953,6 +953,9 @@ func startGithubSDKPollerForRepo(ctx context.Context, deps *PollerDeps, log *slo
 			capGate:      deps.Runner.DailyCapGate(), // GH-5808: nil-safe, nil = no cap
 		}
 		pollerDeps.ExecutionChecker = execChecker
+		// GH-7061: the retry route applies its label gesture with the same
+		// client, repo and trigger label that these probes read.
+		deps.TaskRetry.add(target.projectPath, execChecker)
 	}
 
 	// GH-2802: pre-flight judge (CC subprocess, no API key) — mirrors the

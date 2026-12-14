@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/logging"
@@ -82,6 +84,7 @@ func (s *Server) registerControlRoutes(mux *http.ServeMux) {
 	controlMux.HandleFunc("POST "+controlPrefix+"admission/resume", s.handleControlAdmissionResume)
 	controlMux.HandleFunc("POST "+controlPrefix+"upgrade", s.handleControlUpgrade)
 	controlMux.HandleFunc("POST "+controlPrefix+"approvals/{requestId}/decision", s.handleControlApprovalDecision)
+	controlMux.HandleFunc("POST "+controlPrefix+"tasks/{taskId}/retry", s.handleControlTaskRetry)
 
 	// Decision: the group sits on the main mux, not behind the middleware of
 	// the read token, and has its own gate. The read token and the loopback
@@ -340,4 +343,102 @@ func (s *Server) handleControlApprovalDecision(w http.ResponseWriter, r *http.Re
 		Reason:   in.Reason,
 	})
 	controlAudit(r, action, target, status, word)
+}
+
+// controlTaskRetryBody is the optional body of the control route of a
+// retry (GH-7061).
+type controlTaskRetryBody struct {
+	Project string `json:"project,omitempty"`
+}
+
+// controlTaskRetryResponse is the answer of the control route of a retry.
+// Changes is never null.
+type controlTaskRetryResponse struct {
+	Result  TaskRetryResult `json:"result"`
+	Changes []string        `json:"changes"`
+	Error   string          `json:"error,omitempty"`
+}
+
+// taskRetryStatus maps a result word of TaskRetrySource to the status of
+// the answer: 202 for the applied gesture, 404 for an unknown task, 409 for
+// each other refusal. "not retriable" may carry ": STATUS".
+func taskRetryStatus(result TaskRetryResult) int {
+	switch {
+	case result == TaskRetryApplied:
+		return http.StatusAccepted
+	case result == TaskRetryUnknownTask:
+		return http.StatusNotFound
+	case result == TaskRetryInProgress, result == TaskRetryAlreadyDone,
+		result == TaskRetryIssueClosed, result == TaskRetryOpenPullRequest,
+		result == TaskRetryBudgetUsedUp,
+		result == TaskRetryNotRetriable, strings.HasPrefix(string(result), string(TaskRetryNotRetriable)+":"):
+		return http.StatusConflict
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// handleControlTaskRetry applies the retry gesture of a GitHub ticket. POST
+// /api/v1/control/tasks/{taskId}/retry (GH-7061), optional body
+// {"project": PATH}: the project counts only on a daemon that serves more
+// than one project, the rule of GET /api/v1/tasks/{taskId}.
+//
+// Decision: the answer says that the gesture is on the issue, not that the
+// ticket is queued: the poller and the re-arm probes act at their next tick.
+// The error text of the source is never in the answer (a GitHub error can
+// hold a URL); the answer has a short fixed text and the changes made.
+func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) {
+	const action = "task_retry"
+	taskID := r.PathValue("taskId")
+	raw, ok := readControlBody(w, r)
+	if !ok {
+		controlAudit(r, action, taskID, http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	if !strings.HasPrefix(taskID, "GH-") {
+		http.Error(w, "retry covers GitHub tickets only", http.StatusBadRequest)
+		controlAudit(r, action, taskID, http.StatusBadRequest, "bad_request")
+		return
+	}
+	var in controlTaskRetryBody
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			controlAudit(r, action, taskID, http.StatusBadRequest, "bad_request")
+			return
+		}
+	}
+
+	s.mu.RLock()
+	source, projectPath := s.taskRetrySource, s.dashboardProjectPath
+	s.mu.RUnlock()
+	if projectPath == "" {
+		projectPath = in.Project
+	}
+
+	resp := controlTaskRetryResponse{Changes: []string{}}
+	var status int
+	if source == nil {
+		resp.Result = "not supported"
+		status = http.StatusNotImplemented
+	} else {
+		result, changes, err := source.RetryTask(taskID, projectPath)
+		if changes != nil {
+			resp.Changes = changes
+		}
+		resp.Result = result
+		status = taskRetryStatus(result)
+		if err != nil {
+			logging.WithComponent(controlAuditComponent).Warn("task retry stopped on an error",
+				slog.String("task_id", taskID), slog.Int("changes", len(resp.Changes)), slog.Any("error", err))
+			resp.Result = "error"
+			resp.Error = "a call to GitHub failed; the changes listed were made"
+			status = http.StatusBadGateway
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+	controlAudit(r, action, taskID, status, string(resp.Result))
 }

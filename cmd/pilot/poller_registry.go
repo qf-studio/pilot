@@ -42,6 +42,11 @@ type PollerDeps struct {
 	// GitHub polling is off.
 	GitHubPollers *githubPollerRegistry
 
+	// TaskRetry is the source of the control route tasks/{taskId}/retry
+	// (GH-7061): the GitHub SDK poller of each project adds its re-arm
+	// checker here. Nil when the gateway is off or in tests.
+	TaskRetry *taskRetryRegistry
+
 	// AdapterHealth tracks panic/restart/disabled state for every adapter
 	// goroutine started via SafeAdapterGo (GH-4314). Nil is tolerated —
 	// SafeAdapterGo falls back to plain logging.SafeGo with no restart/health

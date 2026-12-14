@@ -1,0 +1,233 @@
+package gateway
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeTaskRetry answers each retry with result, changes and err and keeps
+// the arguments of each call.
+type fakeTaskRetry struct {
+	result  TaskRetryResult
+	changes []string
+	err     error
+
+	mu    sync.Mutex
+	calls [][2]string // task id, project path
+}
+
+func (f *fakeTaskRetry) RetryTask(taskID, projectPath string) (TaskRetryResult, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, [2]string{taskID, projectPath})
+	return f.result, f.changes, f.err
+}
+
+func (f *fakeTaskRetry) recorded() [][2]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][2]string(nil), f.calls...)
+}
+
+// newControlRetryGateway serves a gateway with the control token, scope as
+// the dashboard project and, when src is not nil, src as the retry source,
+// as polling mode sets it.
+func newControlRetryGateway(t *testing.T, src TaskRetrySource, scope string) *httptest.Server {
+	t.Helper()
+	s := NewServerWithAuth(&Config{Host: "127.0.0.1", Port: 0}, &AuthConfig{Type: AuthTypeAPIToken, Token: controlTestReadToken})
+	s.SetControlToken(controlTestControlToken, "")
+	s.dashboardProjectPath = scope
+	if src != nil {
+		s.SetTaskRetrySource(src)
+	}
+	srv := httptest.NewServer(s.newMux())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// controlRetryCall posts body to the retry route of taskID with the control
+// token.
+func controlRetryCall(t *testing.T, srv *httptest.Server, taskID, body string) (int, string) {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	return controlDo(t, http.MethodPost, srv.URL+controlPrefix+"tasks/"+taskID+"/retry", r, map[string]string{
+		"Authorization":    "Bearer " + controlTestControlToken,
+		controlActorHeader: "alice",
+	})
+}
+
+// TestControlTaskRetryResults: each result word gives its status, the answer
+// has the fields result and changes, and the call writes one audit line with
+// the action task_retry, the task id and the result.
+//
+// mutation pin: map "unknown task" to 409 -> the case "unknown task" fails.
+func TestControlTaskRetryResults(t *testing.T) {
+	readLog := captureControlLog(t)
+
+	tests := []struct {
+		name        string
+		result      TaskRetryResult
+		changes     []string
+		wantStatus  int
+		wantChanges []string
+	}{
+		{name: "gesture applied", result: TaskRetryApplied, changes: []string{"remove pilot", "add pilot"}, wantStatus: http.StatusAccepted, wantChanges: []string{"remove pilot", "add pilot"}},
+		{name: "unknown task", result: TaskRetryUnknownTask, wantStatus: http.StatusNotFound, wantChanges: []string{}},
+		{name: "in progress", result: TaskRetryInProgress, wantStatus: http.StatusConflict, wantChanges: []string{}},
+		{name: "already done", result: TaskRetryAlreadyDone, wantStatus: http.StatusConflict, wantChanges: []string{}},
+		{name: "not retriable", result: TaskRetryNotRetriable, wantStatus: http.StatusConflict, wantChanges: []string{}},
+		{name: "not retriable with the status", result: TaskRetryNotRetriable + ": superseded", wantStatus: http.StatusConflict, wantChanges: []string{}},
+		{name: "issue closed", result: TaskRetryIssueClosed, wantStatus: http.StatusConflict, wantChanges: []string{}},
+		{name: "open pull request", result: TaskRetryOpenPullRequest, wantStatus: http.StatusConflict, wantChanges: []string{}},
+		{name: "retry budget used up", result: TaskRetryBudgetUsedUp, wantStatus: http.StatusConflict, wantChanges: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &fakeTaskRetry{result: tt.result, changes: tt.changes}
+			srv := newControlRetryGateway(t, src, "")
+			before := len(controlAuditLines(readLog()))
+
+			code, body := controlRetryCall(t, srv, "GH-42", "")
+			if code != tt.wantStatus {
+				t.Fatalf("retry = %d (%q), want %d", code, body, tt.wantStatus)
+			}
+			var got controlTaskRetryResponse
+			if err := json.Unmarshal([]byte(body), &got); err != nil {
+				t.Fatalf("answer %q is not JSON: %v", body, err)
+			}
+			if got.Result != tt.result || strings.Join(got.Changes, "|") != strings.Join(tt.wantChanges, "|") {
+				t.Errorf("answer = %+v, want result %q changes %v", got, tt.result, tt.wantChanges)
+			}
+			if !strings.Contains(body, `"changes":[`) {
+				t.Errorf("answer %q has no changes list", body)
+			}
+			if calls := src.recorded(); len(calls) != 1 || calls[0] != [2]string{"GH-42", ""} {
+				t.Errorf("source calls = %v, want one (GH-42, \"\")", calls)
+			}
+
+			lines := controlAuditLines(readLog())[before:]
+			if len(lines) != 1 {
+				t.Fatalf("call wrote %d audit lines, want 1:\n%s", len(lines), strings.Join(lines, "\n"))
+			}
+			for _, p := range []string{"action=task_retry", "target=GH-42", "by=alice", string(tt.result)} {
+				if !strings.Contains(lines[0], p) {
+					t.Errorf("audit line has no %q:\n%s", p, lines[0])
+				}
+			}
+		})
+	}
+}
+
+// TestControlTaskRetryRefusals: a task id without "GH-" gives 400 and no
+// source call; no source gives 501; an error of the source gives 502 with
+// the changes made and no token or error text in the answer.
+func TestControlTaskRetryRefusals(t *testing.T) {
+	readLog := captureControlLog(t)
+
+	t.Run("task id without GH-", func(t *testing.T) {
+		src := &fakeTaskRetry{result: TaskRetryApplied}
+		srv := newControlRetryGateway(t, src, "")
+		for _, id := range []string{"LIN-42", "42", "gh-42"} {
+			code, body := controlRetryCall(t, srv, id, "")
+			if code != http.StatusBadRequest || !strings.Contains(body, "retry covers GitHub tickets only") {
+				t.Errorf("retry %s = %d (%q), want 400 retry covers GitHub tickets only", id, code, body)
+			}
+		}
+		if calls := src.recorded(); len(calls) != 0 {
+			t.Errorf("source got %d call(s), want none", len(calls))
+		}
+	})
+
+	t.Run("no source", func(t *testing.T) {
+		srv := newControlRetryGateway(t, nil, "")
+		code, body := controlRetryCall(t, srv, "GH-42", "")
+		if code != http.StatusNotImplemented {
+			t.Fatalf("retry = %d (%q), want 501", code, body)
+		}
+	})
+
+	t.Run("error of the source", func(t *testing.T) {
+		src := &fakeTaskRetry{
+			changes: []string{"remove pilot-needs-human"},
+			err:     errors.New("API error (status 500): token " + controlTestControlToken + " " + controlTestReadToken),
+		}
+		srv := newControlRetryGateway(t, src, "")
+		before := len(controlAuditLines(readLog()))
+		code, body := controlRetryCall(t, srv, "GH-42", "")
+		if code != http.StatusBadGateway {
+			t.Fatalf("retry = %d (%q), want 502", code, body)
+		}
+		var got controlTaskRetryResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("answer %q is not JSON: %v", body, err)
+		}
+		if len(got.Changes) != 1 || got.Changes[0] != "remove pilot-needs-human" || got.Error == "" {
+			t.Errorf("answer = %+v, want the one change made and a short error text", got)
+		}
+		for _, leak := range []string{controlTestControlToken, controlTestReadToken, "API error"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("answer holds %q: %s", leak, body)
+			}
+		}
+		lines := controlAuditLines(readLog())[before:]
+		var audit string
+		for _, l := range lines {
+			if strings.Contains(l, "action=task_retry") {
+				audit = l
+			}
+		}
+		if !strings.Contains(audit, "target=GH-42") || !strings.Contains(audit, "502") {
+			t.Errorf("audit line = %q, want target GH-42 and 502", audit)
+		}
+		if strings.Contains(audit, controlTestControlToken) {
+			t.Errorf("audit line holds the control token: %s", audit)
+		}
+	})
+}
+
+// TestControlTaskRetryProject: the body field project goes to the source on
+// a daemon that serves more than one project; a daemon scoped to one project
+// uses its own path, the rule of GET /api/v1/tasks/{taskId}.
+func TestControlTaskRetryProject(t *testing.T) {
+	tests := []struct {
+		name        string
+		scope       string
+		body        string
+		wantProject string
+		wantStatus  int
+	}{
+		{name: "no body", wantStatus: http.StatusAccepted},
+		{name: "project in the body", body: `{"project":"/srv/a"}`, wantProject: "/srv/a", wantStatus: http.StatusAccepted},
+		{name: "scoped daemon ignores the body", scope: "/srv/scope", body: `{"project":"/srv/a"}`, wantProject: "/srv/scope", wantStatus: http.StatusAccepted},
+		{name: "bad JSON", body: `{"project":`, wantStatus: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &fakeTaskRetry{result: TaskRetryApplied}
+			srv := newControlRetryGateway(t, src, tt.scope)
+			code, body := controlRetryCall(t, srv, "GH-7", tt.body)
+			if code != tt.wantStatus {
+				t.Fatalf("retry = %d (%q), want %d", code, body, tt.wantStatus)
+			}
+			calls := src.recorded()
+			if tt.wantStatus != http.StatusAccepted {
+				if len(calls) != 0 {
+					t.Errorf("source got %d call(s), want none", len(calls))
+				}
+				return
+			}
+			if len(calls) != 1 || calls[0] != [2]string{"GH-7", tt.wantProject} {
+				t.Errorf("source calls = %v, want one (GH-7, %q)", calls, tt.wantProject)
+			}
+		})
+	}
+}
