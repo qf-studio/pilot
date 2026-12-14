@@ -28,6 +28,10 @@ type Options struct {
 	BaseURL string
 	// Token is the bearer token of the daemon API; empty sends no header.
 	Token string
+	// ControlToken is the bearer token of the control routes of the daemon
+	// (GH-7054). Only when it is not empty does the server have the control
+	// tools; empty keeps the read tools and their marks as they are.
+	ControlToken string
 	// Version is the version of the binary.
 	Version string
 	// Transport is the HTTP round tripper of the calls to the daemon; nil
@@ -36,29 +40,58 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
+// Server instructions: readInstructions without a control token,
+// controlInstructions with one.
+const (
+	readInstructions    = "Read tools for the state of a running Pilot daemon. Each tool calls one GET route of the daemon API and returns its body as text; no tool changes state."
+	controlInstructions = "Tools for a running Pilot daemon. The tools with the word admission in their name change state: each calls one POST control route of the daemon API with the control token. Each other tool only reads: it calls one GET route of the daemon API and returns its body as text."
+)
+
 // New builds the MCP server with one read-only tool for each entry of the
-// tool table.
+// tool table and, only with a control token, one tool for each entry of the
+// control tool table.
 func New(opts Options) *mcp.Server {
+	instructions := readInstructions
+	if opts.ControlToken != "" {
+		instructions = controlInstructions
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: serverName, Version: opts.Version}, &mcp.ServerOptions{
-		Instructions: "Read tools for the state of a running Pilot daemon. Each tool calls one GET route of the daemon API and returns its body as text; no tool changes state.",
+		Instructions: instructions,
 		// No logging capability: the server has no log messages for the client.
 		Capabilities: &mcp.ServerCapabilities{},
 	})
 	c := newCaller(opts.BaseURL, opts.Token, opts.Transport)
-	openWorld := false
-	for _, spec := range tools {
+	c.controlToken = opts.ControlToken
+	specs := tools
+	if opts.ControlToken != "" {
+		specs = append(append([]toolSpec(nil), tools...), controlTools...)
+	}
+	for _, spec := range specs {
 		server.AddTool(&mcp.Tool{
 			Name:        spec.name,
 			Description: spec.description,
 			InputSchema: spec.inputSchema(),
-			Annotations: &mcp.ToolAnnotations{
-				ReadOnlyHint:   true,
-				IdempotentHint: true,
-				OpenWorldHint:  &openWorld,
-			},
+			Annotations: spec.annotations(),
 		}, spec.handler(c))
 	}
 	return server
+}
+
+// annotations are the marks of the tool: a read tool is read-only and
+// idempotent; a control tool is not read-only and sets its destructive and
+// idempotent marks itself, never by a default. No tool reaches an open world.
+func (t toolSpec) annotations() *mcp.ToolAnnotations {
+	openWorld := false
+	if !t.control() {
+		return &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &openWorld}
+	}
+	destructive := t.destructive
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    false,
+		DestructiveHint: &destructive,
+		IdempotentHint:  t.idempotent,
+		OpenWorldHint:   &openWorld,
+	}
 }
 
 // inputSchema is the JSON schema of the arguments of the tool.
@@ -90,25 +123,57 @@ func (t toolSpec) inputSchema() map[string]any {
 	return schema
 }
 
-// handler is the one generic handler of the table: it checks the arguments,
-// builds the path and calls the route. Every failure is a tool error, never
-// a protocol error.
+// handler is the one generic handler of the tables: it checks the arguments,
+// builds the path and calls the route, a control route with a POST call.
+// Every failure is a tool error, never a protocol error.
 func (t toolSpec) handler(c *caller) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var raw json.RawMessage
 		if req.Params != nil {
 			raw = req.Params.Arguments
 		}
-		path, err := t.path(raw)
-		if err != nil {
-			return toolError(err), nil
+		var body string
+		var err error
+		if t.control() {
+			body, err = t.callControl(ctx, c, raw)
+		} else {
+			body, err = t.callRead(ctx, c, raw)
 		}
-		body, err := c.get(ctx, path)
 		if err != nil {
 			return toolError(err), nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: body}}}, nil
 	}
+}
+
+// callRead sends the GET call of a read tool with the arguments as path and
+// query values.
+func (t toolSpec) callRead(ctx context.Context, c *caller, raw json.RawMessage) (string, error) {
+	path, err := t.path(raw)
+	if err != nil {
+		return "", err
+	}
+	return c.get(ctx, path)
+}
+
+// callControl sends the POST call of a control tool: the arguments that are
+// not path values go into the JSON body, never into the query.
+func (t toolSpec) callControl(ctx context.Context, c *caller, raw json.RawMessage) (string, error) {
+	route, values, err := t.resolve(raw)
+	if err != nil {
+		return "", err
+	}
+	var payload []byte
+	if t.body != nil {
+		flat := make(map[string]string, len(values))
+		for name := range values {
+			flat[name] = values.Get(name)
+		}
+		if payload, err = json.Marshal(t.body(flat)); err != nil {
+			return "", fmt.Errorf("build the body of %s: %v", t.name, err)
+		}
+	}
+	return c.post(ctx, route, payload)
 }
 
 func toolError(err error) *mcp.CallToolResult {
@@ -121,10 +186,23 @@ func toolError(err error) *mcp.CallToolResult {
 // route with its path values and its query. An optional argument is a query
 // value only when the caller gave it.
 func (t toolSpec) path(raw json.RawMessage) (string, error) {
+	route, query, err := t.resolve(raw)
+	if err != nil {
+		return "", err
+	}
+	if len(query) > 0 {
+		route += "?" + query.Encode()
+	}
+	return route, nil
+}
+
+// resolve checks the raw arguments against the table entry and returns the
+// route with its path values and the other given arguments.
+func (t toolSpec) resolve(raw json.RawMessage) (string, url.Values, error) {
 	given := map[string]json.RawMessage{}
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		if err := json.Unmarshal(trimmed, &given); err != nil {
-			return "", errors.New("the arguments must be a JSON object")
+			return "", nil, errors.New("the arguments must be a JSON object")
 		}
 	}
 	known := map[string]bool{}
@@ -139,7 +217,7 @@ func (t toolSpec) path(raw json.RawMessage) (string, error) {
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return "", fmt.Errorf("unknown argument %s", strings.Join(unknown, ", "))
+		return "", nil, fmt.Errorf("unknown argument %s", strings.Join(unknown, ", "))
 	}
 
 	route := t.route
@@ -147,27 +225,24 @@ func (t toolSpec) path(raw json.RawMessage) (string, error) {
 	for _, a := range t.args {
 		value, ok, err := a.value(given[a.name])
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if a.pathKey != "" {
 			if !ok || !validPathValue(value) {
-				return "", errInvalidID
+				return "", nil, errInvalidID
 			}
 			route = strings.Replace(route, "{"+a.pathKey+"}", url.PathEscape(value), 1)
 			continue
 		}
 		if !ok {
 			if a.required {
-				return "", fmt.Errorf("missing argument %s", a.name)
+				return "", nil, fmt.Errorf("missing argument %s", a.name)
 			}
 			continue
 		}
 		query.Set(a.name, value)
 	}
-	if len(query) > 0 {
-		route += "?" + query.Encode()
-	}
-	return route, nil
+	return route, query, nil
 }
 
 // value decodes one argument; ok is false when the caller did not give it.

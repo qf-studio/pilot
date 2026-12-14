@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,6 +26,10 @@ import (
 const (
 	mcpURLEnv   = "PILOT_MCP_URL"
 	mcpTokenEnv = "PILOT_MCP_TOKEN"
+	// mcpControlTokenEnv gives the control token (GH-7054): the only source,
+	// with no flag and no config key, so the control tools exist only when
+	// the operator sets it on purpose.
+	mcpControlTokenEnv = "PILOT_MCP_CONTROL_TOKEN"
 	// mcpExecutorEnv marks an agent run of Pilot.
 	mcpExecutorEnv = "PILOT_EXECUTOR"
 )
@@ -32,12 +37,18 @@ const (
 // errMcpInAgentRun refuses pilot mcp inside an agent run of Pilot.
 var errMcpInAgentRun = errors.New("pilot mcp does not run inside a Pilot agent run")
 
+// errMcpControlPlain refuses a control token for a remote address without TLS.
+var errMcpControlPlain = errors.New("a control token must not go over a plain connection to a remote host: give " + mcpControlTokenEnv + " only with a loopback address, an https address or a tunnel command")
+
 // mcpTarget is the daemon that pilot mcp calls. With a tunnel the address
 // and the transport are set when the tunnel starts.
 type mcpTarget struct {
 	baseURL string
 	token   string
-	tunnel  mcpTunnelConfig
+	// controlToken is PILOT_MCP_CONTROL_TOKEN or empty; never from the
+	// config file.
+	controlToken string
+	tunnel       mcpTunnelConfig
 	// transport starts the tunnel again when it ended; nil without a
 	// tunnel command.
 	transport http.RoundTripper
@@ -53,8 +64,14 @@ func newMcpCmd() *cobra.Command {
 		Long: `Serve a Model Context Protocol server on stdin and stdout until the client
 closes the stream. Its tools read the state of a running daemon (status, queue,
 history, run logs, metrics, autopilot, executions, tasks, usage, daily cap,
-approvals, briefs, docs search) through the daemon API. No tool changes state,
-and the command opens no store, log file or project directory.
+approvals, briefs, docs search) through the daemon API. No read tool changes
+state, and the command opens no store, log file or project directory.
+
+With PILOT_MCP_CONTROL_TOKEN set, the server also has the control tools
+pilot_admission_pause and pilot_admission_resume: POST calls to the control
+routes of the daemon with that token (never the read token). The control
+token comes only from the environment, never from a flag or the config file.
+With it, an address that is not a loopback address and not https is refused.
 
 The daemon address is --url, else PILOT_MCP_URL, else the gateway of the config.
 The token is PILOT_MCP_TOKEN, else the api-token of the config's auth block;
@@ -116,6 +133,11 @@ add. Example client entry:
 				target.transport = tunnel.transport()
 			}
 			_, _ = fmt.Fprintf(stderr, "pilot mcp: serving read tools for the daemon at %s on stdin and stdout\n", target.baseURL)
+			controlState := "off"
+			if target.controlToken != "" {
+				controlState = "on"
+			}
+			_, _ = fmt.Fprintf(stderr, "pilot mcp: control tools: %s\n", controlState)
 			return serveMcp(ctx, target, cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
@@ -138,7 +160,9 @@ func mcpLogsToStderr() {
 // prepareMcp refuses an agent run and resolves the daemon to call. The
 // refusal comes before each tunnel step. With a tunnel command the token
 // follows the rule of an address from the flag: PILOT_MCP_TOKEN or none, and
-// the config file is not read.
+// the config file is not read. The control token is PILOT_MCP_CONTROL_TOKEN
+// or none, with any address source; with it, a remote address must be https
+// (the address of a tunnel is loopback).
 func prepareMcp(flagURL string, flagTunnel mcpTunnelConfig, cfgPath string, lookupEnv func(string) (string, bool)) (mcpTarget, error) {
 	if _, ok := lookupEnv(mcpExecutorEnv); ok {
 		return mcpTarget{}, errMcpInAgentRun
@@ -147,11 +171,39 @@ func prepareMcp(flagURL string, flagTunnel mcpTunnelConfig, cfgPath string, look
 	if err != nil {
 		return mcpTarget{}, err
 	}
+	controlToken, _ := lookupEnv(mcpControlTokenEnv)
+	controlToken = strings.TrimSpace(controlToken)
 	if tunnel.command != "" {
 		token, _ := lookupEnv(mcpTokenEnv)
-		return mcpTarget{token: strings.TrimSpace(token), tunnel: tunnel}, nil
+		return mcpTarget{token: strings.TrimSpace(token), controlToken: controlToken, tunnel: tunnel}, nil
 	}
-	return resolveMcpTarget(flagURL, cfgPath, lookupEnv)
+	target, err := resolveMcpTarget(flagURL, cfgPath, lookupEnv)
+	if err != nil {
+		return mcpTarget{}, err
+	}
+	if controlToken != "" && !mcpControlSafeURL(target.baseURL) {
+		return mcpTarget{}, errMcpControlPlain
+	}
+	target.controlToken = controlToken
+	return target, nil
+}
+
+// mcpControlSafeURL reports whether a control token may go to the address:
+// an https address, or an address whose host is localhost or a loopback IP.
+func mcpControlSafeURL(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // resolveMcpTarget picks the address (--url, then PILOT_MCP_URL, then the
@@ -219,7 +271,7 @@ func checkMcpURL(raw string) (string, error) {
 // serveMcp serves the MCP server on in and out until the client closes the
 // stream or ctx ends.
 func serveMcp(ctx context.Context, target mcpTarget, in io.Reader, out io.Writer) error {
-	server := mcpserver.New(mcpserver.Options{BaseURL: target.baseURL, Token: target.token, Version: version, Transport: target.transport})
+	server := mcpserver.New(mcpserver.Options{BaseURL: target.baseURL, Token: target.token, ControlToken: target.controlToken, Version: version, Transport: target.transport})
 	err := server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
 	if err == nil || ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, mcp.ErrConnectionClosed) {
 		return nil

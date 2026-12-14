@@ -28,13 +28,29 @@ type toolArg struct {
 	pathKey     string
 }
 
-// toolSpec is one entry of the tool table: one GET route of the daemon API.
+// toolSpec is one entry of a tool table: one route of the daemon API. A read
+// tool (the table tools) is a GET call; a control tool (the table
+// controlTools) has the method POST, goes with the control token and can
+// send a JSON body that body builds from its arguments.
 type toolSpec struct {
 	name        string
 	description string
 	route       string
 	args        []toolArg
+
+	// method is the HTTP method of a control tool; empty is GET.
+	method string
+	// body builds the JSON body of a control tool from the arguments that
+	// are not path values; nil sends no body.
+	body func(values map[string]string) any
+	// destructive and idempotent are the marks of a control tool; a read
+	// tool is read-only and idempotent.
+	destructive bool
+	idempotent  bool
 }
+
+// control reports whether the entry is a control tool.
+func (t toolSpec) control() bool { return t.method != "" }
 
 // argLimit is the optional argument limit: the number of what to read.
 // bounds, when not empty, names the default and the maximum of the daemon; it
@@ -175,5 +191,32 @@ var tools = []toolSpec{
 		name:        "pilot_budget",
 		route:       "/api/v1/budget",
 		description: "The cost budget of the day and the month with the pause state, and the GitHub rate-limit window of the daemon: cost (enabled false when the budget is off, else scope, daily_spent, daily_limit, daily_percent, monthly_spent, monthly_limit, monthly_percent, is_paused, pause_reason, blocked_tasks and last_updated) and github_rate (have_data false until the daemon has seen a GitHub answer with rate-limit headers, else remaining, limit, reset_at and floor_engaged). The token usage is in pilot_usage and the daily ticket cap in pilot_daily_cap. JSON object.",
+	},
+}
+
+// controlTools is the table of the tools that change state (GH-7054). Each
+// one is a POST call to a control route of the daemon with the control token.
+// New adds them only with a control token.
+//
+// Decision: the admission tools set destructive false and idempotent true
+// on purpose (the default of the destructive mark of a tool that is not
+// read-only is true): a pause adds the owner operator and a second pause
+// changes nothing; a resume ends that owner only.
+var controlTools = []toolSpec{
+	{
+		name:        "pilot_admission_pause",
+		route:       "/api/v1/control/admission/pause",
+		method:      "POST",
+		destructive: false,
+		idempotent:  true,
+		description: "Pause the admission of new tickets with the owner operator: the daemon starts no new ticket until a resume (pilot_admission_resume) or its next start. Runs in progress go on. A pause of a different owner (the self-upgrade, the usage limit, the billing key, the platform breaker) is not changed. The answer is the admission state after the call: paused and owners. JSON object.",
+	},
+	{
+		name:        "pilot_admission_resume",
+		route:       "/api/v1/control/admission/resume",
+		method:      "POST",
+		destructive: false,
+		idempotent:  true,
+		description: "End the admission pause of the operator. It ends only the pause of the operator, never a pause of a different owner: the answer lists each owner that still holds a pause (owners) and paused stays true while one does. JSON object.",
 	},
 }
