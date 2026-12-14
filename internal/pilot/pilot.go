@@ -593,7 +593,8 @@ func New(cfg *config.Config, opts ...Option) (*Pilot, error) {
 	// GH-4784: enforce bearer auth on /api/v1 when an api-token is
 	// configured (cfg.Auth); empty/default token keeps today's open
 	// behavior (loopback bind is the mitigant) via a nil authConfig.
-	p.gateway = gateway.NewServerWithAuth(gatewayCfg, cfg.GatewayAuthConfig())
+	// GH-7052: the same call sets the control token (control routes).
+	p.gateway = cfg.NewGatewayServer(gatewayCfg)
 
 	// Register webhook handlers
 	if p.linearMultiWH != nil {

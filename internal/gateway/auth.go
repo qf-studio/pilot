@@ -20,6 +20,11 @@ const (
 type AuthConfig struct {
 	Type  AuthType `yaml:"type"`
 	Token string   `yaml:"token,omitempty"`
+	// ControlToken opens the control routes under /api/v1/control/, which
+	// change the state of the daemon (GH-7052). It needs the type api-token,
+	// a token and executor.claude_code.run_as_user, and must differ from Token; see
+	// config.GatewayControlToken.
+	ControlToken string `yaml:"control_token,omitempty"`
 }
 
 // Authenticator handles authentication

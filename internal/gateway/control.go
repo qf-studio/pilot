@@ -1,0 +1,164 @@
+package gateway
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/qf-studio/pilot/internal/logging"
+)
+
+const (
+	// controlPrefix is the prefix of the control routes on the main mux
+	// (GH-7052): routes that change the state of the daemon.
+	controlPrefix = "/api/v1/control/"
+
+	// controlMaxBodyBytes bounds the body of a control request. A control
+	// call names an action and a target; 64 KB leaves room for any of them.
+	controlMaxBodyBytes = 64 << 10
+
+	// controlActorHeader names the actor of a control call for the audit
+	// line. It is a label, not a credential: the bearer token is the check.
+	controlActorHeader = "X-Pilot-Actor"
+
+	// controlActorMaxRunes cuts the actor value of the audit line.
+	controlActorMaxRunes = 80
+
+	// controlAuditComponent is the component of each audit line.
+	controlAuditComponent = "gateway.control"
+)
+
+// SetControlToken sets the control token of the gateway and the reason for
+// the log when it is empty. It must be called before Start: newMux reads it
+// when it registers the routes. An empty token leaves every path under
+// /api/v1/control/ absent. Both daemon start sites call it through
+// config.(*Config).NewGatewayServer.
+func (s *Server) SetControlToken(token, offReason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.controlToken = token
+	s.controlOffReason = offReason
+}
+
+// controlRoutesToken returns the control token when the control routes may
+// exist, or "" and the reason for the log. The reason never holds a token.
+func (s *Server) controlRoutesToken() (token, reason string) {
+	s.mu.RLock()
+	token, reason = s.controlToken, s.controlOffReason
+	s.mu.RUnlock()
+	switch {
+	case token == "":
+		if reason == "" {
+			reason = "no control token"
+		}
+		return "", reason
+	// Decision: the server checks the read auth again, so a caller that
+	// sets a control token on a server with no api-token auth still gets
+	// no control routes.
+	case s.auth == nil || s.auth.config == nil || s.auth.config.Type != AuthTypeAPIToken || s.auth.config.Token == "":
+		return "", "auth type is not " + string(AuthTypeAPIToken)
+	}
+	return token, ""
+}
+
+// registerControlRoutes adds the control group to mux when the control
+// token is set, and writes the on/off line of the daemon start.
+func (s *Server) registerControlRoutes(mux *http.ServeMux) {
+	log := logging.WithComponent("gateway")
+	token, reason := s.controlRoutesToken()
+	if token == "" {
+		log.Info("control routes are off", slog.String("reason", reason))
+		return
+	}
+
+	controlMux := http.NewServeMux()
+	// Each control route is registered for POST only: the mux answers 405
+	// to another method.
+	controlMux.HandleFunc("POST "+controlPrefix+"ping", s.handleControlPing)
+
+	// Decision: the group sits on the main mux, not behind the middleware of
+	// the read token, and has its own gate. The read token and the loopback
+	// rule of claude-code never open it.
+	mux.Handle(controlPrefix, controlAuthGate(token, controlMux))
+	log.Info("control routes are on")
+}
+
+// controlAuthGate checks the bearer token of a control request in constant
+// time against the control token and bounds the request body. No header or
+// a wrong token gives 401 and one audit line with the action "refused".
+func controlAuthGate(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := extractBearerToken(r)
+		if got == "" || !secureCompare(got, token) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			controlAudit(r, "refused", r.URL.Path, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, controlMaxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// readControlBody reads the body of a control request within the limit of
+// controlMaxBodyBytes. On a body over the limit it answers 413 and returns
+// false; the caller then writes its audit line with that status.
+func readControlBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	if r.Body == nil {
+		return nil, true
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return nil, false
+	}
+	return body, true
+}
+
+// controlAudit writes the one audit line of a control call. Each control
+// handler calls it one time at its end; the gate calls it for a refused
+// call, with no actor. No line holds a token or a header other than the
+// actor.
+func controlAudit(r *http.Request, action, target string, status int, word string) {
+	attrs := []any{
+		slog.String("action", action),
+		slog.String("target", target),
+	}
+	if action != "refused" {
+		attrs = append(attrs, slog.String("by", controlActor(r)))
+	}
+	attrs = append(attrs,
+		slog.String("remote_addr", r.RemoteAddr),
+		slog.String("outcome", fmt.Sprintf("%d %s", status, word)),
+	)
+	logging.WithComponent(controlAuditComponent).Info("control call", attrs...)
+}
+
+// controlActor returns the X-Pilot-Actor value cut to controlActorMaxRunes,
+// or "unknown" when the header is absent.
+func controlActor(r *http.Request) string {
+	actor := r.Header.Get(controlActorHeader)
+	if actor == "" {
+		return "unknown"
+	}
+	if runes := []rune(actor); len(runes) > controlActorMaxRunes {
+		actor = string(runes[:controlActorMaxRunes])
+	}
+	return actor
+}
+
+// handleControlPing is the control route with no effect: a client checks
+// its control token with it. POST /api/v1/control/ping answers {"ok":true}.
+func (s *Server) handleControlPing(w http.ResponseWriter, r *http.Request) {
+	if _, ok := readControlBody(w, r); !ok {
+		controlAudit(r, "ping", "daemon", http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	controlAudit(r, "ping", "daemon", http.StatusOK, "ok")
+}

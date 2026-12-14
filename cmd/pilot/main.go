@@ -3348,7 +3348,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// GH-4784: enforce bearer auth on /api/v1 when an api-token is
 		// configured (cfg.Auth); empty/default token keeps today's open
 		// behavior (loopback bind is the mitigant) via a nil authConfig.
-		gwServer = gateway.NewServerWithAuth(cfg.Gateway, cfg.GatewayAuthConfig())
+		// GH-7052: the same call sets the control token (control routes).
+		gwServer = cfg.NewGatewayServer(cfg.Gateway)
 		// GH-4864: see the p.Gateway().SetVersion call above for rationale.
 		gwServer.SetVersion(version)
 		gwServer.SetAdapterHealthSource(&adapterHealthProviderAdapter{registry: adapterHealthRegistry})
