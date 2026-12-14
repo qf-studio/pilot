@@ -481,7 +481,10 @@ func TestRetryGestureTimeLimit(t *testing.T) {
 		if code != http.StatusBadGateway {
 			t.Errorf("retry = %d %+v, want 502", code, ans)
 		}
-		// Wait for the calls that the server still holds.
+		// Wait for the calls that the server still holds. With this delay the
+		// pair of the trigger label does not start (the reads use the limit),
+		// so the check below is the invariant "never removed and not added";
+		// the late add itself is proved by the next subtest.
 		time.Sleep(5 * time.Second)
 		if _, served := fake.snapshot(); slices.Contains(served, "remove pilot") && !slices.Contains(served, "add pilot") {
 			t.Errorf("GitHub got %v: the trigger label was removed and not added", served)

@@ -460,7 +460,7 @@ func (s *Server) handleControlTaskRetry(w http.ResponseWriter, r *http.Request) 
 			var triggerOff *TaskRetryTriggerOffError
 			switch {
 			case errors.Is(err, ErrTaskRetryStore):
-				resp.Error = "reading the task store failed; no label was changed"
+				resp.Error = "the execution store did not answer; no label was changed"
 				status = http.StatusInternalServerError
 			case errors.As(err, &triggerOff):
 				resp.Result = taskRetryTriggerOffResult

@@ -260,7 +260,7 @@ func TestControlTaskRetryStoreError(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("answer %q is not JSON: %v", body, err)
 	}
-	if got.Result != "error" || !strings.Contains(got.Error, "task store") || strings.Contains(got.Error, "GitHub") {
+	if got.Result != "error" || got.Error != "the execution store did not answer; no label was changed" || strings.Contains(got.Error, "GitHub") {
 		t.Errorf("answer = %+v, want result error and the store text without GitHub", got)
 	}
 	if len(got.Changes) != 0 || strings.Contains(body, "sql:") {
