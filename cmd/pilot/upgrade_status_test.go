@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,4 +58,65 @@ func TestUpgradeStatusAdapter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fakeLatestInfo is a version checker with a fixed last version check.
+type fakeLatestInfo struct{ info *upgrade.VersionInfo }
+
+func (f *fakeLatestInfo) GetLatestInfo() *upgrade.VersionInfo { return f.info }
+
+// TestUpgradeStatusAdapterBeforeChecker covers GH-7070: the source is set
+// before the version checker exists. With no checker stored (or no function
+// at all) the state is idle with an empty latest version; once the checker is
+// stored, the same adapter returns its values.
+func TestUpgradeStatusAdapterBeforeChecker(t *testing.T) {
+	idle := gateway.UpgradeStatus{Phase: "idle", CurrentVersion: "v2.339.0", BlockedBy: []string{}}
+
+	t.Run("nil function", func(t *testing.T) {
+		a := &upgradeStatusAdapter{state: upgrade.NewHotUpgradeStateHolder(), current: "v2.339.0"}
+		if got := a.UpgradeStatus(); !reflect.DeepEqual(got, idle) {
+			t.Errorf("UpgradeStatus() = %+v, want %+v", got, idle)
+		}
+	})
+
+	t.Run("checker stored later", func(t *testing.T) {
+		ref := &versionCheckerRef{}
+		a := &upgradeStatusAdapter{state: upgrade.NewHotUpgradeStateHolder(), latest: ref.LatestInfo, current: "v2.339.0"}
+		if got := a.UpgradeStatus(); !reflect.DeepEqual(got, idle) {
+			t.Errorf("before Store: UpgradeStatus() = %+v, want %+v", got, idle)
+		}
+		ref.Store(&fakeLatestInfo{info: &upgrade.VersionInfo{Current: "v2.339.0", Latest: "v2.340.0", UpdateAvail: true, ReleasesBehind: 1}})
+		want := gateway.UpgradeStatus{Phase: "idle", CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0",
+			UpdateAvailable: true, ReleasesBehind: 1, BlockedBy: []string{}}
+		if got := a.UpgradeStatus(); !reflect.DeepEqual(got, want) {
+			t.Errorf("after Store: UpgradeStatus() = %+v, want %+v", got, want)
+		}
+	})
+
+	// Run under -race: one goroutine stores the checker while one reads.
+	t.Run("store and read in two goroutines", func(t *testing.T) {
+		ref := &versionCheckerRef{}
+		a := &upgradeStatusAdapter{state: upgrade.NewHotUpgradeStateHolder(), latest: ref.LatestInfo, current: "v2.339.0"}
+		checker := &fakeLatestInfo{info: &upgrade.VersionInfo{Current: "v2.339.0", Latest: "v2.340.0"}}
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			ref.Store(checker)
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				if got := a.UpgradeStatus().LatestVersion; got != "" && got != "v2.340.0" {
+					t.Errorf("LatestVersion = %q, want empty or v2.340.0", got)
+					return
+				}
+			}
+		}()
+		wg.Wait()
+		if got := a.UpgradeStatus().LatestVersion; got != "v2.340.0" {
+			t.Errorf("after both goroutines: LatestVersion = %q, want v2.340.0", got)
+		}
+	})
 }

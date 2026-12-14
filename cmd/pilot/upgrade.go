@@ -25,11 +25,47 @@ import (
 	"github.com/qf-studio/pilot/internal/upgrade"
 )
 
+// latestInfoSource is the part of *upgrade.VersionChecker that the two
+// gateway upgrade sources read.
+type latestInfoSource interface {
+	GetLatestInfo() *upgrade.VersionInfo
+}
+
+// versionCheckerRef gives the gateway upgrade sources the last version check
+// before the version checker exists (GH-7070). runPollingMode sets both
+// sources before the gateway listens, but creates the checker much later,
+// after the adapter checks and the start-up recovery; until Store runs,
+// LatestInfo returns nil, which the sources read as "no version check yet".
+// Safe between goroutines: the HTTP handlers read while the start code stores.
+type versionCheckerRef struct {
+	mu      sync.RWMutex
+	checker latestInfoSource
+}
+
+// Store sets the checker that LatestInfo reads from now on.
+func (r *versionCheckerRef) Store(c latestInfoSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checker = c
+}
+
+// LatestInfo returns the last version check of the stored checker, or nil
+// when no checker is stored yet.
+func (r *versionCheckerRef) LatestInfo() *upgrade.VersionInfo {
+	r.mu.RLock()
+	c := r.checker
+	r.mu.RUnlock()
+	if c == nil {
+		return nil
+	}
+	return c.GetLatestInfo()
+}
+
 // upgradeStatusAdapter feeds /api/v1/status the self-upgrade state (GH-7035):
 // the in-memory phase of the hot upgrader joined with the last version check.
 type upgradeStatusAdapter struct {
 	state   *upgrade.HotUpgradeStateHolder
-	latest  func() *upgrade.VersionInfo // VersionChecker.GetLatestInfo; nil info before the first check
+	latest  func() *upgrade.VersionInfo // versionCheckerRef.LatestInfo; nil info before the first check
 	current string
 }
 
@@ -42,7 +78,11 @@ func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
 		MaxWaitUntil:   snap.MaxWaitUntil,
 		BlockedBy:      snap.BlockedBy,
 	}
-	if info := a.latest(); info != nil {
+	var info *upgrade.VersionInfo
+	if a.latest != nil {
+		info = a.latest()
+	}
+	if info != nil {
 		if info.Current != "" {
 			st.CurrentVersion = info.Current
 		}
@@ -58,14 +98,17 @@ func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
 // caller learns at once what the daemon does with the request.
 type upgradeRequester struct {
 	state    *upgrade.HotUpgradeStateHolder // the holder the status source reads
-	latest   func() *upgrade.VersionInfo    // VersionChecker.GetLatestInfo; nil info before the first check
+	latest   func() *upgrade.VersionInfo    // versionCheckerRef.LatestInfo; nil info before the first check
 	current  string
 	requests chan<- struct{} // upgradeRequestCh of the upgrader goroutine
 }
 
 func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 	req := gateway.UpgradeRequest{CurrentVersion: r.current}
-	info := r.latest()
+	var info *upgrade.VersionInfo
+	if r.latest != nil {
+		info = r.latest()
+	}
 	if info != nil {
 		if info.Current != "" {
 			req.CurrentVersion = info.Current
