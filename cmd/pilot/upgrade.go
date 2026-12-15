@@ -157,10 +157,12 @@ const (
 
 // decideSelfUpgrade is the check of the upgrader goroutine before it pauses
 // admission and builds the hot upgrader (GH-7105). owners returns the owners
-// of the admission pause; nil (no dispatcher) means "not held". A held
-// request is dropped: the version checker calls its update callback at each
-// check while an update exists (upgrade.VersionChecker.evaluate), so the
-// upgrade starts by itself at the first check after the resume.
+// of the admission pause; nil (no dispatcher) means "not held". The version
+// checker sends a new request at each check while an update exists
+// (upgrade.VersionChecker.evaluate), but only with upgrade.auto_hot_upgrade
+// on; so runUpgradeRequest keeps a held request as pending (GH-7111) and the
+// ticker of upgradeRequestLoop runs it: the upgrade starts by itself within
+// one check interval (5 minutes) after the resume.
 func decideSelfUpgrade(info *upgrade.VersionInfo, owners func() []string) selfUpgradeDecision {
 	if info == nil || !info.UpdateAvail || info.LatestRelease == nil {
 		return selfUpgradeNoUpdate
@@ -174,6 +176,195 @@ func decideSelfUpgrade(info *upgrade.VersionInfo, owners func() []string) selfUp
 // selfUpgradeHeldText is the Warn line of a self-upgrade that an operator
 // pause holds (GH-7105).
 const selfUpgradeHeldText = "self-upgrade waits: an operator pause of admission is in force"
+
+// upgradeRequestState is what one pass of the upgrader goroutine keeps for the
+// next pass (GH-7111). Only the goroutine of upgradeRequestLoop touches it.
+type upgradeRequestState struct {
+	// pending: a request was held by the operator pause and waits for the
+	// resume. The ticker of upgradeRequestLoop runs it after the resume, so a
+	// held request starts with upgrade.auto_hot_upgrade off too.
+	pending bool
+}
+
+// upgradeRequestDeps are the steps of one pass of the upgrader goroutine
+// (GH-7111). runPollingMode wires the real ones; a test wires fakes.
+type upgradeRequestDeps struct {
+	// decide reads the last version check and decides with decideSelfUpgrade.
+	decide func() (*upgrade.VersionInfo, selfUpgradeDecision)
+	// notify sends msg to the dashboard (nil skips it) and logs line (""
+	// skips it): upgradeNotify with the program.
+	notify func(msg tea.Msg, line string)
+	// upgrade builds the hot upgrader and calls PerformHotUpgrade. Its error
+	// is upgrade.ErrUpgradeHeld when the operator pause holds the install.
+	upgrade func(info *upgrade.VersionInfo) error
+	// resume ends the admission pause of the upgrade owner.
+	resume func()
+	// reportFailure is the drain alert gate and the failure alert of a failed
+	// attempt (GH-4468, GH-4609).
+	reportFailure func(info *upgrade.VersionInfo, err error)
+	// observeSuccess resets the drain alert gate after an attempt with no
+	// error (GH-4609).
+	observeSuccess func()
+	// logger writes the held lines; nil means slog.Default().
+	logger *slog.Logger
+}
+
+// upgraderInitError is the error of the upgrade step when the hot upgrader
+// cannot be built. Such a failure gets the notices but no failure report, as
+// before GH-7111.
+type upgraderInitError struct{ err error }
+
+func (e *upgraderInitError) Error() string { return e.err.Error() }
+func (e *upgraderInitError) Unwrap() error { return e.err }
+
+// notifyLog is upgradeNotifyLog through the notify step.
+func (d *upgradeRequestDeps) notifyLog(line string) {
+	d.notify(dashboard.AddLog(line)(), line)
+}
+
+// held records a request that the operator pause holds (GH-7105, GH-7111):
+// the Warn line and the notice line only for the first held pass, a Debug line
+// for each later one, so a long pause does not write two lines each check.
+// The dashboard panel goes back to "available": the key u set it to "in
+// progress" before it sent the request.
+func (d *upgradeRequestDeps) held(st *upgradeRequestState, info *upgrade.VersionInfo) {
+	logger := d.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	attrs := []any{
+		slog.String("component", "self-upgrade"),
+		slog.String("current_version", version),
+		slog.String("target_version", info.Latest),
+	}
+	if st.pending {
+		logger.Debug(selfUpgradeHeldText, attrs...)
+	} else {
+		logger.Warn(selfUpgradeHeldText, attrs...)
+		d.notifyLog(fmt.Sprintf("%s (%s waits)", selfUpgradeHeldText, info.Latest))
+	}
+	st.pending = true
+	d.notify(dashboard.NotifyUpdateAvailable(info.Current, info.Latest, info.ReleaseNotes)(), "")
+}
+
+// runUpgradeRequest is one pass of the upgrader goroutine (GH-7111): one
+// request from upgradeRequestCh, or the ticker pass of a pending request.
+func runUpgradeRequest(st *upgradeRequestState, d upgradeRequestDeps) {
+	info, decision := d.decide()
+	switch decision {
+	case selfUpgradeNoUpdate:
+		st.pending = false
+		d.notify(dashboard.NotifyUpgradeComplete(false, "No update available")(), "self-upgrade: no update available")
+		return
+	case selfUpgradeHeldByOperator:
+		// GH-7105: the operator pause lives only in memory; the restart of
+		// the upgrade would end it with no resume call. No pause of the
+		// upgrade owner, no upgrader: keep the request as pending.
+		d.held(st, info)
+		return
+	}
+
+	err := d.upgrade(info)
+	switch {
+	case err == nil:
+		// On Unix, process is replaced via exec and this line is never
+		// reached, so the resume below is moot — a brand new process starts
+		// unpaused. On Windows, hot restart is not supported: the OLD process
+		// keeps running (the new binary is only installed on disk), so
+		// admission must resume here or the daemon would stay paused
+		// indefinitely until a manual restart. GH-4683.
+		st.pending = false
+		d.resume()
+		d.observeSuccess()
+		d.notify(dashboard.NotifyUpgradeComplete(true, "")(), "")
+		d.notifyLog("✓ upgrade installed — restart pilot to apply")
+	case errors.Is(err, upgrade.ErrUpgradeHeld):
+		// GH-7111: an operator paused while the upgrade waited for the
+		// runs; BeforeInstall stopped the install. A hold on purpose, not a
+		// failure: no failure report, no drain alert gate.
+		d.resume()
+		d.held(st, info)
+	default:
+		st.pending = false
+		d.resume()
+		d.notify(dashboard.NotifyUpgradeComplete(false, err.Error())(), "")
+		d.notifyLog(fmt.Sprintf("✗ upgrade failed: %v", err))
+		var initErr *upgraderInitError
+		if !errors.As(err, &initErr) {
+			d.reportFailure(info, err)
+		}
+	}
+}
+
+// upgradeRequestLoop is the upgrader goroutine (GH-369, GH-5651, GH-7111). It
+// runs one pass for each request from requests, and at each tick one pass for
+// a pending request once the operator pause has ended. The tick pass does not
+// depend on upgrade.auto_hot_upgrade: with it off nothing else sends a new
+// request after the resume.
+func upgradeRequestLoop(ctx context.Context, requests <-chan struct{}, tick <-chan time.Time, owners func() []string, st *upgradeRequestState, d upgradeRequestDeps) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-requests:
+			runUpgradeRequest(st, d)
+		case <-tick:
+			if st.pending && (owners == nil || !upgradeHeldByOperatorPause(owners())) {
+				runUpgradeRequest(st, d)
+			}
+		}
+	}
+}
+
+// enqueueAutoUpgrade is the auto-enqueue of the update callback of the version
+// checker (GH-3790): with auto set, queue the request the key u sends, never
+// blocking on a full channel (an upgrade is already queued or running).
+func enqueueAutoUpgrade(auto bool, requests chan<- struct{}) {
+	if !auto {
+		return
+	}
+	select {
+	case requests <- struct{}{}:
+	default:
+	}
+}
+
+// staleReleaseNotice is the notice line of the stale release callback.
+const staleReleaseNotice = "! %d releases behind (running %s, latest %s) — check ~/.pilot/logs/daemon.log"
+
+// handleStaleRelease is the stale release callback of the version checker
+// (GH-3790). While the operator pause holds the self-upgrade (GH-7111) the
+// daemon is behind on purpose: one Debug line, no notice and no alert.
+// alert is nil when no alerts engine is wired.
+func handleStaleRelease(info *upgrade.VersionInfo, owners func() []string, logLine func(string), alert func(alerts.Event)) {
+	if owners != nil && upgradeHeldByOperatorPause(owners()) {
+		slog.Debug("self-upgrade: stale release while an operator pause holds the upgrade",
+			slog.String("component", "self-upgrade"),
+			slog.String("current_version", info.Current),
+			slog.String("latest_version", info.Latest),
+			slog.Int("releases_behind", info.ReleasesBehind),
+		)
+		return
+	}
+	logLine(fmt.Sprintf(staleReleaseNotice, info.ReleasesBehind, info.Current, info.Latest))
+	if alert == nil {
+		return
+	}
+	alert(alerts.Event{
+		Type:      alerts.EventTypeConfigError,
+		TaskID:    "self-upgrade",
+		TaskTitle: "Self-upgrade staleness check",
+		Error: fmt.Sprintf("daemon is %d releases behind (running %s, latest %s)",
+			info.ReleasesBehind, info.Current, info.Latest),
+		Metadata: map[string]string{
+			"check":           "self_upgrade_stale",
+			"current_version": info.Current,
+			"latest_version":  info.Latest,
+			"releases_behind": fmt.Sprintf("%d", info.ReleasesBehind),
+		},
+		Timestamp: time.Now(),
+	})
+}
 
 // upgradeRequester starts the self-upgrade for the control route upgrade
 // (GH-7059). It applies the same checks as the consumer of requests, so the

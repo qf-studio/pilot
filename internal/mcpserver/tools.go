@@ -257,7 +257,7 @@ var controlTools = []toolSpec{
 		destructive:  false,
 		idempotent:   true,
 		statusErrors: map[int]string{http.StatusNotImplemented: errNoSelfUpgrade},
-		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs), no_update (no new version) or operator_pause (an operator pause of admission is in force; the upgrade waits for pilot_admission_resume), with result, current_version and latest_version; busy, no_update and operator_pause come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
+		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs), no_update (no new version) or operator_pause (an operator pause of admission is in force; the upgrade starts by itself within one check interval (5 minutes) after the resume with pilot_admission_resume), with result, current_version and latest_version; busy, no_update and operator_pause come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
 	},
 	{
 		name:    "pilot_approval_decide",

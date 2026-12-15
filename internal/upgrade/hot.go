@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -30,6 +31,11 @@ const defaultStateWatchInterval = 15 * time.Second
 
 // DefaultMaxWait is how long the passive wait (see drainRunningTasks) runs before it alerts that a long task blocks the drain.
 const DefaultMaxWait = 6 * time.Hour
+
+// ErrUpgradeHeld is the error a BeforeInstall hook returns when the install
+// must not start now (GH-7111): the caller keeps the request and tries again
+// later. It is not a failure of the upgrade.
+var ErrUpgradeHeld = errors.New("self-upgrade held")
 
 // HotUpgradeConfig configures the hot upgrade behavior
 type HotUpgradeConfig struct {
@@ -69,6 +75,13 @@ type HotUpgradeConfig struct {
 	// ends on a platform with no exec. It may run on a goroutine of the first
 	// drain window but never concurrently with itself. nil disables it.
 	OnStateChange func(HotUpgradeState)
+
+	// BeforeInstall is called once after the wait for the running tasks ends
+	// with no error and before the install starts (GH-7111). The wait can last
+	// hours, so a check made before PerformHotUpgrade can be stale by then. An
+	// error stops the attempt: the state goes back to idle, nothing is
+	// installed and PerformHotUpgrade returns that error. nil means no check.
+	BeforeInstall func() error
 
 	// FlushSession is called before restart to persist any in-memory state
 	FlushSession func() error
@@ -174,6 +187,12 @@ func (h *HotUpgrader) PerformHotUpgrade(ctx context.Context, release *Release, c
 	// Step 1: Wait for running tasks (if any)
 	if cfg.WaitForTasks && h.taskChecker != nil {
 		if err := h.drainRunningTasks(ctx, cfg, progress); err != nil {
+			emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseIdle})
+			return err
+		}
+	}
+	if cfg.BeforeInstall != nil {
+		if err := cfg.BeforeInstall(); err != nil {
 			emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseIdle})
 			return err
 		}
