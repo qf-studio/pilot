@@ -4061,7 +4061,9 @@
           "knowledge"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/7103"
+          "https://github.com/qf-studio/pilot/issues/7103",
+          "https://github.com/qf-studio/pilot/issues/7107",
+          "https://github.com/qf-studio/pilot/issues/7108"
         ]
       },
       "TASK-688": {

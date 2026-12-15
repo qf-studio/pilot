@@ -1,6 +1,6 @@
 # TASK-687: A run that just started keeps its real status — the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event
 
-**Status**: 🔎 **12-15 20:00Z: session review of PR 7106 (#7103), level high, verified by one research pass on the pull request head: the sweep part and the age helper have no finding; the new end event has one important fault (a completed event on a row that a different writer ended) and three small ones; two comments are wrong. No block for the merge: the fault needs a daemon restart inside a bootstrap session, and the row is stalled with or without the pull request. Repair: LEG A2, held with LEG B1 until #7103 is merged; then both go together (different files).** Before: 🚀 **A1 DISPATCHED 12-15 19:25Z → [pilot#7103](https://github.com/qf-studio/pilot/issues/7103) (`pilot` + `no-decompose`), with the founder's go ("Yes, one ticket after the release"). Held: LEG B1 (the reconcile of a daemon start) until #7103 is merged, because it uses the helper of A1; its default rule is in the decision table and the founder can change it before the dispatch. Deviation from the go: two legs in sequence, not one ticket.** Before: 📝 **12-15 19:25Z: planned from the session review of PR 7101 and one research pass on `origin/main`.**
+**Status**: 🚀 **B1 and A2 DISPATCHED 12-15 20:16Z → [pilot#7107](https://github.com/qf-studio/pilot/issues/7107) (the reconcile of a daemon start) and [pilot#7108](https://github.com/qf-studio/pilot/issues/7108) (the end event follows the real state of the row), each `pilot` + `no-decompose`. #7103 is merged (PR 7106, 20:14Z; on main, in no release yet). Nothing of this task is held.** Before: 🔎 **12-15 20:00Z: session review of PR 7106 (#7103), level high, verified by one research pass on the pull request head: the sweep part and the age helper have no finding; the new end event has one important fault (a completed event on a row that a different writer ended) and three small ones; two comments are wrong. No block for the merge: the fault needs a daemon restart inside a bootstrap session, and the row is stalled with or without the pull request. Repair: LEG A2, held with LEG B1 until #7103 is merged; then both go together (different files).** Before: 🚀 **A1 DISPATCHED 12-15 19:25Z → [pilot#7103](https://github.com/qf-studio/pilot/issues/7103) (`pilot` + `no-decompose`), with the founder's go ("Yes, one ticket after the release"). Held: LEG B1 (the reconcile of a daemon start) until #7103 is merged, because it uses the helper of A1; its default rule is in the decision table and the founder can change it before the dispatch. Deviation from the go: two legs in sequence, not one ticket.** Before: 📝 **12-15 19:25Z: planned from the session review of PR 7101 and one research pass on `origin/main`.**
 **Created**: 2026-12-15
 **Assignee**: Pilot (legs), the session (plan, reviews)
 **Parent**: [TASK-549](TASK-549-legacy-repo-navigator-bootstrap.md) (legacy repo bootstrap) · **Sibling**: [TASK-581](TASK-581-bootstrap-unit-economics.md) (the cost measurement needs a bootstrap run with a true status)
@@ -166,7 +166,7 @@ The reconcile of a daemon start in `internal/executor/dispatcher.go` (a later is
 ### LEG B1 — repo: qf-studio/pilot — title: fix(executor): the reconcile of a daemon start leaves a bootstrap run in progress alone — a young row of the bootstrap command stays running, so a restart or an upgrade does not stall a live session
 
 probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]reconcileOrphanedExecutions\(
-probe: present qf-studio/pilot func[[:space:]]\(e[[:space:]]\*Execution\)[[:space:]]StartReference\(
+probe: present qf-studio/pilot func[[:space:]]\(exec[[:space:]]\*Execution\)[[:space:]]StartReference\(
 probe: absent  qf-studio/pilot func[[:space:]]isLiveBootstrapRo[w]\(
 
 Depends on: #{{A1}}
@@ -211,7 +211,7 @@ An owner process id column in the executions table. A young row rule for a dispa
 ### LEG A2 — repo: qf-studio/pilot — title: fix(executor): the end event of a bootstrap run follows the real state of its row — no completed event on a row that a different writer ended, no missed event after a metrics error, and a cut session says so
 
 probe: present qf-studio/pilot func[[:space:]]TestNavigatorBootstrap_WritesEndEvent\(
-probe: present qf-studio/pilot func[[:space:]]\(e[[:space:]]\*Execution\)[[:space:]]StartReference\(
+probe: present qf-studio/pilot func[[:space:]]\(exec[[:space:]]\*Execution\)[[:space:]]StartReference\(
 probe: absent  qf-studio/pilot func[[:space:]]bootstrapEndEven[t]\(
 
 Depends on: #{{A1}}
@@ -232,7 +232,7 @@ Two comments are wrong after #{{A1}}: the doc comment of `TestGetStaleRunningExe
 ## Scope
 
 1. `internal/executor/navigator_bootstrap.go`: one helper `bootstrapEndEvent(runErr error, partial bool, projectPath string)` that returns the stage and the detail text: failed with "navigator bootstrap failed: PATH" for an error; completed with "navigator bootstrap partial (time limit or turn limit): PATH" for a partial session; completed with "navigator bootstrap completed: PATH" for each other case.
-2. In `executeNavigatorBootstrap`, replace the call of `lifecycle.Finish` and the event code after it with the order of the dispatcher: `lifecycle.Classify`; then read the row of the execution id from the store; when the read has no error and the status of the row is not terminal, record the end event with `r.recordExecutionEvent`; then `lifecycle.Persist`. Use the helper of the package that already says whether a status is terminal; do not write a new list of statuses. A row that is already terminal gets no end event from the bootstrap. A `Persist` error is logged as today and does not remove the event.
+2. In `executeNavigatorBootstrap`, replace the call of `lifecycle.Finish` and the event code after it with the order of the dispatcher: `lifecycle.Classify`; then read the row of the execution id from the store; when the read has no error and the status of the row is not terminal, record the end event with `r.recordExecutionEvent`; then `lifecycle.Persist`. Use `IsTerminalStatus` of the executor package; do not write a new list of statuses. A row that is already terminal gets no end event from the bootstrap. A `Persist` error is logged as today and does not remove the event.
 3. Keep the rule of #{{A1}}: no event when the execution id is empty.
 4. `internal/memory/store_test.go`: move `TestExecutionStartReference` with its own comment so the GH-4033 comment is again directly above `TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt`. `internal/alerts/engine.go`: the comment names the method StartReference of the Execution type.
 5. Tests in `internal/executor/navigator_bootstrap_test.go`:
@@ -274,3 +274,5 @@ A new field of the outcome of `Finish` that says whether the write landed (a cha
 ## Refs
 
 - A1 → https://github.com/qf-studio/pilot/issues/7103
+- B1 → https://github.com/qf-studio/pilot/issues/7107
+- A2 → https://github.com/qf-studio/pilot/issues/7108
