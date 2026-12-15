@@ -240,7 +240,7 @@ var controlTools = []toolSpec{
 		control:     true,
 		destructive: false,
 		idempotent:  true,
-		description: "Pause the admission of new tickets with the owner operator: the daemon starts no new ticket until a resume (pilot_admission_resume) or its next start. Runs in progress go on. A pause of a different owner (the self-upgrade, the usage limit, the billing key, the platform breaker) is not changed. The answer is the admission state after the call: paused and owners. JSON object.",
+		description: "Pause the admission of new tickets with the owner operator: the daemon starts no new ticket until a resume (pilot_admission_resume), a crash or a hand restart. Runs in progress go on. The self-upgrade waits while the pause is in force. A pause of a different owner (the self-upgrade, the usage limit, the billing key, the platform breaker) is not changed. The answer is the admission state after the call: paused and owners. JSON object.",
 	},
 	{
 		name:        "pilot_admission_resume",
@@ -257,7 +257,7 @@ var controlTools = []toolSpec{
 		destructive:  false,
 		idempotent:   true,
 		statusErrors: map[int]string{http.StatusNotImplemented: errNoSelfUpgrade},
-		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs) or no_update (no new version), with result, current_version and latest_version; busy and no_update come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
+		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs), no_update (no new version) or operator_pause (an operator pause of admission is in force; the upgrade waits for pilot_admission_resume), with result, current_version and latest_version; busy, no_update and operator_pause come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
 	},
 	{
 		name:    "pilot_approval_decide",

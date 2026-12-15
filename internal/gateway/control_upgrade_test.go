@@ -90,6 +90,13 @@ func TestControlUpgradeResults(t *testing.T) {
 			wantAudit:  []string{"action=upgrade_start", "target=v2.340.0", `outcome="409 no_update"`},
 		},
 		{
+			name:       "operator pause",
+			source:     &fakeUpgradeRequest{want: UpgradeRequest{Result: UpgradeRequestOperatorPause, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"}},
+			wantStatus: http.StatusConflict,
+			wantBody:   controlUpgradeResponse{Result: "operator_pause", CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"},
+			wantAudit:  []string{"action=upgrade_start", "target=v2.340.0", "by=alice", `outcome="409 operator_pause"`},
+		},
+		{
 			name:       "no update before the first version check",
 			source:     &fakeUpgradeRequest{want: UpgradeRequest{Result: UpgradeRequestNoUpdate, CurrentVersion: "v2.339.0"}},
 			wantStatus: http.StatusConflict,
