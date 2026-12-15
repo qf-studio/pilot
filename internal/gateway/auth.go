@@ -25,11 +25,21 @@ type AuthConfig struct {
 	// a token and executor.claude_code.run_as_user, and must differ from Token; see
 	// config.GatewayControlToken.
 	ControlToken string `yaml:"control_token,omitempty"`
+	// WriteToken guards the routes of /api/v1/ that change state
+	// (GH-7083): with it set, those routes accept only this token and
+	// answer 403 to the read token. Empty, or spaces only, means off. It
+	// needs the type api-token and must differ from Token and ControlToken;
+	// see config.GatewayWriteToken.
+	WriteToken string `yaml:"write_token,omitempty"`
 }
 
 // Authenticator handles authentication
 type Authenticator struct {
 	config *AuthConfig
+	// writeToken is the write token in force (GH-7083), set by
+	// Server.SetWriteToken before Start; "" = off. The api-token check
+	// accepts it next to the read token.
+	writeToken string
 }
 
 // NewAuthenticator creates a new authenticator
@@ -66,7 +76,13 @@ func (a *Authenticator) authenticateAPIToken(r *http.Request) error {
 		return errors.New("missing authorization token")
 	}
 
-	if !secureCompare(token, a.config.Token) {
+	// GH-7083: with a write token in force, a caller with only the write
+	// token also passes. Both compares run each time, in constant time.
+	ok := secureCompare(token, a.config.Token)
+	if a.writeToken != "" {
+		ok = secureCompare(token, a.writeToken) || ok
+	}
+	if !ok {
 		return errors.New("invalid token")
 	}
 
