@@ -1746,7 +1746,7 @@ func (e *Engine) evaluateStuckTasks(ctx context.Context) {
 			// hasn't been picked up by a project worker yet — queue-wait behind
 			// a busy single-lane worker is normal operation (deep queues are
 			// routine now that the box runs multi-project with lane
-			// concurrency 1), not stuckness. Mirrors GH-4033's staleReference
+			// concurrency 1), not stuckness. Mirrors GH-4033's Execution.StartReference
 			// fix in memory/store.go (measure staleness from started_at, not
 			// queue/created time): only arm task_stuck once the task has
 			// actually reached a running/progress stage. Without this, every

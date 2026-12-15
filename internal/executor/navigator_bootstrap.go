@@ -299,20 +299,36 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 		execResult.Error = runErr.Error()
 	}
 	if out.ExecutionID != "" {
-		if _, ferr := lifecycle.Finish(out.ExecutionID, execResult, runErr, out.Duration); ferr != nil {
-			r.log.Warn("Failed to persist navigator bootstrap execution", slog.String("execution_id", out.ExecutionID), slog.Any("error", ferr))
-		} else {
-			// GH-7103: Finish (Classify + Persist) writes no execution event,
-			// so the row gets exactly one end event here and its run story
-			// ends instead of stopping at bootstrap_started.
-			if runErr == nil {
-				r.recordExecutionEvent(out.ExecutionID, memory.StageCompleted, "navigator bootstrap completed: "+projectPath)
-			} else {
-				r.recordExecutionEvent(out.ExecutionID, memory.StageFailed, "navigator bootstrap failed: "+projectPath)
-			}
+		// GH-7108: the order of the dispatcher (GH-4259): Classify, the end
+		// event, then Persist, so a reader that sees the terminal status finds
+		// the event. The event follows the row: a row a different writer
+		// already ended (the reconcile of a daemon start set it to stalled)
+		// gets no end event from here, and a Persist error (a failed metrics
+		// write after the status landed) no longer drops it.
+		outcome := lifecycle.Classify(execResult, runErr)
+		if row, gerr := r.logStore.GetExecution(out.ExecutionID); gerr == nil && !IsTerminalStatus(row.Status) {
+			stage, detail := bootstrapEndEvent(runErr, out.Partial, projectPath)
+			r.recordExecutionEvent(out.ExecutionID, stage, detail)
+		}
+		if perr := lifecycle.Persist(out.ExecutionID, outcome, execResult, out.Duration); perr != nil {
+			r.log.Warn("Failed to persist navigator bootstrap execution", slog.String("execution_id", out.ExecutionID), slog.Any("error", perr))
 		}
 	}
 	return out, runErr
+}
+
+// bootstrapEndEvent returns the stage and the detail of the end event of a
+// bootstrap run: failed for an error, completed otherwise. A session the time
+// limit or the turn limit cut (partial, no error) says so in its detail.
+func bootstrapEndEvent(runErr error, partial bool, projectPath string) (memory.Stage, string) {
+	switch {
+	case runErr != nil:
+		return memory.StageFailed, "navigator bootstrap failed: " + projectPath
+	case partial:
+		return memory.StageCompleted, "navigator bootstrap partial (time limit or turn limit): " + projectPath
+	default:
+		return memory.StageCompleted, "navigator bootstrap completed: " + projectPath
+	}
 }
 
 // beginBootstrapExecution creates the executions row (running) with key_source

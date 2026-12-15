@@ -4204,14 +4204,6 @@ func TestGetClaimedNonTerminalExecutions(t *testing.T) {
 	}
 }
 
-// TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt is the GH-4033
-// regression test: a decomposed subtask's execution row is created (queued) at
-// decomposition time but can legitimately sit behind a FIFO sibling for a while
-// before the worker actually starts it. Staleness must be measured from
-// started_at (execution start), not created_at (queue time), or a subtask still
-// actively running gets evicted as "stuck" once its queue age alone crosses the
-// threshold — exactly what happened to GH-4021 (queued 18:09, started 18:34,
-// evicted 18:50 with a reported stuck_for of 41m computed off the 18:09 queue time).
 // TestExecutionStartReference pins the one age helper the stale queries and
 // the autopilot orphan sweep share: started_at, else created_at. GH-7103.
 func TestExecutionStartReference(t *testing.T) {
@@ -4243,6 +4235,14 @@ func TestExecutionStartReference(t *testing.T) {
 	}
 }
 
+// TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt is the GH-4033
+// regression test: a decomposed subtask's execution row is created (queued) at
+// decomposition time but can legitimately sit behind a FIFO sibling for a while
+// before the worker actually starts it. Staleness must be measured from
+// started_at (execution start), not created_at (queue time), or a subtask still
+// actively running gets evicted as "stuck" once its queue age alone crosses the
+// threshold — exactly what happened to GH-4021 (queued 18:09, started 18:34,
+// evicted 18:50 with a reported stuck_for of 41m computed off the 18:09 queue time).
 func TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt(t *testing.T) {
 	tmpDir := t.TempDir()
 	store, err := NewStore(tmpDir)
