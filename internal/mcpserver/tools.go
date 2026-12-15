@@ -102,7 +102,7 @@ var tools = []toolSpec{
 	{
 		name:        "pilot_status",
 		route:       "/api/v1/status",
-		description: "The state of the running Pilot daemon: its version, whether it runs, the WebSocket session count, the health of each adapter, whether the admission of new tasks is paused (with the owners of the pause and when a usage-limit pause lifts), the billing mode in force with its source and expiry, and the self-upgrade state under the key upgrade: the version that waits, whether the daemon drains (the drain start and the end of the max wait) and the ids of the runs that block the upgrade (state off when the daemon runs no self-upgrade). JSON object.",
+		description: "The state of the running Pilot daemon: its version, whether it runs, the WebSocket session count, the health of each adapter, whether the admission of new tasks is paused (with the owners of the pause and when a usage-limit pause lifts), the billing mode in force with its source and expiry, and the self-upgrade state under the key upgrade: the version that waits, whether the daemon drains (the drain start and the end of the max wait) and the ids of the runs that block the upgrade (state off when the daemon runs no self-upgrade). The key starting is true while the daemon still starts (the first minute after a start): then the admission and billing values are not final; read again. JSON object.",
 	},
 	{
 		name:        "pilot_queue",

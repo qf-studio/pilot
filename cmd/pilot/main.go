@@ -1781,6 +1781,10 @@ Examples:
 				p.Gateway().SetAdmissionControlSource(gwDispatcher) // GH-7053
 				p.Gateway().SetBillingOverrideSource(gwDispatcher)  // GH-6052
 			}
+			// GH-7092: the sources of /api/v1/status are set; the answer
+			// drops "starting": true. Called with a nil dispatcher too, so the
+			// mark never stays false.
+			p.Gateway().MarkReady()
 			// GH-7037: the cost budget on GET /api/v1/budget. Gateway mode
 			// builds no GitHub rate-limit tracker, so github_rate reads
 			// have_data false here.
@@ -3883,6 +3887,12 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		gwServer.SetAdmissionStatusSource(dispatcher)
 		gwServer.SetAdmissionControlSource(dispatcher) // GH-7053
 		gwServer.SetBillingOverrideSource(dispatcher)  // GH-6052
+	}
+	// GH-7092: the admission and billing sources are the last sources of
+	// /api/v1/status; from here the answer says "starting": false. Called with
+	// a nil dispatcher too, so the mark never stays false.
+	if gwServer != nil {
+		gwServer.MarkReady()
 	}
 
 	// GH-6830: keep pilot_project_inflight_runs live (polling mode). The
