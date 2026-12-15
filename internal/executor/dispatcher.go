@@ -463,6 +463,15 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 // mirrors the GH-4092 merged-PR heal check for "running" rows, so a dead
 // daemon's in-flight run that had, in fact, already shipped a merged PR
 // heals to "completed" instead of being marked "stalled".
+//
+// One exception to the dead-owner rule (GH-7107): `pilot navigator bootstrap`
+// is a separate process that claims its own row (task id "bootstrap-<date>")
+// through ExecutionLifecycle.Begin, so a daemon restart or self-upgrade during
+// its session finds a claimed running row whose owner is alive. A running
+// bootstrap row younger than navigatorBootstrapTimeout plus
+// bootstrapReconcileMargin (isLiveBootstrapRow) is left running, with no event
+// and its repick backoff untouched, so the session can Finish it; an older
+// one has outlived its session and is stalled like any other row.
 func (d *Dispatcher) reconcileOrphanedExecutions() int {
 	orphans, err := d.store.GetClaimedNonTerminalExecutions()
 	if err != nil {
@@ -553,6 +562,15 @@ func (d *Dispatcher) reconcileOrphanedExecutions() int {
 			continue
 		}
 
+		// GH-7107: a bootstrap command still inside its session time limit
+		// owns this row from its own process; leave it for that process.
+		if now := time.Now(); isLiveBootstrapRow(exec, now) {
+			d.log.Info("Bootstrap execution in progress found at boot — leaving it running for the bootstrap command",
+				slog.String("execution_id", exec.ID), slog.String("task_id", exec.TaskID),
+				slog.Duration("age", now.Sub(exec.StartReference())))
+			continue
+		}
+
 		d.log.Warn("Reconciling dead-owner execution found at boot — transitioning to stalled to free its claim for retry",
 			slog.String("execution_id", exec.ID), slog.String("task_id", exec.TaskID),
 			slog.String("project", exec.ProjectPath), slog.String("prior_status", exec.Status),
@@ -583,6 +601,23 @@ func (d *Dispatcher) reconcileOrphanedExecutions() int {
 		d.log.Info("boot-time orphan reconciliation complete", slog.Int("reconciled", reconciled), slog.Int("requeued", requeued), slog.Int("found", len(orphans)))
 	}
 	return reconciled
+}
+
+// bootstrapReconcileMargin is added to navigatorBootstrapTimeout before the
+// boot reconcile treats a running bootstrap row as dead (GH-7107): the session
+// time limit starts after Begin, and the bootstrap command writes its end
+// event and Finish after the session returns.
+const bootstrapReconcileMargin = 2 * time.Minute
+
+// isLiveBootstrapRow reports whether exec is a running row of the
+// `pilot navigator bootstrap` command (task id "bootstrap-<date>") still
+// inside the session time limit plus bootstrapReconcileMargin at now — a row
+// owned by a live process other than the daemon (GH-7107).
+func isLiveBootstrapRow(exec *memory.Execution, now time.Time) bool {
+	if exec.Status != string(ExecStatusRunning) || !strings.HasPrefix(exec.TaskID, "bootstrap-") {
+		return false
+	}
+	return now.Sub(exec.StartReference()) < navigatorBootstrapTimeout+bootstrapReconcileMargin
 }
 
 // clearBootRepickBackoff resets the repick_backoff state of a row the boot
