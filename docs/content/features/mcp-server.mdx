@@ -247,7 +247,7 @@ Each tool is one GET route of the daemon API and returns the JSON answer of the 
 
 | Tool | Returns | Arguments |
 |------|---------|-----------|
-| `pilot_status` | The state of the daemon: version, adapter health, the admission pause, the billing mode in force and the self-upgrade state (the version that waits, the drain and the runs that block it). | none |
+| `pilot_status` | The state of the daemon: version, adapter health, the admission pause, the billing mode in force and the self-upgrade state (the version that waits, the drain and the runs that block it). While `starting` is `true` (the first minute after a start), the admission and billing values are not final; read again. | none |
 | `pilot_queue` | The 50 newest executions, newest first, with status, progress and links. | none |
 | `pilot_history` | The finished executions (completed or failed) among the newest executions, newest first. | `limit` (default 5) |
 | `pilot_run_logs` | The newest log entries the daemon stored for its runs (the run log of the store, not the daemon log file). | `limit` (default 20) |

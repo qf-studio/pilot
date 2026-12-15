@@ -343,6 +343,7 @@ type Server struct {
 	controlOffReason         string                    // GH-7052: why controlToken is "", for the start log
 	writeToken               string                    // GH-7083: guards the API routes that change state; "" = off
 	apiRoutes                []apiRoute                // GH-7083: each route of the API group, as the last newMux registered it
+	ready                    atomic.Bool               // GH-7092: false until the start code has set each source of /api/v1/status; see MarkReady
 }
 
 // Config holds gateway server configuration including network binding options.
@@ -789,6 +790,14 @@ func (s *Server) SetRateBudgetSource(source RateBudgetSource) {
 	s.rateBudgetSource = source
 }
 
+// MarkReady says that the start code has set each source of /api/v1/status
+// (GH-7092). Until it is called the answer holds "starting": true, so a client
+// can tell "the daemon does not know yet" from "admission is open". The mark is
+// for the state answer only: no route refuses a call because of it.
+func (s *Server) MarkReady() {
+	s.ready.Store(true)
+}
+
 // SetUpgradeStatusSource wires the self-upgrade state into /api/v1/status
 // (GH-7035). Polling mode calls it next to the self-upgrade goroutine.
 func (s *Server) SetUpgradeStatusSource(source UpgradeStatusSource) {
@@ -1061,6 +1070,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"version":  v,
 		"running":  s.running,
 		"sessions": s.sessions.Count(),
+		// GH-7092: true until MarkReady; while true the admission and
+		// billing keys are not final.
+		"starting": !s.ready.Load(),
 	}
 	if ahSource != nil {
 		resp["adapters"] = ahSource.AdapterHealthSnapshot()
