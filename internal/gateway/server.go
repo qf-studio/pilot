@@ -483,10 +483,11 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
-// newMux builds the main mux of the gateway: the WebSocket, public, API,
-// webhook, custom, dashboard and MCP routes. Start serves it; a test serves
+// newMux builds the main handler of the gateway: the mux of the WebSocket,
+// public, API, webhook, custom, dashboard and MCP routes, with the control
+// routes in front of it. Start serves it; a test serves
 // it with httptest.
-func (s *Server) newMux() *http.ServeMux {
+func (s *Server) newMux() http.Handler {
 	mux := http.NewServeMux()
 
 	// WebSocket endpoint for control plane
@@ -557,10 +558,12 @@ func (s *Server) newMux() *http.ServeMux {
 		mux.Handle("/api/v1/", apiMux)
 	}
 
-	// GH-7052: the control group exists only with a control token. Without
-	// one, a path under /api/v1/control/ falls through to the API mux above
-	// and answers as each unknown path of the API.
-	s.registerControlRoutes(mux)
+	// GH-7052, GH-7082: the control group exists only with a control token.
+	// Each path under /api/v1/control/ (and the path with no slash at its
+	// end) goes to controlRoutesHandler before this mux, see
+	// withControlRoutes; without the routes it answers 404 "control routes
+	// are off", never the 401 of the read token.
+	control := s.controlRoutesHandler()
 
 	// GH-7049: MCP over HTTP exists only with an api-token gateway token.
 	// With claude-code or no auth the path is absent and 404s like any
@@ -592,7 +595,7 @@ func (s *Server) newMux() *http.ServeMux {
 	// Serve embedded React dashboard at /dashboard/ if available
 	s.serveDashboard(mux)
 
-	return mux
+	return withControlRoutes(mux, control)
 }
 
 // Handler builds the main mux of the gateway, as Start serves it. A test

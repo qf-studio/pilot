@@ -159,7 +159,7 @@ The command takes the first address and the first token it finds, in this order:
 |------|------------------|
 | Address | 1. the flag `--url` |
 | | 2. the environment value `PILOT_MCP_URL` |
-| | 3. the gateway of the config (`http://` + `gateway.host` + `:` + `gateway.port`) |
+| | 3. the gateway of the config (`http://` + `gateway.host` + `:` + `gateway.port`; a bind-all host `0.0.0.0`, `::` or empty is called as `127.0.0.1`) |
 | | With a tunnel command (`--tunnel-command` or `PILOT_MCP_TUNNEL_COMMAND`): `http://127.0.0.1:` and the port of the tunnel, never together with 1 or 2 |
 | Token | 1. the environment value `PILOT_MCP_TOKEN` |
 | | 2. the token of the config (`auth.token`, only with `auth.type: api-token`) |
@@ -299,7 +299,9 @@ An agent with these tools can stop the intake of the daemon: after `pilot_admiss
 2. `auth.control_token` set, and not equal to `auth.token`;
 3. `executor.claude_code.run_as_user` set (without it the agent runs with the uid of the daemon and can read the config with each token).
 
-The daemon log then has the line `control routes are on` at the start. Without them, each control tool answers `the daemon has no control routes (they need a control token and run_as_user in its config)`.
+The control token must also have no space at its start or end. The daemon log then has the line `control routes are on` at the start; else the line `control routes are off` with the reason (for example `no read token`, `control token equals the read token` or `control token has a space at its start or end`). Without the routes, the daemon answers each request under `/api/v1/control/` (and `/api/v1/control` itself) with 404 and the body `{"error":"control routes are off"}`, for each auth type and before the read token is checked, and each control tool answers `the daemon has no control routes (they need a control token and run_as_user in its config)`.
+
+**The audit log.** Each call to a control route with the control token writes one audit line to the daemon log (component `gateway.control`): the action, the target, the actor (`by`), the remote address and the outcome. A call that no route handles (an unknown path, a wrong method, a path that is not clean) has the action `unknown` and its status, for example `404 not_found`; a path that is not clean (a double slash) or `/api/v1/control` with no slash gets 404, never a redirect. A call with no token or a wrong one gets 401 and a line with the action `refused`. The target is cut to 200 characters. The refused lines have a limit of 10 in each second for the whole daemon; after a second over the limit the next refused call first writes the line `refused calls dropped from the log` with the count. A refused line is a `WARN` line and stays with the log level `warn`; **the audit lines of accepted calls are `INFO` lines and need the log level `info`**. A request body over 64 KB gives 413; a body that cannot be read (a client that stopped) gives 400 with the outcome `400 bad_body`.
 
 **The client side.** Give the value of `auth.control_token` of the daemon in `PILOT_MCP_CONTROL_TOKEN`, next to the read token in `PILOT_MCP_TOKEN`:
 
@@ -321,7 +323,8 @@ The daemon log then has the line `control routes are on` at the start. Without t
 Rules of the control token:
 
 - **Only from the environment.** No flag takes it (a flag value shows in the process list), and the command never reads it from a config file, also not `auth.control_token` of the config of a daemon on the same machine. Without the environment value the tool list and the marks of each tool are those of the read tools only.
-- **Only on a safe connection.** With an address that is not a loopback address (`localhost`, `127.0.0.1`, `[::1]`) and not `https`, the command refuses to start with a control token: a control token must not go over a plain connection to a remote host. A tunnel command gives a loopback address.
+- **Only on a safe connection.** With an address that is not a loopback address (`localhost`, `127.0.0.1`, `[::1]`) and not `https`, the command refuses to start with a control token: a control token must not go over a plain connection to a remote host. A tunnel command gives a loopback address. When the address comes from the config and `gateway.host` is a bind-all address (`0.0.0.0`, `::`, `[::]` or empty), the command calls `127.0.0.1` on the gateway port (for the read tools too); an address from `--url` or `PILOT_MCP_URL` is used as it is.
+- **Not in the tunnel.** The tunnel command starts with an environment that has neither `PILOT_MCP_CONTROL_TOKEN` nor `PILOT_MCP_TOKEN`; each other value (for example the AWS values) stays.
 - **Only on a control call.** A control tool sends the control token as the bearer value, never the read token, and the header `X-Pilot-Actor: pilot-mcp`, which the audit line of the daemon names. A read tool never sends the control token.
 - **The start line.** At the start the command writes `control tools: on` or `control tools: off` to stderr.
 - **The marks.** A control tool is not read-only, and each control tool names its own destructive and idempotent marks. `pilot_admission_pause`, `pilot_admission_resume` and `pilot_upgrade_start` are not destructive and idempotent: a second pause or resume changes nothing, and a second upgrade start while one waits or runs answers `busy`. `pilot_approval_decide` is destructive and not idempotent: an approve can merge a pull request, and a decision is final. `pilot_task_retry` is not destructive and not idempotent: a second retry relabels the issue again. No tool reaches an open world.
@@ -330,8 +333,8 @@ The errors of a control call:
 
 | Error text | Meaning |
 |------------|---------|
-| `the daemon refused the control token` | The daemon answered 401 or 403: the control token is missing or wrong for this daemon (the read token opens no control route). |
-| `the daemon has no control routes (they need a control token and run_as_user in its config)` | The daemon answered 404: one of the three conditions of the daemon side does not hold. |
+| `the daemon refused the control token` | The daemon answered 401 or 403: its control routes are on and the control token is missing or wrong for this daemon (the read token opens no control route). |
+| `the daemon has no control routes (they need a control token and run_as_user in its config)` | The daemon answered 404 (with the body `{"error":"control routes are off"}`, or from an older daemon with no control routes): one of the conditions of the daemon side does not hold. The control token of the client is not the cause: do not replace it. |
 | `this daemon has no self-upgrade` | Only `pilot_upgrade_start`: the daemon answered 501, it runs no self-upgrade (the gateway mode). |
 | `daemon answered 404: unknown approval request` | Only `pilot_approval_decide`: the request id is not a waiting request (it never existed or it expired). Read the waiting requests with `pilot_approvals`. |
 | `no answer from the daemon; the call may have been applied: read the state before a second try (TOOL)` | Only a tool that is not idempotent (`pilot_approval_decide`, `pilot_task_retry`): the request was sent, and then the call took more than 15 seconds or the connection broke. The daemon may have stored the decision or changed the labels; read the state with the named tool (`pilot_approvals`, `pilot_task`) before a second call. A connection that is refused before the request is sent gives `daemon not reachable at ADDRESS: CAUSE`, as for each tool. |

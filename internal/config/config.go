@@ -1074,9 +1074,15 @@ var sensitiveConfigKeyPattern = regexp.MustCompile(`(?i)(token|key|secret|passwo
 // secret, password — case-insensitive substring match), it returns an error
 // naming both the variable and the offending config key/line so the failure
 // is loud instead of silently expanding to "". For non-sensitive keys it
-// logs a warning and lets expansion proceed unchanged.
+// logs a warning and lets expansion proceed unchanged. A line whose first
+// character that is not a space is "#" is a comment and is skipped.
 func checkEnvVarReferences(raw string) error {
 	for i, line := range strings.Split(raw, "\n") {
+		// GH-7082: a comment line is no reference; the example config has
+		// commented keys such as `# token: "${PILOT_GATEWAY_TOKEN}"`.
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
 		for _, m := range envVarRefPattern.FindAllStringSubmatch(line, -1) {
 			varName := m[1]
 			if varName == "" {
@@ -1601,6 +1607,10 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("auth.control_token needs auth.token to be set")
 		case c.Auth.ControlToken == c.Auth.Token:
 			return fmt.Errorf("auth.control_token must differ from auth.token")
+		case strings.TrimSpace(c.Auth.ControlToken) != c.Auth.ControlToken:
+			// GH-7082: a client trims the value it sends, so such a token
+			// opens routes that no client can pass.
+			return fmt.Errorf("auth.control_token has a space at its start or end")
 		}
 	}
 	if c.Auth != nil && c.Auth.Type == gateway.AuthTypeAPIToken && c.Auth.Token == "" {
@@ -1868,7 +1878,8 @@ func (c *Config) GatewayAuthConfig() *gateway.AuthConfig {
 // log when the routes must stay off. The reason never holds a token.
 //
 // The token is returned only when all hold: GatewayAuthConfig is not nil
-// (type api-token with a token), auth.control_token is set, and
+// (type api-token with a token), auth.control_token is set, differs from
+// auth.token and has no space at its start or end (GH-7082), and
 // executor.claude_code.run_as_user is set. Without run_as_user the agent runs with the
 // uid of the daemon, can read the config file with each token, and no
 // firewall rule closes the gateway port for it — so no control route may
@@ -1878,8 +1889,16 @@ func (c *Config) GatewayControlToken() (token, reason string) {
 	switch {
 	case c.Auth == nil || c.Auth.ControlToken == "":
 		return "", "no control token"
-	case c.GatewayAuthConfig() == nil:
+	case c.Auth.Type != gateway.AuthTypeAPIToken:
 		return "", "auth type is not " + string(gateway.AuthTypeAPIToken)
+	case c.Auth.Token == "":
+		return "", gateway.ControlOffNoReadToken
+	// GH-7082: the rules of Validate hold here too, as this is the gate that
+	// opens the routes.
+	case c.Auth.ControlToken == c.Auth.Token:
+		return "", gateway.ControlOffEqualsReadToken
+	case strings.TrimSpace(c.Auth.ControlToken) != c.Auth.ControlToken:
+		return "", gateway.ControlOffSpace
 	case c.Executor == nil || c.Executor.ClaudeCode == nil || strings.TrimSpace(c.Executor.ClaudeCode.RunAsUser) == "":
 		return "", "no run_as_user"
 	}

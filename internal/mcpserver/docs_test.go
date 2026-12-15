@@ -22,6 +22,10 @@ var docsToolRow = regexp.MustCompile("(?m)^\\|\\s*`(pilot_[a-z0-9_]+)`\\s*\\|")
 // docsControlHeading starts the section of the control tools (GH-7054).
 const docsControlHeading = "## Control Tools"
 
+// docsControlHeadingLine matches docsControlHeading as a whole line
+// (GH-7082), not as a part of a line.
+var docsControlHeadingLine = regexp.MustCompile("(?m)^" + regexp.QuoteMeta(docsControlHeading) + "[ \t]*$")
+
 // cliCommandsPage is the docs page of the CLI commands, relative to the
 // package directory (GH-7078).
 var cliCommandsPage = filepath.Join("..", "..", "docs", "content", "cli", "commands.mdx")
@@ -140,7 +144,9 @@ func cliControlToolProblems(page string) []string {
 }
 
 // mutation pin: drop the check of the control rows from docsToolProblems ->
-// the case "a control row is absent" fails.
+// the case "a control row is absent" fails. Drop the check of the rows
+// outside the section -> the cases "a control tool in the read table" and
+// "... after the control section" fail (GH-7082).
 func TestMCPServerControlDocsCheck(t *testing.T) {
 	readRows := ""
 	for _, tool := range tools {
@@ -157,6 +163,10 @@ func TestMCPServerControlDocsCheck(t *testing.T) {
 		{name: "a control row is absent", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_upgrade_start") + decideRow + "\nThe tool pilot_admission_resume ends it.\n", want: "has no row in the section \"Control Tools\" for these control tools: pilot_admission_resume"},
 		{name: "no control section", page: "## Tools\n" + readRows + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow, want: "for these control tools: pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start, pilot_approval_decide"},
 		{name: "an unknown control tool", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow + controlRow("pilot_upgrade_now"), want: "names tools that the tool tables do not have: pilot_upgrade_now"},
+		{name: "a control tool in the read table", page: "## Tools\n" + readRows + controlRow("pilot_upgrade_start") + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow, want: "has rows outside the section \"Control Tools\" for these control tools: pilot_upgrade_start"},
+		{name: "a control tool in a table after the control section", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow + "\n## Limits\n" + controlRow("pilot_task_retry"), want: "has rows outside the section \"Control Tools\" for these control tools: pilot_task_retry"},
+		{name: "the heading as a part of a line", page: "## Tools\n" + readRows + "\nSee " + docsControlHeading + " below.\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow, want: "for these control tools: pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start, pilot_approval_decide"},
+		{name: "a longer heading", page: "## Tools\n" + readRows + "\n" + docsControlHeading + " Of Old\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow, want: "for these control tools: pilot_admission_pause, pilot_admission_resume, pilot_upgrade_start, pilot_approval_decide"},
 		{name: "a read tool in the control table", page: "## Tools\n" + readRows + "\n" + docsControlHeading + "\n" + controlRow("pilot_admission_pause") + controlRow("pilot_admission_resume") + controlRow("pilot_upgrade_start") + decideRow + controlRow("pilot_status"), want: "rows for tools that are not control tools: pilot_status"},
 	}
 	for _, tt := range tests {
@@ -176,8 +186,9 @@ func TestMCPServerControlDocsCheck(t *testing.T) {
 // text for each problem.
 func docsToolProblems(page string) []string {
 	readPart, controlPart := page, ""
-	if i := strings.Index(page, docsControlHeading); i >= 0 {
-		rest := page[i+len(docsControlHeading):]
+	if loc := docsControlHeadingLine.FindStringIndex(page); loc != nil {
+		i := loc[0]
+		rest := page[loc[1]:]
 		end := len(rest)
 		if j := strings.Index(rest, "\n## "); j >= 0 {
 			end = j
@@ -207,6 +218,15 @@ func docsToolProblems(page string) []string {
 	}
 	if len(notControl) > 0 {
 		problems = append(problems, "has in the section \"Control Tools\" rows for tools that are not control tools: "+sortedKeys(notControl))
+	}
+	outside := map[string]bool{}
+	for _, m := range docsToolRow.FindAllStringSubmatch(readPart, -1) {
+		if control[m[1]] {
+			outside[m[1]] = true
+		}
+	}
+	if len(outside) > 0 {
+		problems = append(problems, "has rows outside the section \"Control Tools\" for these control tools: "+sortedKeys(outside))
 	}
 
 	unknown := map[string]bool{}

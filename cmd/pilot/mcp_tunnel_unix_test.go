@@ -440,6 +440,47 @@ func TestMcpTunnelOutputGoesToStderr(t *testing.T) {
 	}
 }
 
+// TestMcpTunnelEnvHasNoToken: the tunnel process starts with an
+// environment that has neither token of pilot mcp, and keeps each other
+// value (GH-7082).
+//
+// mutation pin: pass the full environment to the tunnel command -> the
+// test fails on both token values.
+func TestMcpTunnelEnvHasNoToken(t *testing.T) {
+	const keep = "AWS_PROFILE_PILOT_TEST_GH7082"
+	t.Setenv(mcpControlTokenEnv, "test-control-token-gh7082")
+	t.Setenv(mcpTokenEnv, "test-read-token-gh7082")
+	t.Setenv(keep, "test-profile")
+	errOut := &mcpTestBuffer{}
+	_, stop, err := mcpTunnelStart(t, "env | sed 's/^/env-line /'; "+mcpTunnelHelper("http", "{port}", "0", "0"), 20*time.Second, errOut)
+	if err != nil {
+		t.Fatalf("startMcpTunnel: %v (stderr %q)", err, errOut.String())
+	}
+	stop()
+	out := errOut.String()
+	if !strings.Contains(out, "tunnel: env-line "+keep+"=test-profile\n") {
+		t.Fatalf("stderr = %q, want the line of %s: the tunnel printed no environment", out, keep)
+	}
+	for _, name := range []string{mcpControlTokenEnv, mcpTokenEnv} {
+		if strings.Contains(out, "env-line "+name+"=") {
+			t.Errorf("the tunnel environment has %s", name)
+		}
+	}
+	for _, v := range []string{"test-control-token-gh7082", "test-read-token-gh7082"} {
+		if strings.Contains(out, v) {
+			t.Errorf("the tunnel output holds the token value %q", v)
+		}
+	}
+}
+
+func TestMcpTunnelEnvFilter(t *testing.T) {
+	in := []string{"PATH=/bin", mcpTokenEnv + "=a", mcpControlTokenEnv + "=b", mcpTokenEnv + "_OTHER=c", "AWS_REGION=eu-west-1", "EMPTY="}
+	got := strings.Join(mcpTunnelEnv(in), " ")
+	if want := "PATH=/bin " + mcpTokenEnv + "_OTHER=c AWS_REGION=eu-west-1 EMPTY="; got != want {
+		t.Errorf("mcpTunnelEnv = %q, want %q", got, want)
+	}
+}
+
 // mcpTunnelSession runs pilot mcp through the root command with args and a
 // real MCP client on its stdin and stdout.
 type mcpTunnelSession struct {

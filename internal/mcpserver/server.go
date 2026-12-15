@@ -83,7 +83,7 @@ func New(opts Options) *mcp.Server {
 // idempotent marks itself, never by a default. No tool reaches an open world.
 func (t toolSpec) annotations() *mcp.ToolAnnotations {
 	openWorld := false
-	if !t.control() {
+	if !t.control {
 		return &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &openWorld}
 	}
 	destructive := t.destructive
@@ -138,7 +138,7 @@ func (t toolSpec) handler(c *caller) mcp.ToolHandler {
 		}
 		var body string
 		var err error
-		if t.control() {
+		if t.control {
 			body, err = t.callControl(ctx, c, raw)
 		} else {
 			body, err = t.callRead(ctx, c, raw)
