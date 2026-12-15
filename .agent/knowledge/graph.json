@@ -4047,6 +4047,39 @@
           "authentication",
           "testing"
         ]
+      },
+      "TASK-687": {
+        "path": ".agent/tasks/TASK-687-a-run-that-just-started-keeps-its-real-status.md",
+        "title": "A run that just started keeps its real status \u2014 the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event",
+        "status": "dispatched",
+        "concepts": [
+          "deployment",
+          "api",
+          "testing",
+          "database",
+          "context",
+          "knowledge"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7103"
+        ]
+      },
+      "TASK-688": {
+        "path": ".agent/tasks/TASK-688-control-tools-review-repairs.md",
+        "title": "Control tools, review repairs \u2014 an operator pause holds the self-upgrade, the upgrade call gives a true answer, and the admission tools say what they did",
+        "status": "dispatched",
+        "concepts": [
+          "theory of mind",
+          "knowledge",
+          "workflow",
+          "api",
+          "context",
+          "testing",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7105"
+        ]
       }
     },
     "memories": {
@@ -15875,6 +15908,66 @@
       "from": "TASK-686",
       "to": "testing",
       "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-688",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-688",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-688",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-688",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-688",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-688",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16088,7 +16181,9 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687",
+      "TASK-688"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16560,7 +16655,9 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687",
+      "TASK-688"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16672,7 +16769,8 @@
       "TASK-678",
       "TASK-680",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-687"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16915,7 +17013,9 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687",
+      "TASK-688"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17476,7 +17576,9 @@
       "TASK-680",
       "TASK-681",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-687",
+      "TASK-688"
     ],
     "labels": [
       "mem-100",
@@ -18113,7 +18215,9 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687",
+      "TASK-688"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18285,7 +18389,8 @@
       "TASK-679",
       "TASK-680",
       "TASK-683",
-      "TASK-686"
+      "TASK-686",
+      "TASK-688"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18394,7 +18499,8 @@
       "TASK-662",
       "TASK-678",
       "TASK-683",
-      "TASK-685"
+      "TASK-685",
+      "TASK-688"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -18918,10 +19024,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-14T23:09:18.958947+00:00",
+  "last_updated": "2026-12-15T19:42:33.364935+00:00",
   "stats": {
-    "total_nodes": 900,
-    "total_edges": 1045,
+    "total_nodes": 902,
+    "total_edges": 1057,
     "memory_count": 491
   },
   "metadata": {

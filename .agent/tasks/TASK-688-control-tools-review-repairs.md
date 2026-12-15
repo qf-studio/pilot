@@ -1,0 +1,281 @@
+# TASK-688: Control tools, review repairs — an operator pause holds the self-upgrade, the upgrade call gives a true answer, and the admission tools say what they did
+
+**Status**: 🚀 **P1 DISPATCHED 12-15 19:42Z → [pilot#7105](https://github.com/qf-studio/pilot/issues/7105) (`pilot` + `no-decompose`), with the founder's go ("Hold the upgrade", "Plan and dispatch all"). Held: LEG U1 (the upgrade call) and LEG A1 (the admission tools) until #7105 is merged, because P1 edits the pause warning and the upgrade request code that they edit too; they then go together. Change against the question round: the third ticket does not start together with the first.** Before: 📝 **12-15 19:42Z: planned from the session reviews of PR 7057 and PR 7063 (level high) and two research passes on `origin/main`.**
+**Created**: 2026-12-15
+**Assignee**: Pilot (legs), the session (plan, reviews)
+**Parent**: [TASK-683](TASK-683-mcp-control-tools.md) (MCP control tools) · **Sibling**: [TASK-685](TASK-685-upgrade-state-true-from-daemon-start.md) (upgrade state from the start)
+
+---
+
+## Context
+
+**Problem**:
+The control tools are live on the founder box since 12-15. Two of their pull requests had no session review: PR 7057 (admission pause and resume) and PR 7063 (upgrade start). The reviews of 12-15 found 14 points. Research on `origin/main` (v2.343.1) confirmed 8 as live; later repairs (#7089, TASK-685) already cover the others.
+
+1. **Important.** An operator pause of admission is a set of owners in the memory of the dispatcher. The self-upgrade does not look at it. A paused daemon has no run to wait for, so the upgrade ends with a new process a few minutes after a release, and the new process starts with admission open. A pause that an operator set for an incident ends with no resume call and with no log line.
+2. The upgrade call (`RequestUpgrade` of the upgrade requester in `cmd/pilot/upgrade.go`) reads "busy" from the upgrade phase and from a full channel. Between the receive of the request and the first phase of the upgrader both say "free". A second call in that window is accepted, and a second attempt runs when the first one ends with a failure.
+3. With no result of a version check (a failed check, a Homebrew install) the call answers `no_update`. A client reads that as "up to date".
+4. The MCP tool `pilot_upgrade_start` has the mark idempotent. With point 2 a repeat call can start a second attempt.
+5. The feature matrix names only the admission tools as the tools that change state.
+6. Two pause calls at the same moment can each write the pause warning.
+7. `pilot status` prints no line for an operator pause, and promises a resume time while a second owner still holds.
+8. A resume call with no pause of that owner logs "dispatcher admission resumed" and wakes each worker. One test reads the warning level from the wrong log line.
+
+**Goal**:
+An operator pause stays in force until the operator ends it or the daemon is restarted by hand. The upgrade call tells the caller what the daemon really does. The admission tools and `pilot status` show an operator pause.
+
+---
+
+## Known Pitfalls & Patterns
+
+- **PITFALL** (95%, mem-209): the self-upgrade starts the new binary with the old process and its start state. → P1 treats the upgrade as "a start that the operator did not make" and holds it; it does not try to carry the pause into the new process.
+- **PITFALL** (95%, unwired-config-field-validated-but-dead): a value that a test sets by hand proves nothing about the start code. → each leg has one test through the real constructor or the real handler, not only a unit of the helper.
+- **Session fact (12-15)**: tickets that edit the same place of one file run one after the other. → U1 and A1 wait for P1: all three edit the control handlers or the upgrade request code.
+
+---
+
+## Acceptance Criteria
+
+- [ ] With the operator pause in force, the self-upgrade does not start; it starts after the resume with no new call.
+- [ ] The upgrade call during an operator pause answers 409 with the result `operator_pause`.
+- [ ] A second upgrade call after the daemon took the first request answers `busy` until that attempt ends.
+- [ ] With no version check result the upgrade call does not answer `no_update`.
+- [ ] `pilot status` prints one line for an operator pause.
+- [ ] One pause warning for two pause calls at the same moment; no "resumed" line for a resume with no pause.
+
+---
+
+## Route
+
+### Phase 1: The pause is safe
+- [ ] 1. The self-upgrade waits while an operator pause of admission is in force (LEG P1)
+
+### Phase 2: True answers
+- [ ] 2. The upgrade call starts no second attempt and says when it has no version check result (LEG U1) (needs 1)
+- [ ] 3. The admission tools write one warning, no false resume line, and the status command shows an operator pause (LEG A1) (needs 1)
+
+### Waits for you
+- [ ] Nothing. Safe habit until step 1 is released: after a pause, read the status after each release and pause again when the pause is gone.
+
+---
+
+## Implementation
+
+### Phase 1: LEG P1
+**Goal**: the only automatic start of the daemon respects the operator pause.
+
+**Files**:
+- `cmd/pilot/main.go` - the consumer of upgrade requests
+- `cmd/pilot/upgrade.go` - the helper and the requester
+- `internal/gateway/server.go`, `internal/gateway/control.go` - the new result, the text of the pause warning
+- `internal/mcpserver/tools.go`, `.agent/system/FEATURE-MATRIX.md` - the tool text and the matrix row
+
+### Phase 2: LEG U1 and LEG A1
+**Goal**: no second attempt, true answers, a visible pause.
+
+**Files**:
+- U1: `cmd/pilot/upgrade.go`, `cmd/pilot/main.go`, `internal/gateway/server.go`, `internal/gateway/control.go` (the upgrade handler), `internal/mcpserver/tools.go`, `.agent/system/FEATURE-MATRIX.md`
+- A1: `internal/executor/dispatcher.go`, `internal/gateway/server.go` (the admission interface), `internal/gateway/control.go` (the admission handler), `cmd/pilot/commands.go`, tests
+
+---
+
+## Out of Scope
+
+- A stored pause that survives a crash or a hand restart (the founder chose the hold of the upgrade, 12-15).
+- A fresh version check inside the upgrade call: the call uses the last check, at most 5 minutes old; U1 says so in the tool text.
+- An identity for each caller of a control route.
+
+---
+
+## Technical Decisions
+
+| Decision | Options Considered | Chosen | Reasoning |
+|----------|-------------------|--------|-----------|
+| Repair of the lost pause | hold the self-upgrade; store the pause and apply it at each start; both | **hold the self-upgrade** (founder, 12-15) | About 15 lines and no stored state; a stored pause needs an expiry or a loud status so a forgotten pause does not hold a daemon after a restart. |
+| Answer of the upgrade call during an operator pause | `busy`; a new result | **new result `operator_pause`, status 409** | `busy` says "an upgrade runs"; the caller must learn that a resume is necessary. |
+| Guard against a second attempt | a phase set at the receive; a claim flag that the requester owns | **claim flag** | The phase belongs to the upgrader and has other readers (the status route); a flag set at the send and cleared at each end of the attempt has no window. |
+| Answer with no version check result | `no_update`; `not_supported`; a new result | **new result `no_version_check`, status 503; Homebrew gets `not_supported`, status 501** | "No newer release" and "the daemon does not know" are different facts for an operator. |
+| Order of the legs | all three together; P1 then U1 and A1 together; a full sequence | **P1, then U1 and A1 together** | P1 edits the pause warning and the upgrade request code, which A1 and U1 edit too; U1 and A1 touch different functions. Told to the founder as a change: the question round said that the first and the third ticket start together. |
+
+---
+
+## Verify
+
+```bash
+go build ./...
+go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ ./internal/executor/ -run 'UpgradeRequester|UpgradeHeld|ControlUpgrade|ControlAdmission|MCPServerControl|AdmissionPauseLine|PauseAdmission|ResumeAdmission'
+```
+
+---
+
+## Done
+
+- [ ] P1, U1 and A1 are merged and released.
+- [ ] Box proof for P1 (no spend): pause admission through the MCP tool, wait for one release, the status still lists the owner `operator` and the old version; resume; the daemon upgrades.
+
+---
+
+## Legs
+
+### LEG P1 — repo: qf-studio/pilot — title: fix(upgrade): the self-upgrade waits while an operator pause of admission is in force — the pause no longer ends with the next release, and the upgrade call answers operator_pause
+
+probe: present qf-studio/pilot const[[:space:]]AdmissionPauseOwnerOperator[[:space:]]=
+probe: present qf-studio/pilot const[[:space:]]selfUpgradeAdmissionPauseOwner[[:space:]]=
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*upgradeRequester\)[[:space:]]RequestUpgrade\(
+probe: absent  qf-studio/pilot func[[:space:]]upgradeHeldByOperatorPaus[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-688. The control route POST /api/v1/control/admission/pause sets a pause of admission for the owner `executor.AdmissionPauseOwnerOperator`. The pause is one entry in a map in the memory of the dispatcher (`PauseAdmissionFor` in `internal/executor/dispatcher.go`). The handler writes a Warn line: "the pause stays until a resume call or the next start of the daemon".
+
+The self-upgrade is a loop in `cmd/pilot/main.go` that reads `upgradeRequestCh`. The version checker puts a request there when it sees a newer release; the control route POST /api/v1/control/upgrade does the same through `RequestUpgrade` in `cmd/pilot/upgrade.go`. The loop checks only that an update exists. Then it pauses admission for its own owner (`selfUpgradeAdmissionPauseOwner`), waits for the active runs, installs the release and replaces the process. The new process starts with an empty map of pause owners.
+
+So a daemon that an operator paused upgrades itself at the next release: no run is active, the wait ends at once, and the new process admits tickets. No resume call was made and no line says that the pause ended.
+
+## Scope
+
+1. `cmd/pilot/upgrade.go`: one helper `upgradeHeldByOperatorPause(owners []string) bool`. It is true when the list has `executor.AdmissionPauseOwnerOperator`.
+2. `cmd/pilot/main.go`, the loop that reads `upgradeRequestCh`: after the check "no update available" and before `upgrade.NewHotUpgrader`, read the owners from the admission status of the dispatcher. When the helper is true: write one Warn line "self-upgrade waits: an operator pause of admission is in force" with the version that waits, show the same text with `upgradeNotifyLog`, and go to the next request. Do not pause admission for the upgrade owner, do not build the upgrader. A nil dispatcher means "not held".
+3. The upgrade must start after the resume with no new call. Read `internal/upgrade/checker.go` and say in the pull request whether the checker calls its update callback at each check while an update exists. When it does, nothing more is necessary. When it calls it only one time for one version, the loop puts the request back itself: one timer in the same select of the loop, 60 seconds, that sends to the channel without a block; write a test for it.
+4. `internal/gateway/server.go`: a new value of the type `UpgradeRequestResult`: `UpgradeRequestOperatorPause` with the text "operator_pause". `internal/gateway/control.go`, the handler of the upgrade route: this result gets status 409, the same body shape as the other results, and the audit word "operator_pause".
+5. `cmd/pilot/upgrade.go`, the upgrade requester: a new field that returns the pause owners (a function, nil in a test that does not need it). `RequestUpgrade` answers the new result when the helper is true. Check this after the "no update" check and before the busy check, and send nothing to the channel. Set the field at the place in `cmd/pilot/main.go` that builds the requester.
+6. `internal/gateway/control.go`, the Warn line of the pause handler: new text "admission paused by the operator: the pause stays until a resume call, a crash or a hand restart of the daemon; the self-upgrade waits while it is in force". Change no other part of the admission handler.
+7. `internal/mcpserver/tools.go`: the description of `pilot_admission_pause` says that the self-upgrade waits during the pause; the description of `pilot_upgrade_start` names the answer operator_pause. `.agent/system/FEATURE-MATRIX.md`: the sentence of the control row about the pause ("the pause stays until a resume call or the next start of the daemon") gets the new rule. `docs/content/features/mcp-server.mdx`: the same rule in one sentence, when the page names the pause.
+8. Tests, table-driven:
+   - `cmd/pilot/upgrade_request_test.go`: `TestUpgradeHeldByOperatorPause` (no owners, only the upgrade owner, the operator owner, both). In `TestUpgradeRequester`: with the operator owner and an update, the result is operator_pause and the channel stays empty; with no update the result stays no_update.
+   - `internal/gateway/control_upgrade_test.go`, `TestControlUpgradeResults`: one row for the new result: status 409, the body, one audit line with "operator_pause".
+   - `internal/mcpserver/control_test.go`, `TestMCPServerControlUpgrade`: the tool gives the body of the 409 answer to the caller.
+   - One test of the loop decision: extract the decision of point 2 so a test can call it with a fake owners source and assert "held" and "not held"; the test must fail when the check is removed from the loop code path that the daemon runs.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ -run 'UpgradeRequester|UpgradeHeld|ControlUpgrade|MCPServerControlUpgrade|ControlAdmission'` passes; paste the output into the PR body.
+- [ ] Remove the operator check from the loop decision -> its test fails
+- [ ] Answer busy for the operator pause in RequestUpgrade -> the case of TestUpgradeRequester fails
+- [ ] Map the new result to status 202 -> the row of TestControlUpgradeResults fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A stored pause that survives a crash or a hand restart. The guard against a second upgrade attempt, the answer with no version check result and the idempotent mark of the upgrade tool (a later issue of TASK-688). The race of two pause calls, the resume log line and the status command (a later issue of TASK-688). A pause owner that is not the operator: the usage limit, the billing pause and the breaker do not hold the upgrade.
+
+## Refs
+
+- Navigator TASK-688 in this repo
+- Navigator TASK-683 (the control tools); PR 7057 and PR 7063 (the changes that this issue completes)
+
+### LEG U1 — repo: qf-studio/pilot — title: fix(upgrade): the upgrade call starts no second attempt and says when the daemon has no version check result — a claim flag, the answers no_version_check and not_supported, and the tool is not marked idempotent
+
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*upgradeRequester\)[[:space:]]RequestUpgrade\(
+probe: present qf-studio/pilot func[[:space:]]upgradeHeldByOperatorPause\(
+probe: absent  qf-studio/pilot UpgradeRequestNoVersionChec[k][[:space:]]+UpgradeRequestResult
+
+Depends on: #{{P1}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{P1}} merged first: that issue edits the same function and the same handler.
+
+Navigator TASK-688. `RequestUpgrade` of the upgrade requester in `cmd/pilot/upgrade.go` decides the answer of the control route POST /api/v1/control/upgrade. It answers busy when the phase of the upgrade state holder is not idle, or when the request channel (one slot) is full. The loop in `cmd/pilot/main.go` takes the request from the channel, then builds the upgrader, pauses admission and reads the active runs before the first phase that is not idle. In that window the channel is empty and the phase is idle, so a second call is accepted. Its request waits in the channel. When the first attempt ends with a failure, the phase goes back to idle and the loop starts a second attempt: a second pause of admission, a second download, a second failure alert.
+
+With no result of a version check (`LatestInfo` returns nil), the function answers `no_update`. That occurs before the first check, after each failed check (the checker keeps nil and logs at Debug), and for a Homebrew install, where the checker skips the check (`internal/upgrade/checker.go`).
+
+The MCP tool `pilot_upgrade_start` in `internal/mcpserver/tools.go` has the mark idempotent set to true. The mark is an annotation for the client and it selects the error text of a call with no answer.
+
+## Scope
+
+1. `cmd/pilot/upgrade.go`: the upgrade requester gets a claim flag (`atomic.Bool`). `RequestUpgrade` answers busy when the flag is set. It sets the flag only when the send to the channel succeeds. One method, `Release`, clears it.
+2. `cmd/pilot/main.go`, the loop that reads `upgradeRequestCh`: clear the claim on each way out of one pass of the loop: no update, held by the operator pause, an error of `NewHotUpgrader`, a failed attempt, and the end of an attempt that did not replace the process. Use one `defer` in a function that holds one pass, so a new way out cannot miss it. A request that the version checker or the dashboard puts into the channel has no claim; the loop clears the flag for it too, with no error.
+3. `internal/gateway/server.go`: two new values of `UpgradeRequestResult`: `UpgradeRequestNoVersionCheck` ("no_version_check") and `UpgradeRequestNotSupported` ("not_supported"). `internal/gateway/control.go`, the upgrade handler: no_version_check gets status 503; not_supported gets status 501 with the same body as the 501 of a daemon with no upgrade source. Each has its audit word.
+4. `RequestUpgrade`: nil info answers no_version_check, not no_update. A Homebrew install answers not_supported: the requester gets a function field for it that the start code sets from `IsHomebrew` of the version checker (nil means false). `no_update` stays for a check that ran and sees no newer release.
+5. `internal/mcpserver/tools.go`, the entry `pilot_upgrade_start`: idempotent false; the field `stateTool` set to "pilot_status"; the description names each answer (accepted, busy, no_update, no_version_check, operator_pause, not supported) and says that the decision uses the last version check, at most 5 minutes old.
+6. `.agent/system/FEATURE-MATRIX.md`, the row of the MCP server: the sentence "The instructions text names the admission tools as the ones that change state only with a control token" becomes true for each control tool; the marks of `pilot_upgrade_start` in that row follow point 5. `docs/content/features/mcp-server.mdx`: the answers of the upgrade tool.
+7. Tests, table-driven:
+   - `cmd/pilot/upgrade_request_test.go`, `TestUpgradeRequester`: "accepted, then the channel is read, the phase is idle: the second call is busy"; "after Release the next call is accepted"; "a failed send (full channel) does not set the claim". `TestUpgradeRequesterBeforeChecker`: the expected result is no_version_check. One case for Homebrew: not_supported, nothing in the channel.
+   - `internal/gateway/control_upgrade_test.go`, `TestControlUpgradeResults`: rows for 503 no_version_check and 501 not_supported with one audit line each.
+   - `internal/mcpserver/control_test.go`: the tool list gives `pilot_upgrade_start` the idempotent hint false; a call with no answer gets the error text that names `pilot_status`.
+   - One test of the loop pass: a pass that ends at "no update" clears a set claim.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ -run 'UpgradeRequester|UpgradeHeld|ControlUpgrade|MCPServerControl'` passes; paste the output into the PR body.
+- [ ] Decide busy from the phase and the channel only -> the case "the second call is busy" fails
+- [ ] Do not clear the claim at the "no update" way out -> the test of the loop pass fails
+- [ ] Answer no_update for nil info -> TestUpgradeRequesterBeforeChecker fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A fresh version check inside the call. The hold of the upgrade during an operator pause (#{{P1}}). The admission handlers. The phase names of the upgrade state and the status route.
+
+## Refs
+
+- Navigator TASK-688 in this repo
+- PR 7063 (the change that this issue completes)
+
+### LEG A1 — repo: qf-studio/pilot — title: fix(gateway): the admission tools say what they did — one pause warning for calls at the same moment, no resume line when nothing was paused, and pilot status shows an operator pause
+
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]ResumeAdmissionFor\(owner[[:space:]]string\)[[:space:]]\{
+probe: present qf-studio/pilot func[[:space:]]admissionPauseLine\(
+probe: present qf-studio/pilot func[[:space:]]upgradeHeldByOperatorPause\(
+
+Depends on: #{{P1}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{P1}} merged first: that issue edits the Warn line of the same handler.
+
+Navigator TASK-688. Four small faults of the admission control tools, all confirmed on main:
+
+- The handler of the admission routes in `internal/gateway/control.go` reads the pause owners, calls `PauseAdmissionFor`, and then decides to write the Warn line of a new operator pause. No lock covers the three steps, so two pause calls at the same moment each write the line.
+- `ResumeAdmissionFor` in `internal/executor/dispatcher.go` deletes the owner from the map with no check. When no owner is left it logs "dispatcher admission resumed" and signals each project worker, also when the owner held no pause.
+- `admissionPauseLine` in `cmd/pilot/commands.go` returns an empty text unless the status has a resume time and the usage limit owner. An operator pause prints nothing in `pilot status`. With the usage limit owner and the operator owner together it prints "resumes at", which is false while the operator owner holds.
+- `TestControlAdmissionAuditLine` in `internal/gateway/control_admission_test.go` looks for the text level=WARN in the whole captured log, not on the line of the pause text.
+
+## Scope
+
+1. `internal/executor/dispatcher.go`: `PauseAdmissionFor` returns a bool: true when the owner was not in the map before this call. `ResumeAdmissionFor` returns a bool: true when the owner was in the map. In `ResumeAdmissionFor`, when the owner was not in the map: no log line and no signal to the workers. Each caller that does not need the value ignores it; change no other behaviour of a caller.
+2. `internal/gateway/server.go`: the interface `AdmissionControlSource` gets the two return values. Update each fake of the interface in the tests.
+3. `internal/gateway/control.go`, the admission handler: write the Warn line of a new operator pause only when `PauseAdmissionFor` returns true. Remove the read of the owners before the call. Do not change the text of the line.
+4. `cmd/pilot/commands.go`, `admissionPauseLine`: one line for each case. Only the operator owner: "admission paused: operator, until a resume call". Only the usage limit owner with a resume time: the line of today. The usage limit owner and one more owner: "admission paused: usage limit (window ends at TIME) and OWNERS; a resume call is necessary", with no promise "resumes at". Each other owner set that is not empty: "admission paused: OWNERS". Not paused: an empty text.
+5. Tests, table-driven:
+   - `internal/executor/dispatcher_test.go`: `TestDispatcher_AdmissionOwnerReturnValues`: pause new (true), pause again (false), resume held (true), resume not held (false, and no worker signal: assert with the signal channel or the log capture that the test file already uses).
+   - `internal/gateway/control_admission_test.go`: `TestControlAdmissionOneWarnForParallelPause`: 20 pause calls in parallel give exactly one Warn line with the pause text. In `TestControlAdmissionAuditLine`: assert level=WARN on the line that holds the pause text, in the lines that the step added.
+   - `cmd/pilot/status_admission_test.go`, `TestAdmissionPauseLine`: one row for each case of point 4.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ ./internal/gateway/ ./cmd/pilot/ -run 'AdmissionOwnerReturnValues|PauseAdmission|ControlAdmission|AdmissionPauseLine'` passes; paste the output into the PR body.
+- [ ] Decide the Warn line from a read before the pause call -> TestControlAdmissionOneWarnForParallelPause fails
+- [ ] Log the resume line with no check of the owner -> the case "resume not held" fails
+- [ ] Return an empty text for the operator owner -> its row of TestAdmissionPauseLine fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A stored pause. The text of the Warn line and the hold of the upgrade (#{{P1}}). The upgrade route and its tool. A change of the JSON of the status route. The other callers of the pause functions (the usage limit, the billing pause, the breaker, the upgrade).
+
+## Refs
+
+- Navigator TASK-688 in this repo
+- PR 7057 (the change that this issue completes)
+
+---
+
+## Refs
+
+- Session reviews of PR 7057 and PR 7063 (12-15, level high) and two research passes on `origin/main` (12-15)
+- [TASK-683](TASK-683-mcp-control-tools.md), [TASK-685](TASK-685-upgrade-state-true-from-daemon-start.md)
+
+---
+
+**Last Updated**: 2026-12-15
+
+## Refs
+
+- P1 → https://github.com/qf-studio/pilot/issues/7105
