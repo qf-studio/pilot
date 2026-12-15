@@ -33,6 +33,15 @@ const taskRetryTimeout = 10 * time.Second
 // trigger label because the time ended between the two calls.
 const taskRetryTriggerAddTimeout = 3 * time.Second
 
+// taskRetryInProgressLabel is the refusal of an issue with
+// pilot-in-progress whose last execution row is not queued or running
+// (GH-7087). A pickup that was dropped can leave the label on the issue with
+// no run that owns it; the refusal names the label and the step by hand, so
+// the caller is not left with a bare "in progress" that never clears.
+const taskRetryInProgressLabel = gateway.TaskRetryInProgress +
+	": the issue has the label " + github.LabelInProgress + " but no run of the task is queued or running;" +
+	" a dropped pickup can leave this label behind: when no run owns it, remove it by hand, then retry"
+
 // retryLabelChange is one label change of a retry gesture.
 type retryLabelChange struct {
 	add   bool
@@ -198,8 +207,19 @@ func (c terminalCompletionChecker) applyRetryGesture(ctx context.Context, taskID
 	// The dispatcher stalls a task at the hard cap (beginWithGenerationRetry);
 	// a failed row there was not stalled yet, and a retry must not give it
 	// one more run.
-	if exec.Status == "failed" && repickBackoff.consecutiveDropCount(backoffKey) >= executor.DispatcherRepickHardCap {
-		return gateway.TaskRetryBudgetUsedUp, nil, nil
+	//
+	// The count is read from the store of the checker, also when the tracker
+	// has no persister yet (GH-7087: it is wired by the first handled issue),
+	// and a failed read stops the retry before any GitHub call.
+	backoffStore := storeRepickBackoffPersister{store: c.store}
+	if exec.Status == "failed" {
+		drops, err := repickBackoff.consecutiveDropCount(backoffKey, backoffStore)
+		if err != nil {
+			return "", nil, fmt.Errorf("reading the repick count of %s: %w: %w", taskID, gateway.ErrTaskRetryStore, err)
+		}
+		if drops >= executor.DispatcherRepickHardCap {
+			return gateway.TaskRetryBudgetUsedUp, nil, nil
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, taskRetryTimeout)
@@ -213,9 +233,11 @@ func (c terminalCompletionChecker) applyRetryGesture(ctx context.Context, taskID
 		return gateway.TaskRetryIssueClosed, nil, nil
 	}
 	// pilot-in-progress stops the candidate filter of the poller. A run may
-	// own it, so the retry does not remove it (GH-7072).
+	// own it, so the retry does not remove it (GH-7072). The last row is not
+	// queued or running here, so the label may be left from a dropped
+	// pickup: the refusal says so (GH-7087).
 	if github.HasLabel(issue, github.LabelInProgress) {
-		return gateway.TaskRetryInProgress, nil, nil
+		return taskRetryInProgressLabel, nil, nil
 	}
 	openPR, err := c.ghClient.FindOpenPRByBranch(ctx, c.repoOwner, c.repoName, "pilot/"+taskID)
 	if err != nil {
@@ -262,7 +284,7 @@ func (c terminalCompletionChecker) applyRetryGesture(ctx context.Context, taskID
 	// no execution row and no claim. The re-arm probe then runs at its next
 	// tick instead of after the wait, and calls recordSuccess itself once
 	// its evidence check passed.
-	repickBackoff.openWait(backoffKey)
+	repickBackoff.openWait(backoffKey, backoffStore)
 	logging.WithComponent("dispatch").Info("GH-7061: retry gesture applied",
 		slog.String("task_id", taskID), slog.String("status", exec.Status),
 		slog.String("changes", strings.Join(changes, ", ")))

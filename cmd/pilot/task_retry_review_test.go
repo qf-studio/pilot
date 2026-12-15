@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -366,30 +368,6 @@ func TestRetryGestureRemovesEveryHoldLabel(t *testing.T) {
 	}
 }
 
-// storeRepickPersister is the repickBackoffPersister of the dispatcher on a
-// real store, for a test that reads the stored row.
-type storeRepickPersister struct{ store *memory.Store }
-
-func (p storeRepickPersister) RepickBackoffState(key string) (int, time.Time, bool, error) {
-	return p.store.GetRepickBackoff(key)
-}
-
-func (p storeRepickPersister) SetRepickBackoffState(key string, drops int, next time.Time) error {
-	return p.store.SetRepickBackoff(key, drops, next)
-}
-
-func (p storeRepickPersister) ClearRepickBackoffState(key string) error {
-	return p.store.ClearRepickBackoff(key)
-}
-
-func (p storeRepickPersister) ClaimLostDropCount(key string) (int, bool, error) {
-	return p.store.GetClaimLostDropCount(key)
-}
-
-func (p storeRepickPersister) SetClaimLostBackoff(key string, drops int, next time.Time) error {
-	return p.store.SetClaimLostBackoff(key, drops, next)
-}
-
 // useStoreRepickPersister wires store as the persister of the process-wide
 // repick wait for the test.
 func useStoreRepickPersister(t *testing.T, store *memory.Store) {
@@ -397,7 +375,7 @@ func useStoreRepickPersister(t *testing.T, store *memory.Store) {
 	repickBackoff.mu.Lock()
 	prev := repickBackoff.persist
 	repickBackoff.mu.Unlock()
-	repickBackoff.setPersister(storeRepickPersister{store: store})
+	repickBackoff.setPersister(storeRepickBackoffPersister{store: store})
 	t.Cleanup(func() { repickBackoff.setPersister(prev) })
 }
 
@@ -484,7 +462,9 @@ func TestRetryGestureTimeLimit(t *testing.T) {
 		// Wait for the calls that the server still holds. With this delay the
 		// pair of the trigger label does not start (the reads use the limit),
 		// so the check below is the invariant "never removed and not added";
-		// the late add itself is proved by the next subtest.
+		// the add after the removal and the add past the limit, through the
+		// route, are proved by TestRetryGestureRouteAddAfterRemoval and
+		// TestRetryGestureRouteAddPastTheLimit (GH-7087).
 		time.Sleep(5 * time.Second)
 		if _, served := fake.snapshot(); slices.Contains(served, "remove pilot") && !slices.Contains(served, "add pilot") {
 			t.Errorf("GitHub got %v: the trigger label was removed and not added", served)
@@ -562,5 +542,241 @@ func TestRetryGestureLabelGoneMeanwhile(t *testing.T) {
 	want := []string{"remove " + labelPilotNeedsHumanSDK, "remove pilot", "add pilot"}
 	if strings.Join(changes, "|") != strings.Join(want, "|") {
 		t.Errorf("changes = %v, want %v", changes, want)
+	}
+}
+
+// The tests of the post-merge review points of the ticket retry (GH-7087).
+
+// featureMatrixRow returns the row of .agent/system/FEATURE-MATRIX.md whose
+// first cell is name.
+func featureMatrixRow(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", ".agent", "system", "FEATURE-MATRIX.md"))
+	if err != nil {
+		t.Fatalf("read FEATURE-MATRIX.md: %v", err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "| "+name+" |") {
+			return line
+		}
+	}
+	t.Fatalf("FEATURE-MATRIX.md has no row %q", name)
+	return ""
+}
+
+// mutation pin: the retry row of FEATURE-MATRIX.md keeps the GH-7061 sentences that GH-7072 made wrong -> this test fails
+func TestFeatureMatrixRetryRowMatchesTheCode(t *testing.T) {
+	row := featureMatrixRow(t, "Control routes (base)")
+	for _, stale := range []string{
+		"optional body `{project}` with the rule of GET `/api/v1/tasks/{taskId}`: a daemon scoped to one project uses its own path",
+		"a task id without `GH-` → 400 `retry covers GitHub tickets only`)",
+		"needs_human — remove `pilot-needs-human`, then relabel the trigger",
+		"failed — remove `pilot-failed`, `pilot-blocked`, `pilot-needs-clarification`",
+	} {
+		if strings.Contains(row, stale) {
+			t.Errorf("the retry row still says %q", stale)
+		}
+	}
+	for _, want := range []string{
+		"a body project decides the project, also on a daemon scoped to one project",
+		"`retry covers GitHub tickets only (GH- and a number)`",
+		"each gesture first removes each hold label on the issue",
+		"in progress: ...",
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the retry row does not say %q", want)
+		}
+	}
+}
+
+// mutation pin: the MCP row of FEATURE-MATRIX.md maps every 404 to the text of absent control routes -> this test fails
+func TestFeatureMatrixMCPRowRouteNotFound(t *testing.T) {
+	row := featureMatrixRow(t, "MCP server (read tools + control tools)")
+	if strings.Contains(row, "404 → `the daemon has no control routes (...)`, 409") {
+		t.Error("the MCP row still maps every 404 to the text of absent control routes")
+	}
+	for _, want := range []string{"routeNotFound", "`daemon answered 404: BODY`", "`unknown approval request`"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the MCP row does not say %q", want)
+		}
+	}
+}
+
+// mutation pin: the 4-second route test never reaches the trigger pair, so nothing shows the add sent after the removal -> this test fails
+//
+// TestRetryGestureRouteAddAfterRemoval: through the route, with a removal
+// that GitHub answers after 4 seconds and fast reads, the trigger pair runs:
+// the removal reaches GitHub first, then the add, and the trigger label is
+// on the issue at the end.
+func TestRetryGestureRouteAddAfterRemoval(t *testing.T) {
+	const projectPath = "/project-retry-route-pair"
+	checker, fake, _ := setupRetry(t, 970871, projectPath, retryCase{status: "canceled", labels: []string{"pilot"}})
+	fake.delay = func(r *http.Request) time.Duration {
+		if r.Method == http.MethodDelete {
+			return 4 * time.Second
+		}
+		return 0
+	}
+	reg := newTaskRetryRegistry()
+	reg.add(projectPath, checker)
+
+	code, ans := retryOverHTTP(t, newRetryGateway(t, reg, ""), "GH-970871", "")
+	if code != http.StatusAccepted || ans.Result != string(gateway.TaskRetryApplied) {
+		t.Fatalf("retry = %d %+v, want 202 gesture applied", code, ans)
+	}
+	if strings.Join(ans.Changes, "|") != "remove pilot|add pilot" {
+		t.Errorf("changes = %v, want the removal and then the add", ans.Changes)
+	}
+	labels, served := fake.snapshot()
+	if strings.Join(served, "|") != "remove pilot|add pilot" {
+		t.Errorf("GitHub got %v, want the removal and then the add", served)
+	}
+	if !slices.Contains(labels, "pilot") {
+		t.Errorf("labels = %v, want the trigger label on the issue", labels)
+	}
+}
+
+// mutation pin: the add of the trigger label after its removal runs under the limit of the gesture -> this test fails
+//
+// TestRetryGestureRouteAddPastTheLimit: through the route and its own time
+// limit (taskRetryTimeout, no test context), a removal that GitHub answers
+// just before the limit is followed by the add, which ends after the limit;
+// the answer is 202 with both changes.
+func TestRetryGestureRouteAddPastTheLimit(t *testing.T) {
+	const projectPath = "/project-retry-route-late-add"
+	checker, fake, _ := setupRetry(t, 970872, projectPath, retryCase{status: "canceled", labels: []string{"pilot"}})
+	removeDelay := taskRetryTimeout - 1500*time.Millisecond
+	fake.delay = func(r *http.Request) time.Duration {
+		switch r.Method {
+		case http.MethodDelete:
+			return removeDelay
+		case http.MethodPost:
+			return 2 * time.Second
+		}
+		return 0
+	}
+	reg := newTaskRetryRegistry()
+	reg.add(projectPath, checker)
+
+	start := time.Now()
+	code, ans := retryOverHTTP(t, newRetryGateway(t, reg, ""), "GH-970872", "")
+	elapsed := time.Since(start)
+	if code != http.StatusAccepted || ans.Result != string(gateway.TaskRetryApplied) {
+		t.Fatalf("retry = %d %+v, want 202 gesture applied", code, ans)
+	}
+	if strings.Join(ans.Changes, "|") != "remove pilot|add pilot" {
+		t.Errorf("changes = %v, want the removal and then the add", ans.Changes)
+	}
+	if elapsed < taskRetryTimeout {
+		t.Errorf("the gesture took %s; the test wants the add to end after the limit of %s", elapsed, taskRetryTimeout)
+	}
+	if labels, _ := fake.snapshot(); !slices.Contains(labels, "pilot") {
+		t.Errorf("labels = %v, want the trigger label on the issue", labels)
+	}
+}
+
+// mutation pin: the pilot-in-progress refusal gives the bare "in progress" with no hint that the label may be stale -> this test fails
+func TestRetryGestureInProgressLabelHint(t *testing.T) {
+	const projectPath = "/project-retry-inprogress-hint"
+	checker, fake, _ := setupRetry(t, 970873, projectPath, retryCase{status: "failed", labels: []string{"pilot", github.LabelFailed, github.LabelInProgress}})
+	reg := newTaskRetryRegistry()
+	reg.add(projectPath, checker)
+
+	code, ans := retryOverHTTP(t, newRetryGateway(t, reg, ""), "GH-970873", "")
+	if code != http.StatusConflict || !strings.HasPrefix(ans.Result, string(gateway.TaskRetryInProgress)+": ") {
+		t.Fatalf("retry = %d %+v, want 409 with an in progress hint", code, ans)
+	}
+	for _, want := range []string{github.LabelInProgress, "dropped pickup", "remove it by hand"} {
+		if !strings.Contains(ans.Result, want) {
+			t.Errorf("result %q does not name %q", ans.Result, want)
+		}
+	}
+	if _, served := fake.snapshot(); len(served) != 0 {
+		t.Errorf("GitHub got label changes %v, want none", served)
+	}
+
+	// A queued row keeps the bare word: a run owns the task.
+	queued, _, _ := setupRetry(t, 970874, projectPath, retryCase{status: "queued", labels: []string{"pilot", github.LabelInProgress}})
+	if result, _, err := queued.applyRetryGesture(context.Background(), "GH-970874", projectPath); err != nil || result != gateway.TaskRetryInProgress {
+		t.Errorf("queued row: applyRetryGesture = %q, %v; want the bare in progress", result, err)
+	}
+}
+
+// useNoRepickPersister unwires the persister of the process-wide repick
+// wait for the test, as after a daemon start before the first handled issue.
+func useNoRepickPersister(t *testing.T) {
+	t.Helper()
+	repickBackoff.mu.Lock()
+	prev := repickBackoff.persist
+	repickBackoff.mu.Unlock()
+	repickBackoff.setPersister(nil)
+	t.Cleanup(func() { repickBackoff.setPersister(prev) })
+}
+
+// mutation pin: the hard-cap check reads only the in-memory count when no persister is wired (a retry right after a daemon start) -> this test fails
+func TestRetryGestureHardCapAfterRestart(t *testing.T) {
+	t.Run("a failed row at the stored hard cap", func(t *testing.T) {
+		const projectPath = "/project-retry-cap-restart"
+		checker, fake, key := setupRetry(t, 970875, projectPath, retryCase{status: "failed", labels: []string{"pilot", github.LabelFailed}})
+		useNoRepickPersister(t)
+		next := time.Now().Add(time.Hour)
+		if err := checker.store.SetRepickBackoff(key, executor.DispatcherRepickHardCap, next); err != nil {
+			t.Fatalf("SetRepickBackoff: %v", err)
+		}
+		reg := newTaskRetryRegistry()
+		reg.add(projectPath, checker)
+
+		code, ans := retryOverHTTP(t, newRetryGateway(t, reg, ""), "GH-970875", "")
+		if code != http.StatusConflict || ans.Result != string(gateway.TaskRetryBudgetUsedUp) || len(ans.Changes) != 0 {
+			t.Fatalf("retry = %d %+v, want 409 retry budget used up with no change", code, ans)
+		}
+		if fake.callCount() != 0 {
+			t.Errorf("GitHub got %d call(s), want none", fake.callCount())
+		}
+		if drops, stored, found, err := checker.store.GetRepickBackoff(key); err != nil || !found || drops != executor.DispatcherRepickHardCap || stored.Before(time.Now()) {
+			t.Errorf("stored row: drops %d next %v found %v err %v; want the cap and the wait unchanged", drops, stored, found, err)
+		}
+	})
+
+	t.Run("the stored wait opens", func(t *testing.T) {
+		const projectPath = "/project-retry-wait-restart"
+		checker, _, key := setupRetry(t, 970876, projectPath, retryCase{status: "canceled", labels: []string{"pilot"}})
+		useNoRepickPersister(t)
+		if err := checker.store.SetRepickBackoff(key, 2, time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("SetRepickBackoff: %v", err)
+		}
+		result, changes, err := checker.applyRetryGesture(context.Background(), "GH-970876", projectPath)
+		if err != nil || result != gateway.TaskRetryApplied {
+			t.Fatalf("applyRetryGesture = %q, %v, %v; want gesture applied", result, changes, err)
+		}
+		drops, next, found, err := checker.store.GetRepickBackoff(key)
+		if err != nil || !found || drops != 2 || next.After(time.Now()) {
+			t.Errorf("stored row: drops %d next %v found %v err %v; want 2 drops and no wait", drops, next, found, err)
+		}
+	})
+}
+
+// mutation pin: a failed store read of the repick count is logged and ignored and the GitHub calls go ahead -> this test fails
+func TestRetryGestureRepickCountReadFails(t *testing.T) {
+	const projectPath = "/project-retry-count-fails"
+	checker, fake, _ := setupRetry(t, 970877, projectPath, retryCase{status: "failed", labels: []string{"pilot", github.LabelFailed}})
+	// The execution row reads; the read of the repick count fails.
+	if _, err := checker.store.DB().Exec(`DROP TABLE repick_backoff`); err != nil {
+		t.Fatalf("drop repick_backoff: %v", err)
+	}
+
+	result, changes, err := checker.applyRetryGesture(context.Background(), "GH-970877", projectPath)
+	if !errors.Is(err, gateway.ErrTaskRetryStore) || len(changes) != 0 {
+		t.Fatalf("applyRetryGesture = %q, %v, %v; want an ErrTaskRetryStore error with no change", result, changes, err)
+	}
+
+	reg := newTaskRetryRegistry()
+	reg.add(projectPath, checker)
+	code, ans := retryOverHTTP(t, newRetryGateway(t, reg, ""), "GH-970877", "")
+	if code != http.StatusInternalServerError || ans.Error != "the execution store did not answer; no label was changed" || len(ans.Changes) != 0 {
+		t.Errorf("retry = %d %+v, want 500 with the store text and no change", code, ans)
+	}
+	if fake.callCount() != 0 {
+		t.Errorf("GitHub got %d call(s), want none", fake.callCount())
 	}
 }

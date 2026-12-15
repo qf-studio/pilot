@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/logging"
+	"github.com/qf-studio/pilot/internal/memory"
 )
 
 // GH-4376: the poller's label-removed retry heuristic (external studio-sdk
@@ -307,8 +309,11 @@ func (t *repickBackoffTracker) recordSuccess(key string) {
 //
 // The persisted row is read again before the write: the dispatcher writes
 // consecutive_drops to the store itself (beginWithGenerationRetry), so the
-// in-memory count can be older than the row.
-func (t *repickBackoffTracker) openWait(key string) {
+// in-memory count can be older than the row. source, when not nil, is the
+// store of the row, used in place of the wired persister (GH-7087): the
+// persister is set by the first handled issue, and a retry right after a
+// daemon start must still clear the stored next_allowed_at.
+func (t *repickBackoffTracker) openWait(key string, source repickBackoffPersister) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.entries[key]
@@ -319,10 +324,11 @@ func (t *repickBackoffTracker) openWait(key string) {
 		e.nextAllowedAt = time.Time{}
 		e.gateLogged = false
 	}
-	if t.persist == nil {
+	persist := t.persisterLocked(source)
+	if persist == nil {
 		return
 	}
-	drops, _, found, err := t.persist.RepickBackoffState(key)
+	drops, _, found, err := persist.RepickBackoffState(key)
 	if err != nil {
 		logging.WithComponent("dispatch").Warn("failed to read persisted repick backoff state",
 			slog.String("key", key), slog.Any("error", err))
@@ -334,35 +340,73 @@ func (t *repickBackoffTracker) openWait(key string) {
 	if e != nil {
 		e.consecutiveDrops = drops
 	}
-	if err := t.persist.SetRepickBackoffState(key, drops, time.Time{}); err != nil {
+	if err := persist.SetRepickBackoffState(key, drops, time.Time{}); err != nil {
 		logging.WithComponent("dispatch").Warn("failed to open persisted repick backoff state",
 			slog.String("key", key), slog.Any("error", err))
 	}
 }
 
 // consecutiveDropCount returns the count of consecutive drops of key, the
-// counter that dispatcherRepickHardCap gates on: the persisted value when a
-// persister is wired (the dispatcher writes it too), else the in-memory one.
-func (t *repickBackoffTracker) consecutiveDropCount(key string) int {
+// counter that dispatcherRepickHardCap gates on: the larger of the
+// in-memory count and the persisted one (the dispatcher writes it too).
+// The persisted count is read through source when it is not nil, else
+// through the wired persister (GH-7087: the persister is set by the first
+// handled issue, so right after a daemon start only source sees the stored
+// count). A failed read is returned, not ignored: the retry route must not
+// change labels on a count that it could not read.
+func (t *repickBackoffTracker) consecutiveDropCount(key string, source repickBackoffPersister) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	count := 0
 	if e, ok := t.entries[key]; ok {
 		count = e.consecutiveDrops
 	}
-	if t.persist == nil {
-		return count
+	persist := t.persisterLocked(source)
+	if persist == nil {
+		return count, nil
 	}
-	drops, _, found, err := t.persist.RepickBackoffState(key)
+	drops, _, found, err := persist.RepickBackoffState(key)
 	if err != nil {
-		logging.WithComponent("dispatch").Warn("failed to read persisted repick backoff state",
-			slog.String("key", key), slog.Any("error", err))
-		return count
+		return count, fmt.Errorf("reading the repick backoff state of %s: %w", key, err)
 	}
 	if found && drops > count {
 		count = drops
 	}
-	return count
+	return count, nil
+}
+
+// persisterLocked returns source when it is not nil, else the wired
+// persister. Must be called with t.mu held.
+func (t *repickBackoffTracker) persisterLocked(source repickBackoffPersister) repickBackoffPersister {
+	if source != nil {
+		return source
+	}
+	return t.persist
+}
+
+// storeRepickBackoffPersister is the repickBackoffPersister of a store
+// (GH-7087): the same repick_backoff table that *executor.Dispatcher proxies
+// to, for a caller that has the store but no dispatcher.
+type storeRepickBackoffPersister struct{ store *memory.Store }
+
+func (p storeRepickBackoffPersister) RepickBackoffState(key string) (int, time.Time, bool, error) {
+	return p.store.GetRepickBackoff(key)
+}
+
+func (p storeRepickBackoffPersister) SetRepickBackoffState(key string, drops int, next time.Time) error {
+	return p.store.SetRepickBackoff(key, drops, next)
+}
+
+func (p storeRepickBackoffPersister) ClearRepickBackoffState(key string) error {
+	return p.store.ClearRepickBackoff(key)
+}
+
+func (p storeRepickBackoffPersister) ClaimLostDropCount(key string) (int, bool, error) {
+	return p.store.GetClaimLostDropCount(key)
+}
+
+func (p storeRepickBackoffPersister) SetClaimLostBackoff(key string, drops int, next time.Time) error {
+	return p.store.SetClaimLostBackoff(key, drops, next)
 }
 
 // repickBackoff is the process-wide tracker consulted by handleIssueGeneric.

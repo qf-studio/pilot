@@ -615,14 +615,16 @@ const taskRetryBadIDText = "retry covers GitHub tickets only (GH- and a number)"
 
 // taskRetryStatus maps a result word of TaskRetrySource to the status of
 // the answer: 202 for the applied gesture, 404 for an unknown task or
-// project, 409 for each other refusal. "not retriable" may carry ": STATUS".
+// project, 409 for each other refusal. "not retriable" may carry ": STATUS";
+// "in progress" may carry ": HINT" (GH-7087: a stale pilot-in-progress).
 func taskRetryStatus(result TaskRetryResult) int {
 	switch {
 	case result == TaskRetryApplied:
 		return http.StatusAccepted
 	case result == TaskRetryUnknownTask, result == TaskRetryUnknownProject:
 		return http.StatusNotFound
-	case result == TaskRetryInProgress, result == TaskRetryAlreadyDone,
+	case result == TaskRetryInProgress, strings.HasPrefix(string(result), string(TaskRetryInProgress)+":"),
+		result == TaskRetryAlreadyDone,
 		result == TaskRetryIssueClosed, result == TaskRetryOpenPullRequest,
 		result == TaskRetryBudgetUsedUp, result == TaskRetryProjectNeeded,
 		result == TaskRetryRepositoryNotClear,
