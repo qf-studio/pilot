@@ -4047,6 +4047,22 @@
           "authentication",
           "testing"
         ]
+      },
+      "TASK-687": {
+        "path": ".agent/tasks/TASK-687-a-run-that-just-started-keeps-its-real-status.md",
+        "title": "A run that just started keeps its real status \u2014 the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event",
+        "status": "dispatched",
+        "concepts": [
+          "deployment",
+          "api",
+          "testing",
+          "database",
+          "context",
+          "knowledge"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7103"
+        ]
       }
     },
     "memories": {
@@ -15875,6 +15891,36 @@
       "from": "TASK-686",
       "to": "testing",
       "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-687",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16088,7 +16134,8 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16560,7 +16607,8 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687"
     ],
     "conversational-bot": [
       "mem-036",
@@ -16672,7 +16720,8 @@
       "TASK-678",
       "TASK-680",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-687"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -16915,7 +16964,8 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17476,7 +17526,8 @@
       "TASK-680",
       "TASK-681",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-687"
     ],
     "labels": [
       "mem-100",
@@ -18113,7 +18164,8 @@
       "TASK-683",
       "TASK-684",
       "TASK-685",
-      "TASK-686"
+      "TASK-686",
+      "TASK-687"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18918,10 +18970,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-14T23:09:18.958947+00:00",
+  "last_updated": "2026-12-15T19:25:22.304073+00:00",
   "stats": {
-    "total_nodes": 900,
-    "total_edges": 1045,
+    "total_nodes": 901,
+    "total_edges": 1051,
     "memory_count": 491
   },
   "metadata": {
