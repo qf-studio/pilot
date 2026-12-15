@@ -9,7 +9,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -743,5 +745,135 @@ func TestMCPServerControlTaskRetry(t *testing.T) {
 				t.Errorf("Authorization = %q, want the control token", got)
 			}
 		})
+	}
+}
+
+// noAnswerDaemon reads each request whole and then gives no answer: it
+// waits until the client gives up (silent) or closes the connection
+// (hijack). calls counts the requests it got.
+func noAnswerDaemon(t *testing.T, hijack bool) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		calls.Add(1)
+		if hijack {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Errorf("the test server cannot hijack")
+				return
+			}
+			conn, _, err := hj.Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	return srv, &calls
+}
+
+// TestMCPServerControlNoAnswer: a control tool that is not idempotent and
+// gets no answer after its request was sent says that the call may have
+// been applied and names its read tool (GH-7078); a refused connection and
+// an idempotent tool keep "daemon not reachable".
+//
+// mutation pin: drop the noAnswerError check from caller.post -> the cases
+// "time-out" and "connection closed" fail.
+func TestMCPServerControlNoAnswer(t *testing.T) {
+	old := callTimeout
+	callTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { callTimeout = old })
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+
+	tests := []struct {
+		name     string
+		daemon   string // "silent", "hijack" or "closed"
+		tool     string
+		args     map[string]any
+		want     []string
+		wantNot  []string
+		wantSent bool
+	}{
+		{name: "time-out of the approval decision", daemon: "silent", tool: "pilot_approval_decide",
+			args:     map[string]any{"request_id": "req-1", "decision": "approve"},
+			want:     []string{noAnswerText, "pilot_approvals"},
+			wantNot:  []string{"daemon not reachable"},
+			wantSent: true},
+		{name: "time-out of the task retry", daemon: "silent", tool: "pilot_task_retry",
+			args:     map[string]any{"task_id": "GH-1"},
+			want:     []string{noAnswerText, "(pilot_task)"},
+			wantNot:  []string{"daemon not reachable"},
+			wantSent: true},
+		{name: "connection closed after the request", daemon: "hijack", tool: "pilot_approval_decide",
+			args:     map[string]any{"request_id": "req-1", "decision": "reject"},
+			want:     []string{noAnswerText, "pilot_approvals"},
+			wantSent: true},
+		{name: "daemon down", daemon: "closed", tool: "pilot_approval_decide",
+			args:    map[string]any{"request_id": "req-1", "decision": "approve"},
+			want:    []string{"daemon not reachable at " + closedURL},
+			wantNot: []string{noAnswerText}},
+		{name: "time-out of an idempotent tool", daemon: "silent", tool: "pilot_admission_pause",
+			want:     []string{"daemon not reachable at "},
+			wantNot:  []string{noAnswerText},
+			wantSent: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := closedURL
+			var calls *atomic.Int32
+			if tt.daemon != "closed" {
+				var srv *httptest.Server
+				srv, calls = noAnswerDaemon(t, tt.daemon == "hijack")
+				base = srv.URL
+			}
+			cs := connect(t, Options{BaseURL: base, Token: testToken, ControlToken: testControlToken})
+			text, isErr := callTool(t, cs, tt.tool, tt.args)
+			if !isErr {
+				t.Fatalf("result = %q, want a tool error", text)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(text, w) {
+					t.Errorf("error %q has no %q", text, w)
+				}
+			}
+			for _, w := range tt.wantNot {
+				if strings.Contains(text, w) {
+					t.Errorf("error %q holds %q", text, w)
+				}
+			}
+			if tt.wantSent && calls.Load() != 1 {
+				t.Errorf("daemon got %d request(s), want 1", calls.Load())
+			}
+		})
+	}
+}
+
+// TestControlToolStateTool: each control tool that is not idempotent names
+// a read tool of the table for the error of a call with no answer.
+func TestControlToolStateTool(t *testing.T) {
+	read := map[string]bool{}
+	for _, tool := range tools {
+		read[tool.name] = true
+	}
+	for _, tool := range controlTools {
+		if tool.idempotent {
+			continue
+		}
+		if !read[tool.stateTool] {
+			t.Errorf("control tool %s: stateTool %q is not a read tool", tool.name, tool.stateTool)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/logging"
@@ -130,12 +131,15 @@ func readControlBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 
 // controlAudit writes the one audit line of a control call. Each control
 // handler calls it one time at its end; the gate calls it for a refused
-// call, with no actor. No line holds a token or a header other than the
-// actor.
-func controlAudit(r *http.Request, action, target string, status int, word string) {
+// call, with no actor. extra pairs follow the target, each one its own key
+// (GH-7078). No line holds a token or a header other than the actor.
+func controlAudit(r *http.Request, action, target string, status int, word string, extra ...slog.Attr) {
 	attrs := []any{
 		slog.String("action", action),
 		slog.String("target", target),
+	}
+	for _, a := range extra {
+		attrs = append(attrs, a)
 	}
 	if action != "refused" {
 		attrs = append(attrs, slog.String("by", controlActor(r)))
@@ -299,18 +303,26 @@ type controlDecisionBody struct {
 }
 
 // controlDecisionByPrefix is the prefix of the caller name of a decision
-// over the control route; the rest is the actor of the audit line.
+// over the control route; the rest is the actor of the audit line. The
+// existing decision route refuses a caller name with it (GH-7078). It is
+// lower case: that route compares it with the lower-cased name.
 const controlDecisionByPrefix = "mcp:"
 
 // handleControlApprovalDecision decides an approval request. POST
 // /api/v1/control/approvals/{requestId}/decision (GH-7060). The rules, the
 // status codes and the answers are those of handleApprovalDecision: both
-// call decideApproval.
+// call decideApproval, this route with originControl, so a reject reason
+// is stored with the decision and never written as a review learning
+// (GH-7078).
 //
 // Decision: the caller name is "mcp:" and the actor of the audit line, not
 // a value of the body. A field by in the body is ignored, so the model of an
 // agent cannot name a person as the decider. The reason text never goes
 // into the audit line.
+//
+// Decision (GH-7078): the audit line has the request id as target and the
+// decision as its own pair, and a request id with white space is refused
+// before the decision: the line has one reading.
 func (s *Server) handleControlApprovalDecision(w http.ResponseWriter, r *http.Request) {
 	const action = "approval_decision"
 	requestID := r.PathValue("requestId")
@@ -324,6 +336,11 @@ func (s *Server) handleControlApprovalDecision(w http.ResponseWriter, r *http.Re
 		controlAudit(r, action, requestID, http.StatusBadRequest, "bad_request")
 		return
 	}
+	if strings.IndexFunc(requestID, unicode.IsSpace) >= 0 {
+		http.Error(w, "invalid request id", http.StatusBadRequest)
+		controlAudit(r, action, requestID, http.StatusBadRequest, "bad_request")
+		return
+	}
 
 	var in controlDecisionBody
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -332,18 +349,20 @@ func (s *Server) handleControlApprovalDecision(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	target := requestID
+	// Only a known decision word goes into the line: any other value is
+	// text of the caller.
+	var decisionPair []slog.Attr
 	switch in.Decision {
 	case "approve", "reject", "request_changes":
-		target += " " + in.Decision
+		decisionPair = append(decisionPair, slog.String("decision", in.Decision))
 	}
 
 	status, word := s.decideApproval(w, r, requestID, decisionRequestBody{
 		Decision: in.Decision,
 		By:       controlDecisionByPrefix + controlActor(r),
 		Reason:   in.Reason,
-	})
-	controlAudit(r, action, target, status, word)
+	}, originControl)
+	controlAudit(r, action, requestID, status, word, decisionPair...)
 }
 
 // controlTaskRetryBody is the optional body of the control route of a

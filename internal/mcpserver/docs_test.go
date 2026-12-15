@@ -22,6 +22,14 @@ var docsToolRow = regexp.MustCompile("(?m)^\\|\\s*`(pilot_[a-z0-9_]+)`\\s*\\|")
 // docsControlHeading starts the section of the control tools (GH-7054).
 const docsControlHeading = "## Control Tools"
 
+// cliCommandsPage is the docs page of the CLI commands, relative to the
+// package directory (GH-7078).
+var cliCommandsPage = filepath.Join("..", "..", "docs", "content", "cli", "commands.mdx")
+
+// cliControlTokenRow starts the row of the control token in the table of
+// the environment values of pilot mcp on the CLI page.
+const cliControlTokenRow = "| `PILOT_MCP_CONTROL_TOKEN` |"
+
 // TestMCPServerDocsListEachTool keeps the tool lists of the docs page in step
 // with the tool tables: each read tool has a row in the tools table of the
 // page, each control tool has a row in the table of the section "Control
@@ -42,6 +50,93 @@ func TestMCPServerDocsListEachTool(t *testing.T) {
 	for _, problem := range docsToolProblems(string(data)) {
 		t.Errorf("%s %s", mcpServerDocsPage, problem)
 	}
+}
+
+// TestMCPServerDocsCLIControlTools keeps the list of the control tools in
+// the row of PILOT_MCP_CONTROL_TOKEN on the CLI page in step with the table
+// of the control tools (GH-7078).
+func TestMCPServerDocsCLIControlTools(t *testing.T) {
+	docsDir := filepath.Join("..", "..", "docs")
+	if _, err := os.Stat(docsDir); os.IsNotExist(err) {
+		t.Skipf("no docs directory beside the module root (%s): the CLI page cannot be checked", docsDir)
+	}
+	data, err := os.ReadFile(cliCommandsPage)
+	if err != nil {
+		t.Fatalf("read the CLI page: %v", err)
+	}
+	for _, problem := range cliControlToolProblems(string(data)) {
+		t.Errorf("%s %s", cliCommandsPage, problem)
+	}
+}
+
+// mutation pin: drop the check of the missing names from
+// cliControlToolProblems -> the case "a control tool is absent" fails.
+func TestMCPServerDocsCLIControlToolsCheck(t *testing.T) {
+	var all []string
+	for _, tool := range controlTools {
+		all = append(all, "`"+tool.name+"`")
+	}
+	row := func(names []string) string {
+		return "| Name | Use |\n|---|---|\n" + cliControlTokenRow + " Only with it does the server have the control tools " + strings.Join(names, ", ") + "; |\n"
+	}
+	tests := []struct {
+		name string
+		page string
+		want string // "" = no problem
+	}{
+		{name: "each control tool", page: row(all)},
+		{name: "a control tool is absent", page: row(all[:len(all)-1]), want: "does not name these control tools: " + controlTools[len(controlTools)-1].name},
+		{name: "a read tool in the list", page: row(append(append([]string(nil), all...), "`pilot_status`")), want: "names tools that are not control tools: pilot_status"},
+		{name: "no row", page: "| `PILOT_MCP_TOKEN` | the read token |\n", want: "has no row " + cliControlTokenRow},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := strings.Join(cliControlToolProblems(tt.page), "\n")
+			if tt.want == "" && got != "" {
+				t.Errorf("problems = %q, want none", got)
+			}
+			if tt.want != "" && !strings.Contains(got, tt.want) {
+				t.Errorf("problems = %q, want one holding %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// cliControlToolProblems checks the row of the control token on the CLI
+// page against the table of the control tools.
+func cliControlToolProblems(page string) []string {
+	var line string
+	for _, l := range strings.Split(page, "\n") {
+		if strings.HasPrefix(l, cliControlTokenRow) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"has no row " + cliControlTokenRow}
+	}
+	var problems []string
+	control := map[string]bool{}
+	var missing []string
+	for _, tool := range controlTools {
+		control[tool.name] = true
+		if !strings.Contains(line, "`"+tool.name+"`") {
+			missing = append(missing, tool.name)
+		}
+	}
+	if len(missing) > 0 {
+		problems = append(problems, "row "+cliControlTokenRow+" does not name these control tools: "+strings.Join(missing, ", "))
+	}
+	other := map[string]bool{}
+	for _, name := range docsToolName.FindAllString(line, -1) {
+		if !control[name] {
+			other[name] = true
+		}
+	}
+	if len(other) > 0 {
+		problems = append(problems, "row "+cliControlTokenRow+" names tools that are not control tools: "+sortedKeys(other))
+	}
+	return problems
 }
 
 // mutation pin: drop the check of the control rows from docsToolProblems ->

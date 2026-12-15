@@ -128,12 +128,26 @@ const maxChangesReasonBytes = 8192
 type decisionRequestBody struct {
 	Decision string `json:"decision"`
 	By       string `json:"by"`
-	// Reason is optional for approve and reject (≤ 2 KB); on a reject a
-	// non-empty reason is written as a console-review learning for the
-	// project (GH-6011). For request_changes it is required (≤ 8 KB): it is
-	// the instruction of the fix run, and no learning is written from it.
+	// Reason is optional for approve and reject (≤ 2 KB) and is stored with
+	// the decision (GH-7078); on a reject of this route a non-empty reason is
+	// also written as a console-review learning for the project (GH-6011),
+	// never on a reject of the control route. For request_changes it is
+	// required (≤ 8 KB): it is the instruction of the fix run, and no
+	// learning is written from it.
 	Reason string `json:"reason,omitempty"`
 }
+
+// decisionOrigin is the route that a decision came through (GH-7078).
+type decisionOrigin int
+
+const (
+	// originConsole is POST /api/v1/approvals/{requestId}/decision: the
+	// console and other clients of the read token.
+	originConsole decisionOrigin = iota
+	// originControl is POST /api/v1/control/approvals/{requestId}/decision:
+	// an MCP client agent with the control token.
+	originControl
+)
 
 // decisionErrorBody is the JSON body of a 409 that the console must tell
 // apart by code (GH-6926).
@@ -292,8 +306,15 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
+	// GH-7078: the prefix mcp: (controlDecisionByPrefix) marks a decision of
+	// the control route, which has the control token and an audit line. A
+	// caller of this route must not write it, in any case of the letters.
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(body.By)), controlDecisionByPrefix) {
+		http.Error(w, "the caller name prefix mcp: is reserved", http.StatusBadRequest)
+		return
+	}
 
-	s.decideApproval(w, r, requestID, body)
+	s.decideApproval(w, r, requestID, body, originConsole)
 }
 
 // decideApproval validates and records one decision and writes the answer.
@@ -302,7 +323,14 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 // rules, status codes and JSON bodies. It returns the status it wrote and a
 // short word for the audit line of the control route; the word never holds
 // the reason text.
-func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request, requestID string, body decisionRequestBody) (int, string) {
+//
+// Decision (GH-7078): a reject reason becomes a console-review learning
+// only for originConsole. The executor puts those learnings into the prompt
+// of each later run of the project as rules to obey; an MCP client agent
+// reads ticket and pull request text of third persons, so a reason that it
+// copies from there would be an instruction in each later prompt. For
+// originControl the reason is stored with the decision only.
+func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request, requestID string, body decisionRequestBody, origin decisionOrigin) (int, string) {
 	var decision approval.Decision
 	switch body.Decision {
 	case "approve":
@@ -380,10 +408,11 @@ func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request, requestI
 		// without the text.
 		http.Error(w, "decision recorder cannot carry a reason", http.StatusServiceUnavailable)
 		return http.StatusServiceUnavailable, "unavailable"
-	case reasoned && (changes || (decision == approval.DecisionRejected && body.Reason != "")):
+	case reasoned && (changes || body.Reason != ""):
 		// GH-6305: the reject reason also goes onto the PR state so the daemon
 		// can say it in the PR comment it leaves. GH-6926: for request_changes
-		// it is the instruction of the fix run.
+		// it is the instruction of the fix run. GH-7078: an approve reason is
+		// kept there too, as the record of why.
 		recErr = rr.RecordDecisionWithReason(r.Context(), requestID, decision, body.By, body.Reason)
 	default:
 		recErr = recorder.RecordDecision(r.Context(), requestID, decision, body.By)
@@ -433,7 +462,7 @@ func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request, requestI
 		return http.StatusInternalServerError, "record_failed"
 	}
 
-	if decision == approval.DecisionRejected && body.Reason != "" {
+	if decision == approval.DecisionRejected && body.Reason != "" && origin == originConsole {
 		exec, _ := store.GetExecutionByApprovalRequestID(requestID)
 		s.recordRejectLearning(requestID, pending, exec, body.Reason, body.By)
 	}
