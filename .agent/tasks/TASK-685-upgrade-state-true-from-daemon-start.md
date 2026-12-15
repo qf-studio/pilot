@@ -1,6 +1,6 @@
 # TASK-685: The upgrade state of the daemon is true from its start — the state answer does not say "off" and the upgrade route does not answer "not supported" in the first minute
 
-**Status**: 🚀 **12-14 20:53Z: one ticket dispatched with the founder's word (`pilot` + `no-decompose`): the two upgrade sources are set before the gateway server starts ([#7070](https://github.com/qf-studio/pilot/issues/7070)).** Before: 📝 **12-14 20:52Z: the plan and one leg text are written after a research of the code. The founder asked for the ticket ("ticket, nav task", 12-14).**
+**Status**: 📝 **12-15 12:02Z: the first ticket is merged (#7070). The founder asked for one more ticket for the other late sources; the leg text S2 adds the key "starting" to the state answer (the dispatcher is created after the server start, so the two sources cannot move). Dispatched (`pilot` + `no-decompose`): [#7092](https://github.com/qf-studio/pilot/issues/7092).** Before: 🚀 **12-14 20:53Z: one ticket dispatched with the founder's word (`pilot` + `no-decompose`): the two upgrade sources are set before the gateway server starts ([#7070](https://github.com/qf-studio/pilot/issues/7070)).** Before: 📝 **12-14 20:52Z: the plan and one leg text are written after a research of the code. The founder asked for the ticket ("ticket, nav task", 12-14).**
 **Created**: 2026-12-14
 **Assignee**: Pilot (leg), the session (plan, review)
 
@@ -30,7 +30,10 @@ The daemon sets the upgrade status source and the upgrade request source before 
 ## Route
 
 ### Phase 1: The start order
-- [ ] 1. The start code sets the two upgrade sources before the gateway server starts; they work with no version check yet (#7070)
+- [x] 1. The start code sets the two upgrade sources before the gateway server starts; they work with no version check yet (#7070)
+
+### Phase 1b: The other late sources
+- [ ] 1b. The state answer has the key "starting" until the start code has set the admission and billing sources (#7092, needs 1)
 
 ### Phase 2: Proof
 - [ ] 2. A release holds it; at the next upgrade of the box, a read of the state in the first minute shows `idle` (session, needs 1)
@@ -39,7 +42,7 @@ The daemon sets the upgrade status source and the upgrade request source before 
 - [ ] The admission source and the billing source are also set after the server starts: in the first minute the state answer says `admission_paused: false` with no source, and has no billing keys. A separate decision: move them too, or add a mark "starting" to the state answer
 
 ### Waits for you
-- [ ] The side track above: fix it in a second ticket, or leave it
+- (nothing; the founder said "one more ticket is fine" on 12-15)
 
 ---
 
@@ -105,6 +108,49 @@ The admission source, the billing source and the adapter health of the state ans
 
 ---
 
+### LEG S2 — repo: qf-studio/pilot — title: fix(gateway): the state answer says when the daemon still starts — a key "starting" is true until the start code has set each source, so a client does not trust "admission_paused: false" or absent billing keys of the first minute
+
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]handleStatus\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]SetAdmissionStatusSource\(
+probe: present qf-studio/pilot func[[:space:]]TestUpgradeSourcesSetBeforeGatewayStart\(
+probe: absent  qf-studio/pilot func[[:space:]]TestStatusStartin[g]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-685. The state answer of the daemon (GET /api/v1/status, handleStatus in `internal/gateway/server.go`, the MCP tool pilot_status) reads its data through sources that the start code sets. In the polling mode (runPollingMode in `cmd/pilot/main.go`) the gateway server starts to answer early; the dispatcher is created some hundred lines later, and only then the start code calls SetAdmissionStatusSource and SetBillingOverrideSource. In that window (about one minute on the founder box, because the adapter checks and the start-up recovery make network calls) the answer says admission_paused false with an empty owner list, and it has no billing keys. A client cannot tell "the daemon does not know yet" from "admission is open". GH-7070 moved the upgrade sources before the server start; these two sources cannot move, because the dispatcher does not exist yet.
+
+## Scope
+
+1. `internal/gateway/server.go`: the server gets a mark "ready" (an atomic bool, false at the start) and a method MarkReady. handleStatus adds the key starting: true while the mark is false, and starting: false after it. No existing key changes its name, its type or its value.
+2. `cmd/pilot/main.go`: in the polling mode, call MarkReady after the LAST source of the state answer is set (the admission source and the billing source; read the code for a later one). In the gateway mode, call it after its own sources are set. A start path that sets no dispatcher (read the code for the case where the dispatcher is nil) still calls MarkReady, so the mark never stays false for ever.
+3. The mark is for the state answer only: no route refuses a call because of it, and the control routes do not read it.
+4. `internal/mcpserver/tools.go`: the description of pilot_status says: while starting is true (the first minute after a start), the admission and billing values are not final; read again.
+5. `docs/content/features/mcp-server.mdx` (the row of pilot_status) and the row of the state route in `.agent/system/FEATURE-MATRIX.md` name the key.
+6. Tests:
+   - Package internal/gateway, names begin with TestStatusStarting: a new server answers starting true; after MarkReady it answers starting false; each other key of the answer is the same before and after for the same sources.
+   - Package cmd/pilot: a test of the source text of `cmd/pilot/main.go` in the style of TestUpgradeSourcesSetBeforeGatewayStart: inside runPollingMode the call MarkReady comes after SetAdmissionStatusSource and SetBillingOverrideSource, and the gateway mode has a call too.
+   - The existing tests of the status endpoint pass; change only an assert that compares the whole answer, and name each such change in the pull request.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/gateway/ ./cmd/pilot/ ./internal/mcpserver/ -run 'StatusStarting|Status|UpgradeSources|MCPServer'` passes; paste the output into the PR body.
+- [ ] Remove the call MarkReady from the polling mode -> the source text test fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A later start of the gateway server. A move of the dispatcher. A change of the type of admission_paused. A refusal of a route while the daemon starts. The health route. The upgrade sources (GH-7070).
+
+## Refs
+
+- Navigator TASK-685 in this repo
+- GH-7070 (the upgrade sources before the server start)
+
+---
+
 ## Out of Scope
 
 - The other late sources of the state answer (see the side track).
@@ -150,3 +196,4 @@ go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ -run 'UpgradeSources|Upg
 ## Refs
 
 - S1 → https://github.com/qf-studio/pilot/issues/7070
+- S2 → https://github.com/qf-studio/pilot/issues/7092

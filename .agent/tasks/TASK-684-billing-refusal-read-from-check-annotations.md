@@ -1,6 +1,6 @@
 # TASK-684: A billing refusal of GitHub Actions is read from the annotation of the check run — no fix ticket and no closed pull request for a job that never started
 
-**Status**: 🚀 **12-14 20:53Z: one ticket dispatched with the founder's word (`pilot` + `no-decompose`): the CI monitor reads the annotations of an empty failed check ([#7069](https://github.com/qf-studio/pilot/issues/7069)).** Before: 📝 **12-14 20:52Z: the plan and one leg text are written after a research of the code. The founder asked for the ticket ("use nav task", 12-14).**
+**Status**: ✅ **12-15 12:02Z: the ticket is merged (#7069). On main and in no release yet.** Before: 🚀 **12-14 20:53Z: one ticket dispatched with the founder's word (`pilot` + `no-decompose`): the CI monitor reads the annotations of an empty failed check ([#7069](https://github.com/qf-studio/pilot/issues/7069)).** Before: 📝 **12-14 20:52Z: the plan and one leg text are written after a research of the code. The founder asked for the ticket ("use nav task", 12-14).**
 **Created**: 2026-12-14
 **Assignee**: Pilot (leg), the session (plan, review)
 
