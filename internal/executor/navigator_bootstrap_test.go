@@ -514,6 +514,66 @@ func TestNavigatorBootstrap_RecordsExecutionRow(t *testing.T) {
 	}
 }
 
+// GH-7103: Finish writes no event, so the bootstrap writes its own end event
+// and the run story of the row is [bootstrap_started, completed|failed].
+func TestNavigatorBootstrap_WritesEndEvent(t *testing.T) {
+	tests := []struct {
+		name    string
+		backend func(t *testing.T, dir string) Backend
+		wantErr bool
+		wantEnd memory.Stage
+	}{
+		{
+			name: "a run with no error ends completed",
+			backend: func(t *testing.T, dir string) Backend {
+				return &bootstrapFakeBackend{script: fillingScript(t, dir)}
+			},
+			wantEnd: memory.StageCompleted,
+		},
+		{
+			name:    "a run with an error ends failed",
+			backend: func(*testing.T, string) Backend { return failingBootstrapBackend{} },
+			wantErr: true,
+			wantEnd: memory.StageFailed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(KeySourceEnv, "platform")
+			store, cleanup := setupTestStore(t)
+			defer cleanup()
+			dir := fixtureClone(t)
+			r := newBootstrapRunner(tt.backend(t, dir), "")
+			r.SetLogStore(store)
+
+			res, err := r.ExecuteNavigatorBootstrap(context.Background(), dir)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ExecuteNavigatorBootstrap err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if res == nil || res.ExecutionID == "" {
+				t.Fatalf("result = %+v, want an execution id", res)
+			}
+			events, err := store.ListExecutionEvents(res.ExecutionID)
+			if err != nil {
+				t.Fatalf("ListExecutionEvents: %v", err)
+			}
+			stages := make([]memory.Stage, 0, len(events))
+			for _, ev := range events {
+				stages = append(stages, ev.Stage)
+			}
+			if len(events) != 2 {
+				t.Fatalf("events = %v, want exactly 2", stages)
+			}
+			if events[0].Stage != memory.StageBootstrapStarted {
+				t.Errorf("events[0] = %s, want %s", events[0].Stage, memory.StageBootstrapStarted)
+			}
+			if events[1].Stage != tt.wantEnd {
+				t.Errorf("events[1] = %s, want %s", events[1].Stage, tt.wantEnd)
+			}
+		})
+	}
+}
+
 func TestNavigatorBootstrap_BackendFailureIsReturned(t *testing.T) {
 	dir := fixtureClone(t)
 	b := &failingBootstrapBackend{}
