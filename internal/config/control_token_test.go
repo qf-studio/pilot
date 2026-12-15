@@ -3,6 +3,8 @@ package config
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -36,7 +38,10 @@ func TestGatewayControlToken(t *testing.T) {
 		{name: "nil auth", edit: func(c *Config) { c.Auth = nil }, wantReason: "no control token"},
 		{name: "no control token", edit: func(c *Config) { c.Auth.ControlToken = "" }, wantReason: "no control token"},
 		{name: "auth type claude-code", edit: func(c *Config) { c.Auth.Type = gateway.AuthTypeClaudeCode }, wantReason: "auth type is not api-token"},
-		{name: "empty read token", edit: func(c *Config) { c.Auth.Token = "" }, wantReason: "auth type is not api-token"},
+		{name: "empty read token", edit: func(c *Config) { c.Auth.Token = "" }, wantReason: "no read token"},
+		{name: "control token equals the read token", edit: func(c *Config) { c.Auth.ControlToken = c.Auth.Token }, wantReason: "control token equals the read token"},
+		{name: "control token with a space at its end", edit: func(c *Config) { c.Auth.ControlToken += " " }, wantReason: "control token has a space at its start or end"},
+		{name: "control token with a tab at its start", edit: func(c *Config) { c.Auth.ControlToken = "\t" + c.Auth.ControlToken }, wantReason: "control token has a space at its start or end"},
 		{name: "no run_as_user", edit: func(c *Config) { c.Executor.ClaudeCode.RunAsUser = "" }, wantReason: "no run_as_user"},
 		{name: "blank run_as_user", edit: func(c *Config) { c.Executor.ClaudeCode.RunAsUser = "  " }, wantReason: "no run_as_user"},
 		{name: "no claude_code block", edit: func(c *Config) { c.Executor.ClaudeCode = nil }, wantReason: "no run_as_user"},
@@ -71,6 +76,8 @@ func TestGatewayControlTokenValidate(t *testing.T) {
 		{name: "type claude-code and no token", edit: func(c *Config) { c.Auth.Type = gateway.AuthTypeClaudeCode; c.Auth.Token = "" }, wantErr: "auth.control_token needs auth.type api-token"},
 		{name: "empty token", edit: func(c *Config) { c.Auth.Token = "" }, wantErr: "auth.control_token needs auth.token"},
 		{name: "equal to token", edit: func(c *Config) { c.Auth.ControlToken = c.Auth.Token }, wantErr: "auth.control_token must differ from auth.token"},
+		{name: "space at its end", edit: func(c *Config) { c.Auth.ControlToken += " " }, wantErr: "auth.control_token has a space at its start or end"},
+		{name: "space at its start", edit: func(c *Config) { c.Auth.ControlToken = " " + c.Auth.ControlToken }, wantErr: "auth.control_token has a space at its start or end"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,6 +128,8 @@ func TestControlRoutesNewGatewayServer(t *testing.T) {
 		{name: "no control token", edit: func(c *Config) { c.Auth.ControlToken = "" }},
 		{name: "no run_as_user", edit: func(c *Config) { c.Executor.ClaudeCode.RunAsUser = "" }},
 		{name: "claude-code with a control token, Validate skipped", edit: func(c *Config) { c.Auth.Type = gateway.AuthTypeClaudeCode }, skipValidate: true},
+		{name: "control token equal to the read token, Validate skipped", edit: func(c *Config) { c.Auth.ControlToken = c.Auth.Token }, skipValidate: true},
+		{name: "control token with a space at its end, Validate skipped", edit: func(c *Config) { c.Auth.ControlToken += " " }, skipValidate: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,7 +144,6 @@ func TestControlRoutesNewGatewayServer(t *testing.T) {
 
 			for _, bearer := range []string{"", controlTestReadToken, controlTestControlToken} {
 				ping := controlPost(h, "/api/v1/control/ping", bearer)
-				unknown := controlPost(h, "/api/v1/no-such-path", bearer)
 				switch {
 				case tc.wantOn && bearer == controlTestControlToken:
 					if ping != http.StatusOK {
@@ -146,9 +154,18 @@ func TestControlRoutesNewGatewayServer(t *testing.T) {
 						t.Errorf("POST ping with bearer %q = %d, want 401", bearer, ping)
 					}
 				default:
-					if ping != unknown {
-						t.Errorf("bearer %q: POST ping = %d, POST /api/v1/no-such-path = %d, want the same", bearer, ping, unknown)
+					// GH-7082: with the routes off each control path answers
+					// 404 before the read token is checked.
+					if ping != http.StatusNotFound {
+						t.Errorf("bearer %q: POST ping = %d with the routes off, want 404", bearer, ping)
 					}
+				}
+			}
+			// A client trims its token value: with a token that has a space
+			// the trimmed value must not open a route either.
+			if trimmed := strings.TrimSpace(cfg.Auth.ControlToken); !tc.wantOn && trimmed != "" {
+				if got := controlPost(h, "/api/v1/control/ping", trimmed); got != http.StatusNotFound {
+					t.Errorf("POST ping with the trimmed control token = %d, want 404", got)
 				}
 			}
 		})
@@ -167,4 +184,66 @@ func TestControlRoutesValidateClaudeCode(t *testing.T) {
 	if token, reason := cfg.GatewayControlToken(); token != "" {
 		t.Fatalf("GatewayControlToken() = (%q, %q), want no token", token, reason)
 	}
+}
+
+// TestCheckEnvVarReferencesSkipsComments: a comment line is no env
+// reference (GH-7082), so the commented token keys of the example config
+// load with no environment value.
+func TestCheckEnvVarReferencesSkipsComments(t *testing.T) {
+	const unset = "PILOT_TEST_GH7082_UNSET"
+	cases := []struct {
+		name    string
+		line    string
+		wantErr bool
+	}{
+		{name: "comment line", line: "# token: \"${" + unset + "}\""},
+		{name: "indented comment line", line: "  # control_token: \"${" + unset + "}\""},
+		{name: "comment after a tab", line: "\t#token: $" + unset},
+		{name: "key line", line: "  token: \"${" + unset + "}\"", wantErr: true},
+		{name: "key line with a comment after the value", line: "  token: \"${" + unset + "}\" # not a comment line", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.Unsetenv(unset); err != nil {
+				t.Fatal(err)
+			}
+			err := checkEnvVarReferences("auth:\n" + tc.line + "\n")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("checkEnvVarReferences(%q) = %v, want error %v", tc.line, err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("comment lines of the example config", func(t *testing.T) {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "pilot.example.yaml"))
+		if err != nil {
+			t.Fatalf("read the example config: %v", err)
+		}
+		var lines []string
+		for _, l := range strings.Split(string(raw), "\n") {
+			if strings.Contains(l, "${PILOT_GATEWAY_TOKEN}") || strings.Contains(l, "${PILOT_CONTROL_TOKEN}") {
+				if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+					t.Fatalf("example line %q is no comment line: the case proves nothing", l)
+				}
+				lines = append(lines, l)
+			}
+		}
+		if len(lines) != 2 {
+			t.Fatalf("example config has %d comment lines of token and control_token, want 2", len(lines))
+		}
+		for _, name := range []string{"PILOT_GATEWAY_TOKEN", "PILOT_CONTROL_TOKEN"} {
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		content := "auth:\n  type: \"claude-code\"\n" + strings.Join(lines, "\n") + "\n"
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err != nil {
+			t.Fatalf("Load of the comment lines of the example config: %v", err)
+		}
+	})
 }

@@ -233,11 +233,11 @@ func TestMCPServerControlErrorAnswers(t *testing.T) {
 // tool without arguments refuses an unknown one before any call.
 func TestMCPServerControlBody(t *testing.T) {
 	spec := toolSpec{
-		name:   "pilot_test_control",
-		route:  "/api/v1/control/test",
-		method: http.MethodPost,
-		args:   []toolArg{{name: "reason", kind: argText, required: true, description: "why"}},
-		body:   func(v map[string]string) any { return map[string]string{"reason": v["reason"]} },
+		name:    "pilot_test_control",
+		control: true,
+		route:   "/api/v1/control/test",
+		args:    []toolArg{{name: "reason", kind: argText, required: true, description: "why"}},
+		body:    func(v map[string]string) any { return map[string]string{"reason": v["reason"]} },
 	}
 	tests := []struct {
 		name     string
@@ -875,5 +875,101 @@ func TestControlToolStateTool(t *testing.T) {
 		if !read[tool.stateTool] {
 			t.Errorf("control tool %s: stateTool %q is not a read tool", tool.name, tool.stateTool)
 		}
+	}
+}
+
+// toolSpecProblems returns the problems of one entry of a tool table;
+// control tells whether the entry stands in controlTools (GH-7082).
+func toolSpecProblems(t toolSpec, control bool) []string {
+	var problems []string
+	switch {
+	case control && !t.control:
+		problems = append(problems, t.name+": an entry of the control table without the mark control")
+	case !control && t.control:
+		problems = append(problems, t.name+": an entry of the read table with the mark control")
+	}
+	if !t.control {
+		if t.body != nil {
+			problems = append(problems, t.name+": a read tool with a body function")
+		}
+		return problems
+	}
+	if t.body == nil {
+		for _, a := range t.args {
+			if a.pathKey == "" {
+				problems = append(problems, t.name+": the argument "+a.name+" is not a path value and the entry has no body function, so the call drops it")
+			}
+		}
+	}
+	return problems
+}
+
+// TestMCPServerToolTableControlEntries checks each entry of the tool tables: a
+// control entry has the mark control and a body function for each argument
+// that is not a path value; a read entry has neither (GH-7082).
+//
+// mutation pin: drop the body function of pilot_task_retry -> the case of
+// the real tables fails.
+func TestMCPServerToolTableControlEntries(t *testing.T) {
+	t.Run("the real tables", func(t *testing.T) {
+		for _, tool := range tools {
+			for _, p := range toolSpecProblems(tool, false) {
+				t.Error(p)
+			}
+		}
+		for _, tool := range controlTools {
+			for _, p := range toolSpecProblems(tool, true) {
+				t.Error(p)
+			}
+		}
+	})
+
+	body := func(map[string]string) any { return nil }
+	pathArg := toolArg{name: "id", kind: argText, required: true, pathKey: "id"}
+	bodyArg := toolArg{name: "reason", kind: argText}
+	tests := []struct {
+		name    string
+		spec    toolSpec
+		control bool
+		want    string // "" = no problem
+	}{
+		{name: "control entry with a path value only", spec: toolSpec{name: "c1", control: true, args: []toolArg{pathArg}}, control: true},
+		{name: "control entry with a body argument and a body function", spec: toolSpec{name: "c2", control: true, args: []toolArg{pathArg, bodyArg}, body: body}, control: true},
+		{name: "control entry with a body argument and no body function", spec: toolSpec{name: "c3", control: true, args: []toolArg{pathArg, bodyArg}}, control: true, want: "c3: the argument reason is not a path value and the entry has no body function"},
+		{name: "control table entry without the mark", spec: toolSpec{name: "c4"}, control: true, want: "c4: an entry of the control table without the mark control"},
+		{name: "read table entry with the mark", spec: toolSpec{name: "r1", control: true}, want: "r1: an entry of the read table with the mark control"},
+		{name: "read entry with query arguments", spec: toolSpec{name: "r2", args: []toolArg{bodyArg}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := strings.Join(toolSpecProblems(tt.spec, tt.control), "\n")
+			if tt.want == "" && got != "" {
+				t.Errorf("problems = %q, want none", got)
+			}
+			if tt.want != "" && !strings.Contains(got, tt.want) {
+				t.Errorf("problems = %q, want one holding %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestMCPServerControlRoutesOff: the 404 that a daemon with the control
+// routes off writes for each request under the control path (GH-7082)
+// gives the text of absent control routes for each control tool, never the
+// text of a refused control token.
+func TestMCPServerControlRoutesOff(t *testing.T) {
+	args := map[string]map[string]any{
+		"pilot_approval_decide": {"request_id": "req-1", "decision": "approve"},
+		"pilot_task_retry":      {"task_id": "GH-1"},
+	}
+	for _, tool := range controlTools {
+		t.Run(tool.name, func(t *testing.T) {
+			d := newControlDaemon(t, http.StatusNotFound, `{"error":"control routes are off"}`+"\n")
+			cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: testControlToken})
+			text, isErr := callTool(t, cs, tool.name, args[tool.name])
+			if !isErr || text != errNoControlRoutes.Error() {
+				t.Errorf("result = %q (error %v), want %q", text, isErr, errNoControlRoutes)
+			}
+		})
 	}
 }

@@ -191,6 +191,7 @@ func (t *mcpTunnel) startProc() (*mcpTunnelProc, error) {
 		return nil, errors.New("the tunnel stopped")
 	}
 	cmd := mcpTunnelProcess(t.command)
+	cmd.Env = mcpTunnelEnv(os.Environ())
 
 	// Decision: the tunnel writes to a pipe of its own, not to an io.Writer:
 	// os/exec would copy an io.Writer in a goroutine that Wait waits for, so
@@ -224,6 +225,22 @@ func (t *mcpTunnel) startProc() (*mcpTunnelProc, error) {
 	go p.watch(t.stderr)
 	t.proc = p
 	return p, nil
+}
+
+// mcpTunnelEnv returns env without the read token and the control token of
+// pilot mcp (GH-7082): the tunnel command and each child of it (a shell, an
+// ssh or aws process) never need them. Each other value stays: an aws
+// tunnel can need the AWS values.
+func mcpTunnelEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == mcpTokenEnv || name == mcpControlTokenEnv {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // up reports whether the current tunnel process runs and the daemon
