@@ -1,6 +1,6 @@
 # TASK-686: A write token for the daemon API — the routes that change state need their own token, so the read token cannot approve, change the billing mode, or write a learning
 
-**Status**: 🚀 **12-14 23:09Z: one ticket dispatched (`pilot` + `no-decompose`): the write token of the daemon API ([#7083](https://github.com/qf-studio/pilot/issues/7083)); it runs after #7082 of TASK-683.** Before: 📝 **12-14 23:08Z: the plan and one leg text are written after a research of the code and a read of the console code by the console session. The founder asked for it ("Nav research it, finish it", 12-14).**
+**Status**: ✅ **12-15 12:02Z: the ticket is merged (#7083). On main and in no release yet. Open: the release and its version number for the console session; then the console part.** Before: 🚀 **12-14 23:09Z: one ticket dispatched (`pilot` + `no-decompose`): the write token of the daemon API ([#7083](https://github.com/qf-studio/pilot/issues/7083)); it runs after #7082 of TASK-683.** Before: 📝 **12-14 23:08Z: the plan and one leg text are written after a research of the code and a read of the console code by the console session. The founder asked for it ("Nav research it, finish it", 12-14).**
 **Created**: 2026-12-14
 **Assignee**: Pilot (leg), the session (plan, review), the console session (the console part)
 
