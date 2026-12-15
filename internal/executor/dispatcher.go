@@ -3680,28 +3680,41 @@ func (d *Dispatcher) ResumeAdmission() {
 // without fighting over one bool — admission stays paused until every owner
 // that called PauseAdmissionFor has called ResumeAdmissionFor. Calling this
 // again for an owner that's already paused is a harmless no-op re-assertion.
-func (d *Dispatcher) PauseAdmissionFor(owner string) {
+//
+// GH-7112: the result is true when owner was not in the owner set before this
+// call. The check and the insert are under one lock, so of two calls for the
+// same owner at the same moment exactly one gets true.
+func (d *Dispatcher) PauseAdmissionFor(owner string) bool {
 	d.admissionPauseMu.Lock()
 	if d.admissionPauseOwners == nil {
 		d.admissionPauseOwners = make(map[string]bool)
 	}
 	alreadyPaused := len(d.admissionPauseOwners) > 0
+	newOwner := !d.admissionPauseOwners[owner]
 	d.admissionPauseOwners[owner] = true
 	d.admissionPaused.Store(true)
 	d.admissionPauseMu.Unlock()
 
 	if alreadyPaused {
 		d.log.Debug("dispatcher admission pause re-asserted", "owner", owner)
-		return
+		return newOwner
 	}
 	d.log.Info("dispatcher admission paused", "owner", owner)
+	return newOwner
 }
 
 // ResumeAdmissionFor releases owner's admission pause. Admission only
 // actually resumes (and workers are signaled) once no owner has an active
 // pause — see admissionPauseOwners.
-func (d *Dispatcher) ResumeAdmissionFor(owner string) {
+//
+// GH-7112: the result is true when owner was in the owner set. A call for an
+// owner that held no pause changes nothing: no log line and no worker signal.
+func (d *Dispatcher) ResumeAdmissionFor(owner string) bool {
 	d.admissionPauseMu.Lock()
+	if !d.admissionPauseOwners[owner] {
+		d.admissionPauseMu.Unlock()
+		return false
+	}
 	delete(d.admissionPauseOwners, owner)
 	stillPaused := len(d.admissionPauseOwners) > 0
 	if !stillPaused {
@@ -3711,7 +3724,7 @@ func (d *Dispatcher) ResumeAdmissionFor(owner string) {
 
 	if stillPaused {
 		d.log.Info("dispatcher admission pause released by owner, still paused by another owner", "owner", owner)
-		return
+		return true
 	}
 	d.log.Info("dispatcher admission resumed")
 
@@ -3725,6 +3738,7 @@ func (d *Dispatcher) ResumeAdmissionFor(owner string) {
 	for _, w := range workers {
 		w.Signal()
 	}
+	return true
 }
 
 // IsAdmissionPaused reports whether new task admission is currently paused

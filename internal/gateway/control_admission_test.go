@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/qf-studio/pilot/internal/executor"
 )
@@ -26,21 +28,25 @@ type fakeAdmissionControl struct {
 	calls  []string
 }
 
-func (f *fakeAdmissionControl) PauseAdmissionFor(owner string) {
+func (f *fakeAdmissionControl) PauseAdmissionFor(owner string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.owners == nil {
 		f.owners = map[string]bool{}
 	}
+	added := !f.owners[owner]
 	f.owners[owner] = true
 	f.calls = append(f.calls, "pause:"+owner)
+	return added
 }
 
-func (f *fakeAdmissionControl) ResumeAdmissionFor(owner string) {
+func (f *fakeAdmissionControl) ResumeAdmissionFor(owner string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	held := f.owners[owner]
 	delete(f.owners, owner)
 	f.calls = append(f.calls, "resume:"+owner)
+	return held
 }
 
 func (f *fakeAdmissionControl) AdmissionStatus() executor.AdmissionStatus {
@@ -289,7 +295,7 @@ func TestControlAdmissionAuditLine(t *testing.T) {
 	for _, st := range steps {
 		t.Run(st.name, func(t *testing.T) {
 			log := readLog()
-			beforeAudit, beforeWarn := len(controlAuditLines(log)), strings.Count(log, warn)
+			beforeLen, beforeAudit := len(log), len(controlAuditLines(log))
 			var code int
 			var body string
 			if st.header != nil {
@@ -310,11 +316,118 @@ func TestControlAdmissionAuditLine(t *testing.T) {
 					t.Errorf("audit line has no %q:\n%s", p, lines[0])
 				}
 			}
-			if got := strings.Count(log, warn) - beforeWarn; got != st.wantWarn {
-				t.Fatalf("call wrote %d Warn lines, want %d:\n%s", got, st.wantWarn, log)
+			added := log[beforeLen:]
+			warnLines := linesWith(added, warn)
+			if len(warnLines) != st.wantWarn {
+				t.Fatalf("call wrote %d Warn lines, want %d:\n%s", len(warnLines), st.wantWarn, added)
 			}
-			if st.wantWarn > 0 && !strings.Contains(log, "level=WARN") {
-				t.Fatalf("pause line is not a Warn line:\n%s", log)
+			for _, l := range warnLines {
+				if !strings.Contains(l, "level=WARN") {
+					t.Fatalf("pause line is not a Warn line:\n%s", l)
+				}
+			}
+		})
+	}
+}
+
+// linesWith returns the lines of log that hold text.
+func linesWith(log, text string) []string {
+	var lines []string
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, text) {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// gatedAdmissionControl holds each pause call until every expected call has
+// arrived, so all of them run at the same moment (GH-7112).
+type gatedAdmissionControl struct {
+	fakeAdmissionControl
+	gate sync.WaitGroup
+}
+
+func (g *gatedAdmissionControl) PauseAdmissionFor(owner string) bool {
+	g.gate.Done()
+	done := make(chan struct{})
+	go func() {
+		g.gate.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+	return g.fakeAdmissionControl.PauseAdmissionFor(owner)
+}
+
+// TestControlAdmissionOneWarnForParallelPause: pause calls at the same moment
+// write exactly one Warn line of a new operator pause (GH-7112).
+func TestControlAdmissionOneWarnForParallelPause(t *testing.T) {
+	const calls = 20
+	const warn = "admission paused by the operator: the pause stays until a resume call, a crash or a hand restart of the daemon; the self-upgrade waits while it is in force"
+
+	cases := []struct {
+		name string
+		src  func() admissionSources
+	}{
+		{name: "dispatcher", src: func() admissionSources { return executor.NewDispatcher(nil, nil, nil) }},
+		{name: "source that holds each pause until all calls arrive", src: func() admissionSources {
+			g := &gatedAdmissionControl{}
+			g.gate.Add(calls)
+			return g
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			readLog := captureControlLog(t)
+			srv := newControlAdmissionGateway(t, tc.src())
+
+			start := make(chan struct{})
+			errs := make(chan error, calls)
+			var wg sync.WaitGroup
+			for i := 0; i < calls; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					req, err := http.NewRequest(http.MethodPost, srv.URL+controlAdmissionPausePath, nil)
+					if err != nil {
+						errs <- err
+						return
+					}
+					req.Header.Set("Authorization", "Bearer "+controlTestControlToken)
+					req.Header.Set(controlActorHeader, "alice")
+					resp, err := http.DefaultClient.Do(req)
+					if err != nil {
+						errs <- err
+						return
+					}
+					_, _ = io.Copy(io.Discard, resp.Body)
+					_ = resp.Body.Close()
+					if resp.StatusCode != http.StatusOK {
+						errs <- fmt.Errorf("POST %s = %d, want 200", controlAdmissionPausePath, resp.StatusCode)
+					}
+				}()
+			}
+			close(start)
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				t.Fatal(err)
+			}
+
+			log := readLog()
+			warnLines := linesWith(log, warn)
+			if len(warnLines) != 1 {
+				t.Fatalf("%d parallel pause calls wrote %d Warn lines, want 1:\n%s", calls, len(warnLines), strings.Join(warnLines, "\n"))
+			}
+			if !strings.Contains(warnLines[0], "level=WARN") {
+				t.Fatalf("pause line is not a Warn line:\n%s", warnLines[0])
+			}
+			if got := len(controlAuditLines(log)); got != calls {
+				t.Fatalf("audit lines = %d, want %d", got, calls)
 			}
 		})
 	}

@@ -299,7 +299,7 @@ type admissionStatusBody struct {
 }
 
 // printStatusDaemonLines prints the lines pilot status gets from the daemon:
-// the usage-limit admission pause, then the billing mode in force.
+// the admission pause, then the billing mode in force.
 func printStatusDaemonLines(w io.Writer, st admissionStatusBody) {
 	if line := admissionPauseLine(st); line != "" {
 		_, _ = fmt.Fprintln(w, line)
@@ -309,18 +309,34 @@ func printStatusDaemonLines(w io.Writer, st admissionStatusBody) {
 	}
 }
 
-// admissionPauseLine renders the one status line for a usage-limit pause, or
-// "" when that owner is not holding admission.
+// admissionPauseLine renders the one status line for an admission pause, or
+// "" when admission is not paused. GH-7112: each owner set has its own line.
+// A resume time is shown as "resumes at" only when the usage-limit owner is
+// the sole owner; with another owner beside it the window end does not end
+// the pause.
 func admissionPauseLine(st admissionStatusBody) string {
-	if !st.AdmissionPaused || st.AdmissionResumesAt == nil {
+	if !st.AdmissionPaused || len(st.AdmissionPauseOwners) == 0 {
 		return ""
 	}
+	usageLimit := false
+	var others []string
 	for _, o := range st.AdmissionPauseOwners {
 		if o == executor.AdmissionPauseOwnerUsageLimit {
-			return fmt.Sprintf("admission paused: usage limit, resumes at %s", st.AdmissionResumesAt.Local().Format(time.RFC1123))
+			usageLimit = true
+			continue
 		}
+		others = append(others, o)
 	}
-	return ""
+	switch {
+	case !usageLimit && len(others) == 1 && others[0] == executor.AdmissionPauseOwnerOperator:
+		return "admission paused: operator, until a resume call"
+	case usageLimit && st.AdmissionResumesAt != nil && len(others) == 0:
+		return fmt.Sprintf("admission paused: usage limit, resumes at %s", st.AdmissionResumesAt.Local().Format(time.RFC1123))
+	case usageLimit && st.AdmissionResumesAt != nil:
+		return fmt.Sprintf("admission paused: usage limit (window ends at %s) and %s; a resume call is necessary",
+			st.AdmissionResumesAt.Local().Format(time.RFC1123), strings.Join(others, ", "))
+	}
+	return "admission paused: " + strings.Join(st.AdmissionPauseOwners, ", ")
 }
 
 // fetchStatusBody asks the running daemon for GET /api/v1/status; ok is false

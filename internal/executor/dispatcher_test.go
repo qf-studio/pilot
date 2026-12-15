@@ -9582,3 +9582,51 @@ func TestDispatcher_GateEnvironmentAdoptionReasonHasRepair(t *testing.T) {
 		}
 	}
 }
+
+// TestDispatcher_AdmissionOwnerReturnValues pins GH-7112: PauseAdmissionFor
+// reports a new owner and ResumeAdmissionFor a held owner; a resume of an
+// owner that held no pause writes no log line and signals no worker.
+func TestDispatcher_AdmissionOwnerReturnValues(t *testing.T) {
+	const owner = AdmissionPauseOwnerOperator
+	d := NewDispatcher(nil, nil, nil)
+	var logs bytes.Buffer
+	d.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	w := &ProjectWorker{signal: make(chan struct{}, 1)}
+	d.workers["/tmp/pilot-gh7112-project"] = w
+
+	steps := []struct {
+		name       string
+		call       func() bool
+		want       bool
+		wantPaused bool
+		wantSignal bool
+		wantLog    string // "" means the step writes no log line
+	}{
+		{name: "pause new", call: func() bool { return d.PauseAdmissionFor(owner) }, want: true, wantPaused: true, wantLog: "dispatcher admission paused"},
+		{name: "pause again", call: func() bool { return d.PauseAdmissionFor(owner) }, want: false, wantPaused: true},
+		{name: "resume held", call: func() bool { return d.ResumeAdmissionFor(owner) }, want: true, wantSignal: true, wantLog: "dispatcher admission resumed"},
+		{name: "resume not held", call: func() bool { return d.ResumeAdmissionFor(owner) }, want: false},
+	}
+	for _, st := range steps {
+		logs.Reset()
+		if got := st.call(); got != st.want {
+			t.Fatalf("%s: result = %v, want %v", st.name, got, st.want)
+		}
+		if got := d.IsAdmissionPaused(); got != st.wantPaused {
+			t.Fatalf("%s: IsAdmissionPaused = %v, want %v", st.name, got, st.wantPaused)
+		}
+		signaled := false
+		select {
+		case <-w.signal:
+			signaled = true
+		default:
+		}
+		if signaled != st.wantSignal {
+			t.Fatalf("%s: worker signaled = %v, want %v", st.name, signaled, st.wantSignal)
+		}
+		got := strings.TrimSpace(logs.String())
+		if st.wantLog == "" && got != "" || !strings.Contains(got, st.wantLog) {
+			t.Fatalf("%s: log = %q, want %q", st.name, got, st.wantLog)
+		}
+	}
+}
