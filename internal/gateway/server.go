@@ -93,10 +93,12 @@ type AdmissionStatusSource interface {
 
 // AdmissionControlSource pauses and resumes the admission of new tickets for
 // one owner (GH-7053): the control routes admission/pause and
-// admission/resume. *executor.Dispatcher implements it.
+// admission/resume. *executor.Dispatcher implements it. PauseAdmissionFor
+// reports true when the owner was not paused before the call;
+// ResumeAdmissionFor reports true when the owner held a pause (GH-7112).
 type AdmissionControlSource interface {
-	PauseAdmissionFor(owner string)
-	ResumeAdmissionFor(owner string)
+	PauseAdmissionFor(owner string) bool
+	ResumeAdmissionFor(owner string) bool
 }
 
 // BillingOverrideSource exposes the runtime billing-mode override (GH-6052) to

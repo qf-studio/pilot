@@ -20,8 +20,15 @@ type fakeAdmissionPauser struct {
 	resumed []string
 }
 
-func (f *fakeAdmissionPauser) PauseAdmissionFor(owner string)  { f.paused = append(f.paused, owner) }
-func (f *fakeAdmissionPauser) ResumeAdmissionFor(owner string) { f.resumed = append(f.resumed, owner) }
+func (f *fakeAdmissionPauser) PauseAdmissionFor(owner string) bool {
+	f.paused = append(f.paused, owner)
+	return true
+}
+
+func (f *fakeAdmissionPauser) ResumeAdmissionFor(owner string) bool {
+	f.resumed = append(f.resumed, owner)
+	return true
+}
 
 // TestAlertPlatformBreakerTransition_NoTransition_AdmissionPauserNotCalled
 // covers the "disabled-by-config is byte-identical no-op" criterion for the

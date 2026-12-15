@@ -442,21 +442,15 @@ func (s *Server) handleControlAdmission(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if pause {
-		wasHeld := false
-		for _, o := range status.AdmissionStatus().Owners {
-			if o == owner {
-				wasHeld = true
-				break
-			}
-		}
-		control.PauseAdmissionFor(owner)
-		if !wasHeld {
+		// GH-7112: the source decides a new pause under its own lock, so of
+		// two pause calls at the same moment only one writes the Warn line.
+		if control.PauseAdmissionFor(owner) {
 			logging.WithComponent("gateway").Warn("admission paused by the operator: the pause stays until a resume call, a crash or a hand restart of the daemon; the self-upgrade waits while it is in force",
 				slog.String("owner", owner),
 				slog.String("by", controlActor(r)))
 		}
 	} else {
-		control.ResumeAdmissionFor(owner)
+		_ = control.ResumeAdmissionFor(owner)
 	}
 
 	st := status.AdmissionStatus()

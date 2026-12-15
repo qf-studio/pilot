@@ -10,20 +10,31 @@ import (
 
 func TestAdmissionPauseLine(t *testing.T) {
 	at := time.Date(2026, 10, 26, 14, 5, 0, 0, time.UTC)
+	atText := at.Local().Format(time.RFC1123)
+	paused := func(resumesAt *time.Time, owners ...string) admissionStatusBody {
+		return admissionStatusBody{AdmissionPaused: true, AdmissionPauseOwners: owners, AdmissionResumesAt: resumesAt}
+	}
 	tests := []struct {
 		name string
 		st   admissionStatusBody
-		want string // substring; "" means no line
+		want string // the whole line; "" means no line
 	}{
 		{"not paused", admissionStatusBody{}, ""},
-		{"paused by another owner", admissionStatusBody{AdmissionPaused: true, AdmissionPauseOwners: []string{"platform-breaker"}}, ""},
-		{"usage limit", admissionStatusBody{AdmissionPaused: true, AdmissionPauseOwners: []string{"usage-limit"}, AdmissionResumesAt: &at}, "admission paused: usage limit, resumes at "},
+		{"paused with no owner", paused(nil), ""},
+		{"operator only", paused(nil, "operator"), "admission paused: operator, until a resume call"},
+		{"usage limit only", paused(&at, "usage-limit"), "admission paused: usage limit, resumes at " + atText},
+		{"usage limit and operator", paused(&at, "operator", "usage-limit"),
+			"admission paused: usage limit (window ends at " + atText + ") and operator; a resume call is necessary"},
+		{"usage limit and two more owners", paused(&at, "operator", "platform-breaker", "usage-limit"),
+			"admission paused: usage limit (window ends at " + atText + ") and operator, platform-breaker; a resume call is necessary"},
+		{"another owner", paused(nil, "platform-breaker"), "admission paused: platform-breaker"},
+		{"operator and another owner", paused(nil, "operator", "self-upgrade"), "admission paused: operator, self-upgrade"},
+		{"usage limit with no resume time", paused(nil, "usage-limit"), "admission paused: usage-limit"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := admissionPauseLine(tt.st)
-			if tt.want == "" && got != "" || !strings.HasPrefix(got, tt.want) {
-				t.Fatalf("line = %q, want prefix %q", got, tt.want)
+			if got := admissionPauseLine(tt.st); got != tt.want {
+				t.Fatalf("line = %q, want %q", got, tt.want)
 			}
 		})
 	}

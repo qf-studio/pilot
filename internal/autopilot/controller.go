@@ -997,9 +997,12 @@ type epicParentStep struct {
 // Implemented by *executor.Dispatcher's PauseAdmissionFor/ResumeAdmissionFor;
 // declared here (not imported from internal/executor) since executor already
 // depends on autopilot for PR staging — importing back would cycle.
+//
+// The results (GH-7112) report a new owner and a held owner; the controller
+// does not use them.
 type AdmissionPauser interface {
-	PauseAdmissionFor(owner string)
-	ResumeAdmissionFor(owner string)
+	PauseAdmissionFor(owner string) bool
+	ResumeAdmissionFor(owner string) bool
 }
 
 // PlatformBreakerAdmissionPauseOwner is the Dispatcher.PauseAdmissionFor /
