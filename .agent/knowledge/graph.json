@@ -4080,7 +4080,9 @@
           "deployment"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/7105"
+          "https://github.com/qf-studio/pilot/issues/7105",
+          "https://github.com/qf-studio/pilot/issues/7111",
+          "https://github.com/qf-studio/pilot/issues/7112"
         ]
       }
     },
