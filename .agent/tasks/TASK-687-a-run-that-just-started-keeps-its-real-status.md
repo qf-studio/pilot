@@ -1,6 +1,6 @@
 # TASK-687: A run that just started keeps its real status — the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event
 
-**Status**: 🚀 **A1 DISPATCHED 12-15 19:25Z → [pilot#7103](https://github.com/qf-studio/pilot/issues/7103) (`pilot` + `no-decompose`), with the founder's go ("Yes, one ticket after the release"). Held: LEG B1 (the reconcile of a daemon start) until #7103 is merged, because it uses the helper of A1; its default rule is in the decision table and the founder can change it before the dispatch. Deviation from the go: two legs in sequence, not one ticket.** Before: 📝 **12-15 19:25Z: planned from the session review of PR 7101 and one research pass on `origin/main`.**
+**Status**: 🔎 **12-15 20:00Z: session review of PR 7106 (#7103), level high, verified by one research pass on the pull request head: the sweep part and the age helper have no finding; the new end event has one important fault (a completed event on a row that a different writer ended) and three small ones; two comments are wrong. No block for the merge: the fault needs a daemon restart inside a bootstrap session, and the row is stalled with or without the pull request. Repair: LEG A2, held with LEG B1 until #7103 is merged; then both go together (different files).** Before: 🚀 **A1 DISPATCHED 12-15 19:25Z → [pilot#7103](https://github.com/qf-studio/pilot/issues/7103) (`pilot` + `no-decompose`), with the founder's go ("Yes, one ticket after the release"). Held: LEG B1 (the reconcile of a daemon start) until #7103 is merged, because it uses the helper of A1; its default rule is in the decision table and the founder can change it before the dispatch. Deviation from the go: two legs in sequence, not one ticket.** Before: 📝 **12-15 19:25Z: planned from the session review of PR 7101 and one research pass on `origin/main`.**
 **Created**: 2026-12-15
 **Assignee**: Pilot (legs), the session (plan, reviews)
 **Parent**: [TASK-549](TASK-549-legacy-repo-navigator-bootstrap.md) (legacy repo bootstrap) · **Sibling**: [TASK-581](TASK-581-bootstrap-unit-economics.md) (the cost measurement needs a bootstrap run with a true status)
@@ -49,6 +49,7 @@ A run that just started keeps its real status in each sweep of the daemon. A boo
 
 ### Phase 2: The start of the daemon
 - [ ] 2. The reconcile of a daemon start leaves a bootstrap run in progress alone (LEG B1) (needs 1)
+- [ ] 3. The end event of a bootstrap run follows the real state of its row (LEG A2) (needs 1)
 
 ### Waits for you
 - [ ] The rule of LEG B before its dispatch: the default is "bootstrap rows younger than the bootstrap time limit plus a margin". Say so if you want a different rule.
@@ -206,6 +207,57 @@ An owner process id column in the executions table. A young row rule for a dispa
 
 - Navigator TASK-687 in this repo
 - #7097 and PR 7101
+
+### LEG A2 — repo: qf-studio/pilot — title: fix(executor): the end event of a bootstrap run follows the real state of its row — no completed event on a row that a different writer ended, no missed event after a metrics error, and a cut session says so
+
+probe: present qf-studio/pilot func[[:space:]]TestNavigatorBootstrap_WritesEndEvent\(
+probe: present qf-studio/pilot func[[:space:]]\(e[[:space:]]\*Execution\)[[:space:]]StartReference\(
+probe: absent  qf-studio/pilot func[[:space:]]bootstrapEndEven[t]\(
+
+Depends on: #{{A1}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{A1}} merged first: that issue adds the end event that this issue corrects.
+
+Navigator TASK-687. #{{A1}} made `executeNavigatorBootstrap` in `internal/executor/navigator_bootstrap.go` write an end event after `lifecycle.Finish`: `memory.StageCompleted` when the run has no error, else `memory.StageFailed`, and only when `Finish` returns no error. A review found four faults in that code:
+
+- `Finish` returns no error when its status write is refused because a different writer already ended the row (for example the reconcile of a daemon start set it to stalled). The store method returns a bool for "applied", and `Persist` in `internal/executor/lifecycle.go` drops it. So the code adds a completed event to a stalled row.
+- `Persist` returns the error of the metrics write also when the status write landed. The code then writes no end event, and the row is completed with only its start event.
+- The doc comment of `Persist` has a rule: a caller that records a terminal event calls `recordExecutionEvent` before `Persist`, not after, so a reader that sees the terminal status finds the event. The dispatcher follows it: `Classify`, the event, then `Persist`. The bootstrap code records after.
+- A session that the time limit or the turn limit cut has the field Partial set and no error. Its end event says "navigator bootstrap completed".
+
+Two comments are wrong after #{{A1}}: the doc comment of `TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt` in `internal/memory/store_test.go` now sits above `TestExecutionStartReference`, and a comment in `internal/alerts/engine.go` names the deleted helper staleReference.
+
+## Scope
+
+1. `internal/executor/navigator_bootstrap.go`: one helper `bootstrapEndEvent(runErr error, partial bool, projectPath string)` that returns the stage and the detail text: failed with "navigator bootstrap failed: PATH" for an error; completed with "navigator bootstrap partial (time limit or turn limit): PATH" for a partial session; completed with "navigator bootstrap completed: PATH" for each other case.
+2. In `executeNavigatorBootstrap`, replace the call of `lifecycle.Finish` and the event code after it with the order of the dispatcher: `lifecycle.Classify`; then read the row of the execution id from the store; when the read has no error and the status of the row is not terminal, record the end event with `r.recordExecutionEvent`; then `lifecycle.Persist`. Use the helper of the package that already says whether a status is terminal; do not write a new list of statuses. A row that is already terminal gets no end event from the bootstrap. A `Persist` error is logged as today and does not remove the event.
+3. Keep the rule of #{{A1}}: no event when the execution id is empty.
+4. `internal/memory/store_test.go`: move `TestExecutionStartReference` with its own comment so the GH-4033 comment is again directly above `TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt`. `internal/alerts/engine.go`: the comment names the method StartReference of the Execution type.
+5. Tests in `internal/executor/navigator_bootstrap_test.go`:
+   - `TestBootstrapEndEvent`: one row for each of the three cases of the helper.
+   - In `TestNavigatorBootstrap_WritesEndEvent`, a case "a different writer ends the row during the session": the script hook of the fake backend of that file sets the row to stalled with the guarded status method of the store; after the run the events of the row have no completed event and the status is stalled.
+   - A case "the metrics write fails after the status write": make the metrics write fail from the script hook (for example drop its table through the test store); after the run the status is completed and the events are the start event and one completed event.
+   - The two cases of #{{A1}} stay and pass.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ ./internal/memory/ ./internal/alerts/ -run 'NavigatorBootstrap|BootstrapEndEvent|StartReference|Stale'` passes; paste the output into the PR body.
+- [ ] Record the end event with no look at the row -> the case "a different writer ends the row" fails
+- [ ] Record the end event after Persist and only with no error -> the case "the metrics write fails" fails
+- [ ] Return "completed" text for a partial session -> its row of TestBootstrapEndEvent fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A new field of the outcome of `Finish` that says whether the write landed (a change for each caller). The reconcile of a daemon start. The orphan sweep. The heal code of the history ladder. The dashboard.
+
+## Refs
+
+- Navigator TASK-687 in this repo
+- #{{A1}} and its pull request 7106
 
 ---
 
