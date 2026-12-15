@@ -5892,6 +5892,64 @@ func TestFindOrphanedRunningExecutions_NoExclusions(t *testing.T) {
 	}
 }
 
+// TestFindOrphanedRunningExecutions_ReturnsRowAge verifies that each
+// candidate carries the times the sweep measures a row with no event from:
+// started_at when the row has one, and always created_at. GH-7097.
+func TestFindOrphanedRunningExecutions_ReturnsRowAge(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	created := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	// Inserted straight as running: no started_at.
+	if err := store.SaveExecution(&Execution{ID: "run-no-start", TaskID: "bootstrap-2026-12-15", ProjectPath: "/proj", Status: "running", CreatedAt: created}); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+	// Queued, then picked up: started_at stamped by the running transition.
+	if err := store.SaveExecution(&Execution{ID: "run-started", TaskID: "GH-2", ProjectPath: "/proj", Status: "queued", CreatedAt: created}); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+	if err := store.UpdateExecutionStatus("run-started", "running"); err != nil {
+		t.Fatalf("UpdateExecutionStatus: %v", err)
+	}
+
+	results, err := store.FindOrphanedRunningExecutions(nil)
+	if err != nil {
+		t.Fatalf("FindOrphanedRunningExecutions: %v", err)
+	}
+	byID := make(map[string]*Execution, len(results))
+	for _, r := range results {
+		byID[r.ID] = r
+	}
+
+	tests := []struct {
+		id          string
+		wantStarted bool
+	}{
+		{id: "run-no-start", wantStarted: false},
+		{id: "run-started", wantStarted: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			got, ok := byID[tt.id]
+			if !ok {
+				t.Fatalf("%s: not returned as a candidate", tt.id)
+			}
+			if !got.CreatedAt.Equal(created) {
+				t.Errorf("CreatedAt = %v, want %v", got.CreatedAt, created)
+			}
+			if (got.StartedAt != nil) != tt.wantStarted {
+				t.Fatalf("StartedAt = %v, want set=%v", got.StartedAt, tt.wantStarted)
+			}
+			if tt.wantStarted && time.Since(*got.StartedAt) > time.Minute {
+				t.Errorf("StartedAt = %v, want about now", *got.StartedAt)
+			}
+		})
+	}
+}
+
 // TestResolveOrphanedRunningExecution_MergedHealsToCompleted verifies that
 // passing a non-empty prURL (merge evidence found) flips the row to
 // 'completed' and stamps the URL. TASK-399/GH-4209.

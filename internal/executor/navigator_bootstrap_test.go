@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/qf-studio/pilot/internal/logging"
+	"github.com/qf-studio/pilot/internal/memory"
 )
 
 // bootstrapFakeBackend stands in for the Claude Code CLI. A scripted session
@@ -491,6 +492,16 @@ func TestNavigatorBootstrap_RecordsExecutionRow(t *testing.T) {
 	}
 	if row.Status != "completed" {
 		t.Errorf("status = %q, want completed", row.Status)
+	}
+
+	// GH-7097: the row carries its start event, the heartbeat the orphan
+	// sweep reads.
+	events, err := store.ListExecutionEvents(row.ID)
+	if err != nil {
+		t.Fatalf("ListExecutionEvents: %v", err)
+	}
+	if len(events) == 0 || events[0].Stage != memory.StageBootstrapStarted {
+		t.Errorf("first event = %+v, want %s", events, memory.StageBootstrapStarted)
 	}
 
 	// A second run the same day claims the next generation instead of failing.

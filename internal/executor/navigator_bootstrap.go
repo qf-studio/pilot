@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/memory"
 )
 
 const (
@@ -307,6 +309,10 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 // beginBootstrapExecution creates the executions row (running) with key_source
 // like any execution. A repeat run on the same day claims the next
 // generation. Returns "" when there is no store or the claim was lost.
+//
+// GH-7097: the row gets a bootstrap_started event at once, its heartbeat for
+// the orphan-running sweep of a daemon (whose dispatcher never holds this
+// task id) and the first line of its run story.
 func (r *Runner) beginBootstrapExecution(lifecycle *ExecutionLifecycle, task *Task) string {
 	if r.logStore == nil {
 		return ""
@@ -320,6 +326,7 @@ func (r *Runner) beginBootstrapExecution(lifecycle *ExecutionLifecycle, task *Ta
 		r.log.Warn("Failed to record navigator bootstrap execution", slog.Any("error", err))
 		return ""
 	}
+	r.recordExecutionEvent(id, memory.StageBootstrapStarted, "navigator bootstrap started: "+task.ProjectPath)
 	return id
 }
 
