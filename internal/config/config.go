@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1068,6 +1069,12 @@ var envVarRefPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-
 // auth silently fails instead of erroring at load time.
 var sensitiveConfigKeyPattern = regexp.MustCompile(`(?i)(token|key|secret|password)`)
 
+// optionalSecretConfigKeys are sensitive keys whose empty value means "off",
+// so an unset reference gets the warning, not the error (GH-7083): a config
+// with write_token can meet an environment file that has no value yet, and
+// the release must change nothing there.
+var optionalSecretConfigKeys = map[string]bool{"write_token": true}
+
 // checkEnvVarReferences pre-scans raw config YAML for ${VAR}/$VAR references
 // before os.ExpandEnv runs, and reports any that resolve to an empty value.
 // If the reference sits on a line whose key looks sensitive (token, key,
@@ -1093,7 +1100,7 @@ func checkEnvVarReferences(raw string) error {
 			}
 
 			key := configKeyFromLine(line)
-			if sensitiveConfigKeyPattern.MatchString(key) {
+			if sensitiveConfigKeyPattern.MatchString(key) && !optionalSecretConfigKeys[key] {
 				return fmt.Errorf("config: environment variable %q referenced by sensitive key %q at line %d is unset or empty: %s", varName, key, i+1, strings.TrimSpace(line))
 			}
 			log.Printf("WARN: config: environment variable %q at line %d is unset or empty: %s", varName, i+1, strings.TrimSpace(line))
@@ -1613,6 +1620,26 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("auth.control_token has a space at its start or end")
 		}
 	}
+	// GH-7083: a write token needs the type api-token and a read token, and
+	// must differ from the read token and the control token. Empty, or
+	// spaces only, is valid and means off: an unset ${NAME} expands to "".
+	// No error text holds a token value.
+	if c.Auth != nil && strings.TrimSpace(c.Auth.WriteToken) != "" {
+		switch {
+		case c.Auth.Type != gateway.AuthTypeAPIToken:
+			return fmt.Errorf("auth.write_token needs auth.type %s, got %q", gateway.AuthTypeAPIToken, c.Auth.Type)
+		case c.Auth.Token == "":
+			return fmt.Errorf("auth.write_token needs auth.token to be set")
+		case c.Auth.WriteToken == c.Auth.Token:
+			return fmt.Errorf("auth.write_token must differ from auth.token")
+		case c.Auth.ControlToken != "" && c.Auth.WriteToken == c.Auth.ControlToken:
+			return fmt.Errorf("auth.write_token must differ from auth.control_token")
+		case strings.TrimSpace(c.Auth.WriteToken) != c.Auth.WriteToken:
+			// A client trims the value it sends, so such a token closes
+			// routes that no client can pass.
+			return fmt.Errorf("auth.write_token has a space at its start or end")
+		}
+	}
 	if c.Auth != nil && c.Auth.Type == gateway.AuthTypeAPIToken && c.Auth.Token == "" {
 		return fmt.Errorf("API token is required when auth type is api-token")
 	}
@@ -1905,14 +1932,41 @@ func (c *Config) GatewayControlToken() (token, reason string) {
 	return c.Auth.ControlToken, ""
 }
 
+// GatewayWriteToken returns the write token that guards the routes of
+// /api/v1/ that change state (GH-7083), or "" when the gate stays off.
+//
+// The token is returned only when GatewayAuthConfig is not nil (type
+// api-token with a token) and auth.write_token is not empty after a trim:
+// an empty value is "not set", as the loader expands an unset ${NAME} to
+// "". Like GatewayControlToken, this is the gate both start sites use
+// (through NewGatewayServer), so the rules of Validate hold here too: a
+// write token equal to the read token or to the control token gives "" and
+// one Warn line with no token value.
+func (c *Config) GatewayWriteToken() string {
+	auth := c.GatewayAuthConfig()
+	if auth == nil || strings.TrimSpace(auth.WriteToken) == "" {
+		return ""
+	}
+	switch {
+	case auth.WriteToken == auth.Token:
+		slog.Warn("write token is off: auth.write_token equals auth.token")
+		return ""
+	case auth.ControlToken != "" && auth.WriteToken == auth.ControlToken:
+		slog.Warn("write token is off: auth.write_token equals auth.control_token")
+		return ""
+	}
+	return auth.WriteToken
+}
+
 // NewGatewayServer builds the gateway server of the daemon from gwCfg: the
-// read auth of GatewayAuthConfig and the control token of
-// GatewayControlToken, set before any route is registered. Both start sites
-// (gateway mode in internal/pilot/pilot.go, polling mode in
-// cmd/pilot/main.go) call it, so the two cannot drift.
+// read auth of GatewayAuthConfig, the control token of GatewayControlToken
+// and the write token of GatewayWriteToken, set before any route is
+// registered. Both start sites (gateway mode in internal/pilot/pilot.go,
+// polling mode in cmd/pilot/main.go) call it, so the two cannot drift.
 func (c *Config) NewGatewayServer(gwCfg *gateway.Config) *gateway.Server {
 	server := gateway.NewServerWithAuth(gwCfg, c.GatewayAuthConfig())
 	server.SetControlToken(c.GatewayControlToken())
+	server.SetWriteToken(c.GatewayWriteToken())
 	return server
 }
 

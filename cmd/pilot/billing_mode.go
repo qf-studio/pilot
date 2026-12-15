@@ -184,7 +184,13 @@ func callBillingMode(cfg *config.Config, method string, req *billingModeRequestB
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
 	if auth := cfg.GatewayAuthConfig(); auth != nil {
-		httpReq.Header.Set("Authorization", "Bearer "+auth.Token)
+		token := auth.Token
+		// GH-7083: a POST changes state; with a write token it needs that
+		// token. The GET keeps the read token.
+		if write := cfg.GatewayWriteToken(); write != "" && method != http.MethodGet {
+			token = write
+		}
+		httpReq.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	client := &http.Client{Timeout: billingModeClientTimeout}

@@ -341,6 +341,8 @@ type Server struct {
 	commit                   string                    // GH-4864: VCS commit parsed from version (see commitFromVersion), derived by SetVersion
 	controlToken             string                    // GH-7052: opens /api/v1/control/; "" = no control routes
 	controlOffReason         string                    // GH-7052: why controlToken is "", for the start log
+	writeToken               string                    // GH-7083: guards the API routes that change state; "" = off
+	apiRoutes                []apiRoute                // GH-7083: each route of the API group, as the last newMux registered it
 }
 
 // Config holds gateway server configuration including network binding options.
@@ -503,40 +505,48 @@ func (s *Server) newMux() http.Handler {
 	mux.HandleFunc("/live", s.handleLive)
 	mux.HandleFunc("/metrics", s.handleMetrics)
 
-	// Protected API endpoints (auth required when configured)
-	apiMux := http.NewServeMux()
-	apiMux.HandleFunc("/api/v1/status", s.handleStatus)
-	apiMux.HandleFunc("/api/v1/billing-mode", s.handleBillingMode) // GH-6052
-	apiMux.HandleFunc("/api/v1/tasks", s.handleTasks)
-	apiMux.HandleFunc("/api/v1/autopilot", s.handleAutopilot)
-	apiMux.HandleFunc("/api/v1/metrics", s.handleDashboardMetrics)
-	apiMux.HandleFunc("/api/v1/queue", s.handleDashboardQueue)
-	apiMux.HandleFunc("/api/v1/history", s.handleDashboardHistory)
-	apiMux.HandleFunc("/api/v1/logs", s.handleDashboardLogs)
-	apiMux.HandleFunc("/api/v1/daemon-log", s.handleDaemonLog) // GH-6998
-	apiMux.HandleFunc("/api/v1/alerts", s.handleAlerts)        // GH-7036
-	apiMux.HandleFunc("/api/v1/gitgraph", s.handleGitGraph)
-	apiMux.HandleFunc("/api/v1/gitgraph/projects", s.handleGitGraphProjects)
-	apiMux.HandleFunc("GET /api/v1/approvals", s.handleApprovals)
-	apiMux.HandleFunc("POST /api/v1/approvals/{requestId}/decision", s.handleApprovalDecision)
-	apiMux.HandleFunc("POST /api/v1/learnings", s.handleLearnings)             // GH-6011
-	apiMux.HandleFunc("GET /api/v1/executions/usage", s.handleExecutionsUsage) // GH-5676
-	apiMux.HandleFunc("GET /api/v1/executions/daily-cap", s.handleDailyCap)    // GH-5809
-	apiMux.HandleFunc("/api/v1/budget", s.handleBudget)                        // GH-7037
-	apiMux.HandleFunc("GET /api/v1/briefs/latest", s.handleBriefsLatest)       // GH-5791
-	apiMux.HandleFunc("GET /api/v1/briefs", s.handleBriefs)                    // GH-5791
-	apiMux.HandleFunc("GET /api/v1/executions/{id}", s.handleExecutionRead)    // GH-5790
-	apiMux.HandleFunc("GET /api/v1/executions/{id}/events", s.handleExecutionEvents)
-	apiMux.HandleFunc("GET /api/v1/tasks/{taskId}", s.handleTaskRead) // GH-5790
-	apiMux.HandleFunc("GET /api/v1/tasks/{taskId}/events", s.handleTaskEvents)
+	// Protected API endpoints (auth required when configured). GH-7083:
+	// each route goes in through api.handle with its access; a route that
+	// changes state is accessWrite, so with a write token in force it
+	// answers 403 to the read token. TestWriteTokenGateCoversEachStateRoute
+	// walks the list.
+	writeToken := s.writeTokenInForce()
+	logWriteTokenState(writeToken)
+	api := &apiRouteMux{mux: http.NewServeMux(), writeToken: writeToken}
+	// GH-7083: status, tasks, autopilot and budget change nothing for any
+	// method; the GET filter keeps a POST from reaching them (405).
+	api.handle("GET /api/v1/status", s.handleStatus, accessRead)
+	api.handle("/api/v1/billing-mode", s.handleBillingMode, accessWriteExceptGET) // GH-6052: GET reads, POST sets
+	api.handle("GET /api/v1/tasks", s.handleTasks, accessRead)
+	api.handle("GET /api/v1/autopilot", s.handleAutopilot, accessRead)
+	api.handle("/api/v1/metrics", s.handleDashboardMetrics, accessRead)
+	api.handle("/api/v1/queue", s.handleDashboardQueue, accessRead)
+	api.handle("/api/v1/history", s.handleDashboardHistory, accessRead)
+	api.handle("/api/v1/logs", s.handleDashboardLogs, accessRead)
+	api.handle("/api/v1/daemon-log", s.handleDaemonLog, accessRead) // GH-6998
+	api.handle("/api/v1/alerts", s.handleAlerts, accessRead)        // GH-7036
+	api.handle("/api/v1/gitgraph", s.handleGitGraph, accessRead)
+	api.handle("/api/v1/gitgraph/projects", s.handleGitGraphProjects, accessRead)
+	api.handle("GET /api/v1/approvals", s.handleApprovals, accessRead)
+	api.handle("POST /api/v1/approvals/{requestId}/decision", s.handleApprovalDecision, accessWrite)
+	api.handle("POST /api/v1/learnings", s.handleLearnings, accessWrite)            // GH-6011
+	api.handle("GET /api/v1/executions/usage", s.handleExecutionsUsage, accessRead) // GH-5676
+	api.handle("GET /api/v1/executions/daily-cap", s.handleDailyCap, accessRead)    // GH-5809
+	api.handle("GET /api/v1/budget", s.handleBudget, accessRead)                    // GH-7037
+	api.handle("GET /api/v1/briefs/latest", s.handleBriefsLatest, accessRead)       // GH-5791
+	api.handle("GET /api/v1/briefs", s.handleBriefs, accessRead)                    // GH-5791
+	api.handle("GET /api/v1/executions/{id}", s.handleExecutionRead, accessRead)    // GH-5790
+	api.handle("GET /api/v1/executions/{id}/events", s.handleExecutionEvents, accessRead)
+	api.handle("GET /api/v1/tasks/{taskId}", s.handleTaskRead, accessRead) // GH-5790
+	api.handle("GET /api/v1/tasks/{taskId}/events", s.handleTaskEvents, accessRead)
 
 	// GH-5003 / TASK-466 read leg: docs routes are always-on, unlike chat
 	// above — a pure file reader has no side effects, so there's no
 	// adapters.chat.enabled-style config gate (founder decision 2026-08-19).
-	apiMux.HandleFunc("GET /api/v1/docs/tree", s.handleDocsTree)
-	apiMux.HandleFunc("GET /api/v1/docs/file", s.handleDocsFile)
-	apiMux.HandleFunc("GET /api/v1/docs/summary", s.handleDocsSummary) // GH-5857
-	apiMux.HandleFunc("GET /api/v1/docs/search", s.handleDocsSearch)   // GH-6973
+	api.handle("GET /api/v1/docs/tree", s.handleDocsTree, accessRead)
+	api.handle("GET /api/v1/docs/file", s.handleDocsFile, accessRead)
+	api.handle("GET /api/v1/docs/summary", s.handleDocsSummary, accessRead) // GH-5857
+	api.handle("GET /api/v1/docs/search", s.handleDocsSearch, accessRead)   // GH-6973
 
 	// GH-4835: chat routes only exist when a ChatAPI has been wired
 	// (adapters.chat.enabled: true at both daemon construction sites). When
@@ -546,10 +556,14 @@ func (s *Server) newMux() http.Handler {
 	chatEnabled := s.chatAPI != nil
 	s.mu.RUnlock()
 	if chatEnabled {
-		apiMux.HandleFunc("POST /api/v1/chat/messages", s.handleChatMessages)
-		apiMux.HandleFunc("GET /api/v1/chat/conversations/{id}/events", s.handleChatEvents)
-		apiMux.HandleFunc("GET /api/v1/chat/projects", s.handleChatProjects)
+		api.handle("POST /api/v1/chat/messages", s.handleChatMessages, accessWrite)
+		api.handle("GET /api/v1/chat/conversations/{id}/events", s.handleChatEvents, accessRead)
+		api.handle("GET /api/v1/chat/projects", s.handleChatProjects, accessRead)
 	}
+	s.mu.Lock()
+	s.apiRoutes = api.routes
+	s.mu.Unlock()
+	var apiMux http.Handler = api
 
 	// Apply auth middleware to API routes
 	if s.auth != nil {

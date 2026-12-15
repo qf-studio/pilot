@@ -193,6 +193,8 @@ No additional configuration needed — Pilot monitors PR reviews on any PR it cr
 
 The `console` channel (`approval_source: "console"`) is for the hosted console. It sends nothing: Pilot stores the request, and the console lists the pending requests with `GET /api/v1/approvals` and decides each one with `POST /api/v1/approvals/{requestId}/decision`. It is registered whenever the gateway is running (a `gateway` block in the config, no `--no-gateway`), and needs no other setting.
 
+When the daemon has a write token (`auth.write_token`), the decision route needs the write token: it answers `403` with `{"error":"this route needs the write token","code":"write_token_required"}` to the read token (`auth.token`), while `GET /api/v1/approvals` still takes the read token. With `auth.write_token` empty or absent, the route takes the read token as before.
+
 ## Autopilot Integration
 
 Approval workflows integrate directly with the autopilot environment system:
