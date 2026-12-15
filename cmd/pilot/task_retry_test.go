@@ -747,7 +747,7 @@ func TestRetryGestureInProgressLabelRefused(t *testing.T) {
 			checker, fake, key := setupRetry(t, number, projectPath, retryCase{status: status, labels: []string{"pilot", github.LabelFailed, github.LabelBlocked, github.LabelInProgress}})
 			repickBackoff.recordDrop(key)
 			result, changes, err := checker.applyRetryGesture(context.Background(), fmt.Sprintf("GH-%d", number), projectPath)
-			if err != nil || result != gateway.TaskRetryInProgress || len(changes) != 0 {
+			if err != nil || !strings.HasPrefix(string(result), string(gateway.TaskRetryInProgress)+":") || len(changes) != 0 {
 				t.Fatalf("applyRetryGesture = %q, %v, %v; want in progress with no change", result, changes, err)
 			}
 			if _, served := fake.snapshot(); len(served) != 0 {
