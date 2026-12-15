@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
 
-const (
-	// callTimeout bounds one call to the daemon API.
-	callTimeout = 15 * time.Second
+// callTimeout bounds one call to the daemon API. A variable only so that a
+// test can make it small.
+var callTimeout = 15 * time.Second
 
+const (
 	// maxAnswerBytes caps the body that a tool returns: a larger body would
 	// fill the context of the agent that reads it. A body above the cap is
 	// cut and the answer ends with answerCutLine.
@@ -40,6 +43,20 @@ var (
 	errControlTokenRefused = errors.New("the daemon refused the control token")
 	errNoControlRoutes     = errors.New("the daemon has no control routes (they need a control token and run_as_user in its config)")
 )
+
+// noAnswerText is the start of the tool error of a control tool that is not
+// idempotent when the request was sent and no full answer came (GH-7078).
+const noAnswerText = "no answer from the daemon; the call may have been applied: read the state before a second try"
+
+// noAnswerError is an error of a call that came AFTER the whole request
+// was written: a time-out or a broken connection while the daemon may act
+// on the request. Its text is the text of today ("daemon not reachable
+// at ..."); a control tool that is not idempotent replaces it with
+// noAnswerText.
+type noAnswerError struct{ err error }
+
+func (e *noAnswerError) Error() string { return e.err.Error() }
+func (e *noAnswerError) Unwrap() error { return e.err }
 
 // caller sends GET calls with the read token and POST calls with the
 // control token to the daemon API.
@@ -121,17 +138,26 @@ func (c *caller) get(ctx context.Context, path string) (string, error) {
 	return answer(body), nil
 }
 
-// post sends a control call to path with the control token, never the read
-// token, and the actor header, and returns the body of a 200 or 202 answer.
-// A status in fixed gives its fixed error text (GH-7059). A 404 that the
-// route itself wrote for a missing object (routeNotFound) comes back with
-// its body; each other 404 means the control routes are absent (GH-7072).
-// As with get, no error text holds a token.
-func (c *caller) post(ctx context.Context, path string, payload []byte, fixed map[int]string, notFoundTexts []string) (string, error) {
+// post sends the control call of t to path with the control token, never
+// the read token, and the actor header, and returns the body of a 200 or
+// 202 answer. A status in t.statusErrors gives its fixed error text
+// (GH-7059). A 404 that the route itself wrote for a missing object
+// (routeNotFound) comes back with its body; each other 404 means the
+// control routes are absent (GH-7072). For a tool that is not idempotent,
+// a time-out or a broken connection after the request was written gives
+// noAnswerText with the read tool of t.stateTool (GH-7078); an error before
+// that (a refused connection) keeps "daemon not reachable". As with get, no
+// error text holds a token.
+func (c *caller) post(ctx context.Context, path string, payload []byte, t toolSpec) (string, error) {
 	status, body, err := c.do(ctx, http.MethodPost, path, c.controlToken, payload)
+	var noAnswer *noAnswerError
+	if err != nil && !t.idempotent && errors.As(err, &noAnswer) {
+		return "", fmt.Errorf("%s (%s)", noAnswerText, t.stateTool)
+	}
 	if err != nil {
 		return "", err
 	}
+	fixed := t.statusErrors
 	if text, ok := fixed[status]; ok {
 		return "", errors.New(text)
 	}
@@ -140,7 +166,7 @@ func (c *caller) post(ctx context.Context, path string, payload []byte, fixed ma
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "", errControlTokenRefused
 	case http.StatusNotFound:
-		if routeNotFound(body, notFoundTexts) {
+		if routeNotFound(body, t.notFoundTexts) {
 			return "", statusError(status, body)
 		}
 		return "", errNoControlRoutes
@@ -152,12 +178,27 @@ func (c *caller) post(ctx context.Context, path string, payload []byte, fixed ma
 }
 
 // do sends one call with the bearer token and returns the status and the
-// body, read up to one byte above maxAnswerBytes.
+// body, read up to one byte above maxAnswerBytes. An error after the whole
+// request was written is a *noAnswerError.
+//
+// Decision (GH-7078): "written" is the WroteRequest event of a client trace
+// with no error. A refused or failed dial never writes the request, so the
+// daemon cannot have acted on it. The trace goes into ctx before the call
+// context mark, so a Transport that sends a copy under CallContext (the
+// tunnel) still reports it.
 func (c *caller) do(ctx context.Context, method, path, token string, payload []byte) (int, []byte, error) {
 	var reqBody io.Reader
 	if payload != nil {
 		reqBody = bytes.NewReader(payload)
 	}
+	var written atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				written.Store(true)
+			}
+		},
+	})
 	req, err := http.NewRequestWithContext(WithCallContext(ctx), method, c.baseURL+path, reqBody)
 	if err != nil {
 		return 0, nil, fmt.Errorf("invalid daemon address %s", c.address())
@@ -178,13 +219,18 @@ func (c *caller) do(ctx context.Context, method, path, token string, payload []b
 		if errors.As(err, &ue) {
 			cause = ue.Err
 		}
-		return 0, nil, fmt.Errorf("daemon not reachable at %s: %v", c.address(), cause)
+		err = fmt.Errorf("daemon not reachable at %s: %v", c.address(), cause)
+		if written.Load() {
+			err = &noAnswerError{err: err}
+		}
+		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
 	if err != nil {
-		return 0, nil, fmt.Errorf("daemon not reachable at %s: reading the answer: %v", c.address(), err)
+		// The daemon began its answer: it got the whole request.
+		return 0, nil, &noAnswerError{err: fmt.Errorf("daemon not reachable at %s: reading the answer: %v", c.address(), err)}
 	}
 	return resp.StatusCode, body, nil
 }

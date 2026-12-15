@@ -1333,8 +1333,9 @@ type PRState struct {
 	ApprovalDecisionBy string
 	// ApprovalDecisionReason is the free-text reason given with a reject
 	// (GH-6305), or the instruction given with a "changes_requested" decision
-	// (GH-6926). Empty for an approve, for a timeout, and for a channel that
-	// carries no reason. Persisted with ApprovalDecisionBy so the PR comment
+	// (GH-6926), or the reason given with an approve over the HTTP decision
+	// routes (GH-7078: a record of why, read by no gate). Empty for a
+	// timeout and for a channel that carries no reason. Persisted with ApprovalDecisionBy so the PR comment
 	// written when the decision is applied survives a restart.
 	ApprovalDecisionReason string
 	// ApprovalRejectNotified is set once the reject/expiry PR comment has been
