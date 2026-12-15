@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path"
@@ -516,25 +517,63 @@ func TestNavigatorBootstrap_RecordsExecutionRow(t *testing.T) {
 
 // GH-7103: Finish writes no event, so the bootstrap writes its own end event
 // and the run story of the row is [bootstrap_started, completed|failed].
+// GH-7108: the end event follows the real state of the row: none on a row a
+// different writer ended, and one also when the metrics write fails.
 func TestNavigatorBootstrap_WritesEndEvent(t *testing.T) {
 	tests := []struct {
-		name    string
-		backend func(t *testing.T, dir string) Backend
-		wantErr bool
-		wantEnd memory.Stage
+		name       string
+		backend    func(t *testing.T, dir string, store *memory.Store) Backend
+		wantErr    bool
+		wantStages []memory.Stage
+		wantStatus string
 	}{
 		{
 			name: "a run with no error ends completed",
-			backend: func(t *testing.T, dir string) Backend {
+			backend: func(t *testing.T, dir string, _ *memory.Store) Backend {
 				return &bootstrapFakeBackend{script: fillingScript(t, dir)}
 			},
-			wantEnd: memory.StageCompleted,
+			wantStages: []memory.Stage{memory.StageBootstrapStarted, memory.StageCompleted},
+			wantStatus: "completed",
 		},
 		{
-			name:    "a run with an error ends failed",
-			backend: func(*testing.T, string) Backend { return failingBootstrapBackend{} },
-			wantErr: true,
-			wantEnd: memory.StageFailed,
+			name:       "a run with an error ends failed",
+			backend:    func(*testing.T, string, *memory.Store) Backend { return failingBootstrapBackend{} },
+			wantErr:    true,
+			wantStages: []memory.Stage{memory.StageBootstrapStarted, memory.StageFailed},
+			wantStatus: "failed",
+		},
+		{
+			name: "a different writer ends the row during the session",
+			backend: func(t *testing.T, dir string, store *memory.Store) Backend {
+				return &bootstrapFakeBackend{script: func(s *bootstrapSession) {
+					row, err := store.GetLatestExecutionByTaskID(s.opts.TaskID, dir)
+					if err != nil {
+						t.Errorf("GetLatestExecutionByTaskID: %v", err)
+						return
+					}
+					if applied, err := store.UpdateExecutionStatusIfNotTerminal(row.ID, "stalled", "reconcile of a daemon start"); err != nil || !applied {
+						t.Errorf("stall the row: applied=%v err=%v", applied, err)
+					}
+				}}
+			},
+			wantStages: []memory.Stage{memory.StageBootstrapStarted},
+			wantStatus: "stalled",
+		},
+		{
+			name: "the metrics write fails after the status write",
+			backend: func(t *testing.T, dir string, store *memory.Store) Backend {
+				return &bootstrapFakeBackend{script: func(*bootstrapSession) {
+					// The metrics write is the only write of the run that
+					// sets tokens_input; the status write and the event
+					// insert do not touch the column.
+					if _, err := store.DB().Exec(`CREATE TRIGGER refuse_metrics BEFORE UPDATE OF tokens_input ON executions
+						BEGIN SELECT RAISE(ABORT, 'metrics write refused'); END`); err != nil {
+						t.Errorf("create trigger: %v", err)
+					}
+				}}
+			},
+			wantStages: []memory.Stage{memory.StageBootstrapStarted, memory.StageCompleted},
+			wantStatus: "completed",
 		},
 	}
 	for _, tt := range tests {
@@ -543,7 +582,7 @@ func TestNavigatorBootstrap_WritesEndEvent(t *testing.T) {
 			store, cleanup := setupTestStore(t)
 			defer cleanup()
 			dir := fixtureClone(t)
-			r := newBootstrapRunner(tt.backend(t, dir), "")
+			r := newBootstrapRunner(tt.backend(t, dir, store), "")
 			r.SetLogStore(store)
 
 			res, err := r.ExecuteNavigatorBootstrap(context.Background(), dir)
@@ -561,14 +600,52 @@ func TestNavigatorBootstrap_WritesEndEvent(t *testing.T) {
 			for _, ev := range events {
 				stages = append(stages, ev.Stage)
 			}
-			if len(events) != 2 {
-				t.Fatalf("events = %v, want exactly 2", stages)
+			if !reflect.DeepEqual(stages, tt.wantStages) {
+				t.Errorf("events = %v, want %v", stages, tt.wantStages)
 			}
-			if events[0].Stage != memory.StageBootstrapStarted {
-				t.Errorf("events[0] = %s, want %s", events[0].Stage, memory.StageBootstrapStarted)
+			row, err := store.GetExecution(res.ExecutionID)
+			if err != nil {
+				t.Fatalf("GetExecution: %v", err)
 			}
-			if events[1].Stage != tt.wantEnd {
-				t.Errorf("events[1] = %s, want %s", events[1].Stage, tt.wantEnd)
+			if row.Status != tt.wantStatus {
+				t.Errorf("status = %q, want %q", row.Status, tt.wantStatus)
+			}
+		})
+	}
+}
+
+func TestBootstrapEndEvent(t *testing.T) {
+	const dir = "/work/project"
+	tests := []struct {
+		name       string
+		runErr     error
+		partial    bool
+		wantStage  memory.Stage
+		wantDetail string
+	}{
+		{
+			name:       "an error ends failed",
+			runErr:     errors.New("boom"),
+			wantStage:  memory.StageFailed,
+			wantDetail: "navigator bootstrap failed: " + dir,
+		},
+		{
+			name:       "a cut session says partial",
+			partial:    true,
+			wantStage:  memory.StageCompleted,
+			wantDetail: "navigator bootstrap partial (time limit or turn limit): " + dir,
+		},
+		{
+			name:       "a full session ends completed",
+			wantStage:  memory.StageCompleted,
+			wantDetail: "navigator bootstrap completed: " + dir,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stage, detail := bootstrapEndEvent(tt.runErr, tt.partial, dir)
+			if stage != tt.wantStage || detail != tt.wantDetail {
+				t.Errorf("bootstrapEndEvent = (%s, %q), want (%s, %q)", stage, detail, tt.wantStage, tt.wantDetail)
 			}
 		})
 	}
