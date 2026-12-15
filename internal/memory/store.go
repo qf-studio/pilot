@@ -1038,6 +1038,31 @@ func (s *Store) GetLatestExecutionByExactTaskID(taskID, projectPath string) (*Ex
 	return scanExecutionDetail(row)
 }
 
+// ExecutionProjectsByExactTaskID returns the distinct project paths of the
+// rows whose task_id equals taskID, sorted (GH-7072). The retry route reads
+// it with no project given: issue numbers repeat between repositories, so a
+// task id with rows in more than one project needs the caller to name one.
+func (s *Store) ExecutionProjectsByExactTaskID(taskID string) ([]string, error) {
+	rows, err := s.db.Query(`
+		SELECT DISTINCT project_path FROM executions
+		WHERE task_id = ?
+		ORDER BY project_path
+	`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // GetLatestExecutionByTaskIDExcluding mirrors GetLatestExecutionByTaskID but
 // ignores the row identified by excludeID. GH-4141: an epic sub-issue now
 // carries its own "running" executions row for the full run duration

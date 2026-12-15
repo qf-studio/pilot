@@ -7634,3 +7634,43 @@ func TestCompleteHeldExecutionAfterMerge(t *testing.T) {
 		})
 	}
 }
+
+// TestExecutionProjectsByExactTaskID (GH-7072): the distinct project paths of
+// the rows of exactly one task id, sorted; "GH-15" never matches "GH-150".
+func TestExecutionProjectsByExactTaskID(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	for _, e := range []*Execution{
+		{ID: "exec-15-b-1", TaskID: "GH-15", ProjectPath: "/b", Status: "failed"},
+		{ID: "exec-15-b-2", TaskID: "GH-15", ProjectPath: "/b", Status: "failed"},
+		{ID: "exec-15-a", TaskID: "GH-15", ProjectPath: "/a", Status: "canceled"},
+		{ID: "exec-150-c", TaskID: "GH-150", ProjectPath: "/c", Status: "failed"},
+		{ID: "exec-150-1", TaskID: "GH-150-1", ProjectPath: "/d", Status: "failed"},
+	} {
+		if err := store.SaveExecution(e); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", e.ID, err)
+		}
+	}
+
+	tests := []struct {
+		taskID string
+		want   []string
+	}{
+		{taskID: "GH-15", want: []string{"/a", "/b"}},
+		{taskID: "GH-150", want: []string{"/c"}},
+		{taskID: "GH-1", want: nil},
+	}
+	for _, tt := range tests {
+		got, err := store.ExecutionProjectsByExactTaskID(tt.taskID)
+		if err != nil {
+			t.Fatalf("ExecutionProjectsByExactTaskID(%s): %v", tt.taskID, err)
+		}
+		if strings.Join(got, "|") != strings.Join(tt.want, "|") {
+			t.Errorf("ExecutionProjectsByExactTaskID(%s) = %v, want %v", tt.taskID, got, tt.want)
+		}
+	}
+}

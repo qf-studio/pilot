@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -122,9 +123,11 @@ func (c *caller) get(ctx context.Context, path string) (string, error) {
 
 // post sends a control call to path with the control token, never the read
 // token, and the actor header, and returns the body of a 200 or 202 answer.
-// A status in fixed gives its fixed error text (GH-7059). As with get, no
-// error text holds a token.
-func (c *caller) post(ctx context.Context, path string, payload []byte, fixed map[int]string) (string, error) {
+// A status in fixed gives its fixed error text (GH-7059). A 404 that the
+// route itself wrote for a missing object (routeNotFound) comes back with
+// its body; each other 404 means the control routes are absent (GH-7072).
+// As with get, no error text holds a token.
+func (c *caller) post(ctx context.Context, path string, payload []byte, fixed map[int]string, notFoundTexts []string) (string, error) {
 	status, body, err := c.do(ctx, http.MethodPost, path, c.controlToken, payload)
 	if err != nil {
 		return "", err
@@ -137,6 +140,9 @@ func (c *caller) post(ctx context.Context, path string, payload []byte, fixed ma
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "", errControlTokenRefused
 	case http.StatusNotFound:
+		if routeNotFound(body, notFoundTexts) {
+			return "", statusError(status, body)
+		}
 		return "", errNoControlRoutes
 	default:
 		// A 409 (a state that refuses the change) comes back with the body.
@@ -181,6 +187,26 @@ func (c *caller) do(ctx context.Context, method, path, token string, payload []b
 		return 0, nil, fmt.Errorf("daemon not reachable at %s: reading the answer: %v", c.address(), err)
 	}
 	return resp.StatusCode, body, nil
+}
+
+// routeNotFound reports whether a 404 body is the answer of a control route
+// for a missing object, not the 404 of a daemon with no control routes: a
+// JSON object with a field result that is not empty (the retry route), or
+// one of texts, the plain error texts of the 404 of the route.
+func routeNotFound(body []byte, texts []string) bool {
+	var answer struct {
+		Result string `json:"result"`
+	}
+	if json.Unmarshal(body, &answer) == nil && answer.Result != "" {
+		return true
+	}
+	trimmed := strings.TrimSpace(string(body))
+	for _, t := range texts {
+		if trimmed == t {
+			return true
+		}
+	}
+	return false
 }
 
 // statusError quotes the status and the start of the body of the daemon.

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -205,20 +206,77 @@ const (
 	// TaskRetryOpenPullRequest means a pull request is open for the
 	// branch of the task.
 	TaskRetryOpenPullRequest TaskRetryResult = "open pull request"
-	// TaskRetryBudgetUsedUp means the issue has a retry-exhausted label.
+	// TaskRetryBudgetUsedUp means the issue has a retry-exhausted label, or
+	// the last row failed and the task is at the repick hard cap of the
+	// dispatcher (GH-7072).
 	TaskRetryBudgetUsedUp TaskRetryResult = "retry budget used up"
+	// TaskRetryUnknownProject means the request named a project that has no
+	// GitHub poller on the daemon (GH-7072).
+	TaskRetryUnknownProject TaskRetryResult = "unknown project"
+	// TaskRetryProjectNeeded means the request named no project and rows of
+	// the task id are in more than one project; TaskRetryOutcome.Projects
+	// lists them (GH-7072).
+	TaskRetryProjectNeeded TaskRetryResult = "project needed"
+	// TaskRetryRepositoryNotClear means the project path has more than one
+	// repository and not exactly one of them holds an open issue of that
+	// number with a label of Pilot (GH-7072).
+	TaskRetryRepositoryNotClear TaskRetryResult = "repository not clear"
 )
 
+// TaskRetryOutcome is the answer of a TaskRetrySource: the result word, the
+// label changes made, in order, and for TaskRetryProjectNeeded the projects
+// that have rows of the task id.
+type TaskRetryOutcome struct {
+	Result   TaskRetryResult
+	Changes  []string
+	Projects []string
+}
+
 // TaskRetrySource applies the retry gesture of a GitHub ticket (GH-7061):
-// the control route tasks/{taskId}/retry. It returns the result word and
-// the label changes that it made, in order. An error means a call failed
-// in the middle; the changes made before it stay, and an error that wraps
-// ErrTaskRetryStore is a read of the store before any GitHub call. The
-// gesture runs under ctx, the context of the request. Only polling mode runs
-// the re-arm probes that read the gesture, so gateway mode leaves it nil
-// and the route answers 501.
+// the control route tasks/{taskId}/retry. An error means a call failed in
+// the middle; the changes made before it stay. An error that wraps
+// ErrTaskRetryStore is a read of the store before any GitHub call; an error
+// that wraps a *TaskRetryTriggerOffError left the trigger label off the
+// issue. The gesture runs under ctx, the context of the request. Only polling
+// mode runs the re-arm probes that read the gesture, so gateway mode leaves
+// it nil and the route answers 501.
 type TaskRetrySource interface {
-	RetryTask(ctx context.Context, taskID, projectPath string) (TaskRetryResult, []string, error)
+	RetryTask(ctx context.Context, taskID, projectPath string) (TaskRetryOutcome, error)
+}
+
+// TaskRetryTriggerOffError is the error of a retry gesture whose add of the
+// trigger label failed after its removal (GH-7072): the issue is left
+// without the trigger label, and a person must add it again.
+type TaskRetryTriggerOffError struct {
+	Label string
+	Err   error
+}
+
+func (e *TaskRetryTriggerOffError) Error() string {
+	return fmt.Sprintf("the trigger label %s is off the issue: %v", e.Label, e.Err)
+}
+
+func (e *TaskRetryTriggerOffError) Unwrap() error { return e.Err }
+
+// ParseGitHubTaskID returns the issue number of a GitHub task id: "GH-" and
+// digits only, a number above 0 (GH-7072). Any other id, a sub-ticket id
+// such as "GH-150-1" too, gives false.
+func ParseGitHubTaskID(taskID string) (int, bool) {
+	digits, ok := strings.CutPrefix(taskID, "GH-")
+	if !ok || digits == "" {
+		return 0, false
+	}
+	// strconv.Atoi alone takes a sign ("GH-+12").
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // PollerUpSource exposes per-adapter poller up/down state for the

@@ -38,11 +38,22 @@ type retryFakeGitHub struct {
 	failAt     int // 1-based index of the label call that fails; 0 = none
 	labelCalls int
 	changes    []string // label calls that reached the server, in order
+	calls      int      // each call that reached the server
+
+	// owner and repo name the repository of the issue (GH-7072: two
+	// repositories can share a project path); default owner/repo.
+	owner, repo string
+	// delay, when set, is the wait before the answer to r, outside the lock
+	// of the fake (GH-7072: the time limit of the gesture).
+	delay func(r *http.Request) time.Duration
+	// vanishOnRead, when set, is a label that a second actor removes just
+	// after each read of the issue (GH-7072: RemoveLabel and a 404).
+	vanishOnRead string
 }
 
 func newRetryFakeGitHub(t *testing.T, number int, state string, labels []string, events []*github.IssueEvent, clock time.Time) (*retryFakeGitHub, *github.Client) {
 	t.Helper()
-	f := &retryFakeGitHub{t: t, number: number, state: state, labels: append([]string(nil), labels...), events: events, clock: clock}
+	f := &retryFakeGitHub{t: t, number: number, state: state, labels: append([]string(nil), labels...), events: events, clock: clock, owner: "owner", repo: "repo"}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, github.NewClientWithBaseURL(testutil.FakeGitHubToken, srv.URL)
@@ -86,27 +97,47 @@ func (f *retryFakeGitHub) snapshot() (labels, changes []string) {
 	return append([]string(nil), f.labels...), append([]string(nil), f.changes...)
 }
 
-func (f *retryFakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
+// callCount is the count of each call that reached the server.
+func (f *retryFakeGitHub) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.calls
+}
+
+// githubNotFoundBody is the JSON body of a 404 of the GitHub API (GH-7072):
+// GitHub never answers a 404 with an empty body.
+const githubNotFoundBody = `{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}`
+
+func (f *retryFakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
+	if f.delay != nil {
+		time.Sleep(f.delay(r))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
 	w.Header().Set("Content-Type", "application/json")
-	issuePath := fmt.Sprintf("/repos/owner/repo/issues/%d", f.number)
+	repoPath := "/repos/" + f.owner + "/" + f.repo
+	issuePath := fmt.Sprintf("%s/issues/%d", repoPath, f.number)
 	labelsPath := issuePath + "/labels"
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == issuePath:
 		_ = json.NewEncoder(w).Encode(f.issueLocked())
+		if i := f.hasLocked(f.vanishOnRead); f.vanishOnRead != "" && i >= 0 {
+			f.labels = append(f.labels[:i], f.labels[i+1:]...)
+			f.eventLocked("unlabeled", f.vanishOnRead)
+		}
 	case r.Method == http.MethodGet && r.URL.Path == issuePath+"/events":
 		_ = json.NewEncoder(w).Encode(f.events)
-	case r.Method == http.MethodGet && r.URL.Path == "/repos/owner/repo/issues":
+	case r.Method == http.MethodGet && r.URL.Path == repoPath+"/issues":
 		list := []*github.Issue{}
 		if f.state == "open" {
 			list = append(list, f.issueLocked())
 		}
 		_ = json.NewEncoder(w).Encode(list)
-	case r.Method == http.MethodGet && r.URL.Path == "/repos/owner/repo/pulls":
+	case r.Method == http.MethodGet && r.URL.Path == repoPath+"/pulls":
 		prs := []map[string]any{}
 		branch := fmt.Sprintf("pilot/GH-%d", f.number)
-		if f.openPR && r.URL.Query().Get("head") == "owner:"+branch {
+		if f.openPR && r.URL.Query().Get("head") == f.owner+":"+branch {
 			prs = append(prs, map[string]any{"state": "open", "head": map[string]any{"ref": branch}})
 		}
 		_ = json.NewEncoder(w).Encode(prs)
@@ -143,6 +174,7 @@ func (f *retryFakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		i := f.hasLocked(label)
 		if i < 0 {
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(githubNotFoundBody))
 			return
 		}
 		f.labels = append(f.labels[:i], f.labels[i+1:]...)
@@ -151,6 +183,7 @@ func (f *retryFakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		f.t.Errorf("unexpected GitHub call: %s %s", r.Method, r.URL.String())
 		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(githubNotFoundBody))
 	}
 }
 
@@ -323,7 +356,7 @@ func TestRetryGestureRearmsThroughRealCode(t *testing.T) {
 			}
 			// The same check as the tests of repick_backoff: the wait is open.
 			if !repickBackoff.allow(key) {
-				t.Error("repick wait still closed after the gesture; want recordSuccess")
+				t.Error("repick wait still closed after the gesture; want openWait")
 			}
 			if !tt.rearm(t, checker, taskID, key) {
 				labels, _ := fake.snapshot()
@@ -494,29 +527,34 @@ func TestRetryGestureErrorMidway(t *testing.T) {
 }
 
 // TestRetryGestureRegistry: the polling-mode source resolves an empty
-// project to the project of the newest row and refuses a project with no
-// GitHub poller.
+// project to the one project of the rows of the task, refuses a named
+// project with no GitHub poller as "unknown project" (GH-7072; it was "not
+// retriable") and an empty project whose only rows are in a project with no
+// GitHub poller as "not retriable".
 func TestRetryGestureRegistry(t *testing.T) {
 	const projectPath = "/project-retry-registry"
 	checker, _, _ := setupRetry(t, 970661, projectPath, retryCase{status: "canceled", labels: []string{"pilot"}})
 	reg := newTaskRetryRegistry()
 	reg.add(projectPath, checker)
 
-	result, changes, err := reg.RetryTask(context.Background(), "GH-970661", "")
-	if err != nil || result != gateway.TaskRetryApplied || len(changes) != 2 {
-		t.Fatalf("RetryTask(no project) = %q, %v, %v; want gesture applied", result, changes, err)
+	out, err := reg.RetryTask(context.Background(), "GH-970661", "")
+	if err != nil || out.Result != gateway.TaskRetryApplied || len(out.Changes) != 2 {
+		t.Fatalf("RetryTask(no project) = %+v, %v; want gesture applied", out, err)
 	}
-	if result, _, err := reg.RetryTask(context.Background(), "GH-999999", ""); err != nil || result != gateway.TaskRetryUnknownTask {
-		t.Errorf("RetryTask(unknown) = %q, %v; want unknown task", result, err)
+	if out, err := reg.RetryTask(context.Background(), "GH-999999", ""); err != nil || out.Result != gateway.TaskRetryUnknownTask {
+		t.Errorf("RetryTask(unknown) = %+v, %v; want unknown task", out, err)
 	}
 	if err := checker.store.SaveExecution(&memory.Execution{ID: "exec-other", TaskID: "GH-970662", ProjectPath: "/project-other", Status: "failed"}); err != nil {
 		t.Fatalf("SaveExecution: %v", err)
 	}
-	if result, _, err := reg.RetryTask(context.Background(), "GH-970662", "/project-other"); err != nil || !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
-		t.Errorf("RetryTask(no poller) = %q, %v; want not retriable", result, err)
+	if out, err := reg.RetryTask(context.Background(), "GH-970662", "/project-other"); err != nil || out.Result != gateway.TaskRetryUnknownProject {
+		t.Errorf("RetryTask(no poller) = %+v, %v; want unknown project", out, err)
 	}
-	if result, _, _ := newTaskRetryRegistry().RetryTask(context.Background(), "GH-1", ""); !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
-		t.Errorf("empty registry = %q, want not retriable", result)
+	if out, err := reg.RetryTask(context.Background(), "GH-970662", ""); err != nil || !strings.HasPrefix(string(out.Result), string(gateway.TaskRetryNotRetriable)) {
+		t.Errorf("RetryTask(rows only in a project with no poller) = %+v, %v; want not retriable", out, err)
+	}
+	if out, _ := newTaskRetryRegistry().RetryTask(context.Background(), "GH-1", ""); !strings.HasPrefix(string(out.Result), string(gateway.TaskRetryNotRetriable)) {
+		t.Errorf("empty registry = %q, want not retriable", out.Result)
 	}
 }
 
@@ -638,8 +676,8 @@ func TestTaskRetrySourceOnlyWithGitHubPolling(t *testing.T) {
 	if !strings.Contains(joined, "Polling.Enabled") || !strings.Contains(joined, "gwServer != nil") {
 		t.Errorf("SetTaskRetrySource runs under %q; want it inside the GitHub polling branch (Polling.Enabled) and gwServer != nil", joined)
 	}
-	if result, _, _ := newTaskRetryRegistry().RetryTask(context.Background(), "GH-1", ""); !strings.HasPrefix(string(result), string(gateway.TaskRetryNotRetriable)) {
-		t.Errorf("empty registry = %q; the reason for the rule changed", result)
+	if out, _ := newTaskRetryRegistry().RetryTask(context.Background(), "GH-1", ""); !strings.HasPrefix(string(out.Result), string(gateway.TaskRetryNotRetriable)) {
+		t.Errorf("empty registry = %q; the reason for the rule changed", out.Result)
 	}
 }
 
@@ -693,26 +731,32 @@ func TestTaskRetryDepsDocMatchesMain(t *testing.T) {
 	}
 }
 
-// mutation pin: the failed gesture keeps pilot-in-progress -> this test fails
+// mutation pin: drop the check of pilot-in-progress in applyRetryGesture ->
+// this test fails
 //
-// TestRetryGestureFailedRemovesInProgress (GH-7067): a dropped pickup leaves
-// pilot-in-progress on the issue for good, and the candidate filter of the
-// poller skips it, so the failed gesture removes it; otherwise the route says
-// "gesture applied" for an issue that the poller never takes.
-func TestRetryGestureFailedRemovesInProgress(t *testing.T) {
-	const projectPath = "/project-retry-rearm"
-	checker, fake, _ := setupRetry(t, 970671, projectPath, retryCase{status: "failed", labels: []string{"pilot", github.LabelFailed, github.LabelInProgress}})
-	result, changes, err := checker.applyRetryGesture(context.Background(), "GH-970671", projectPath)
-	if err != nil || result != gateway.TaskRetryApplied {
-		t.Fatalf("applyRetryGesture = %q, %v, %v; want gesture applied", result, changes, err)
-	}
-	want := []string{"remove " + github.LabelFailed, "remove " + github.LabelInProgress}
-	if strings.Join(changes, "|") != strings.Join(want, "|") {
-		t.Errorf("changes = %v, want %v", changes, want)
-	}
-	if !pollerTakesIt(t, checker, "GH-970671", "") {
-		labels, _ := fake.snapshot()
-		t.Errorf("the poller would not take the issue; labels now %v", labels)
+// TestRetryGestureInProgressLabelRefused (GH-7072; it was
+// TestRetryGestureFailedRemovesInProgress of GH-7067, which wanted the
+// failed gesture to remove the label): pilot-in-progress on the issue stops
+// the candidate filter of the poller and a run may own it, so each state
+// with it gets the refusal "in progress" and no label change.
+func TestRetryGestureInProgressLabelRefused(t *testing.T) {
+	const projectPath = "/project-retry-inprogress"
+	for i, status := range []string{"failed", "canceled", "needs_human", "stalled"} {
+		t.Run(status, func(t *testing.T) {
+			number := 970671 + i
+			checker, fake, key := setupRetry(t, number, projectPath, retryCase{status: status, labels: []string{"pilot", github.LabelFailed, github.LabelBlocked, github.LabelInProgress}})
+			repickBackoff.recordDrop(key)
+			result, changes, err := checker.applyRetryGesture(context.Background(), fmt.Sprintf("GH-%d", number), projectPath)
+			if err != nil || result != gateway.TaskRetryInProgress || len(changes) != 0 {
+				t.Fatalf("applyRetryGesture = %q, %v, %v; want in progress with no change", result, changes, err)
+			}
+			if _, served := fake.snapshot(); len(served) != 0 {
+				t.Errorf("GitHub got label changes %v, want none", served)
+			}
+			if repickBackoff.allow(key) {
+				t.Error("a refusal opened the repick wait; want it unchanged")
+			}
+		})
 	}
 }
 
@@ -734,7 +778,10 @@ func TestRetryGestureStoreErrorMarked(t *testing.T) {
 	if _, _, err := checker.applyRetryGesture(context.Background(), "GH-970681", projectPath); !errors.Is(err, gateway.ErrTaskRetryStore) {
 		t.Errorf("applyRetryGesture error = %v, want it to wrap gateway.ErrTaskRetryStore", err)
 	}
-	if _, _, err := reg.RetryTask(context.Background(), "GH-970681", "/project-unknown"); !errors.Is(err, gateway.ErrTaskRetryStore) {
+	// GH-7072: the project lookup runs for an empty project; a named project
+	// with no poller is "unknown project" with no store read (it was
+	// "/project-unknown").
+	if _, err := reg.RetryTask(context.Background(), "GH-970681", ""); !errors.Is(err, gateway.ErrTaskRetryStore) {
 		t.Errorf("RetryTask(project lookup) error = %v, want it to wrap gateway.ErrTaskRetryStore", err)
 	}
 	if _, served := fake.snapshot(); len(served) != 0 {
@@ -755,12 +802,12 @@ func TestRetryGestureUsesRequestContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, changes, err := reg.RetryTask(ctx, "GH-970691", projectPath)
+	out, err := reg.RetryTask(ctx, "GH-970691", projectPath)
 	if err == nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("RetryTask(canceled) = %q, %v, %v; want a context.Canceled error", result, changes, err)
+		t.Fatalf("RetryTask(canceled) = %+v, %v; want a context.Canceled error", out, err)
 	}
-	if len(changes) != 0 {
-		t.Errorf("changes = %v, want none", changes)
+	if len(out.Changes) != 0 {
+		t.Errorf("changes = %v, want none", out.Changes)
 	}
 	if _, served := fake.snapshot(); len(served) != 0 {
 		t.Errorf("GitHub got label changes %v after the client went away, want none", served)
