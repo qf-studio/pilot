@@ -2,8 +2,11 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -72,9 +75,14 @@ type NavigatorBootstrapResult struct {
 	KeySource       string
 	Duration        time.Duration
 
-	// FilesWritten are paths relative to the project that the session wrote
-	// or edited under the Navigator directory and that exist afterwards.
+	// FilesWritten are paths relative to the project of the files under the
+	// Navigator directory whose content changed in the project between the
+	// start of the run (after the scaffold) and its end (after the copy-back
+	// of a work place). A file no write changed is not listed (GH-7096).
 	FilesWritten []string
+	// NoEffectWrites counts the write tool calls (Write, Edit, MultiEdit)
+	// whose file is not in FilesWritten: refused, reverted or not copied back.
+	NoEffectWrites int
 	// Partial is true when the session stopped on max turns or the timeout.
 	Partial bool
 	// PlaceholdersRemain is true when a context section still carries
@@ -89,7 +97,21 @@ type NavigatorBootstrapResult struct {
 // ExecuteNavigatorBootstrap runs one bootstrap session on projectPath through
 // the backend chokepoint and records it as an executions row with task id
 // bootstrap-<date>. It scaffolds the Navigator directory first when missing.
+//
+// GH-7096: with claude_code.run_as_user set the model runs as the agent user,
+// who cannot write the project clone of the daemon user. The session then runs
+// in an agent workspace (prepareNavigatorBootstrapWorkspace) and its .agent
+// results come back to the project through the no-follow copy-back; the
+// workspace is removed at the end, also after an error. Without the option the
+// session runs in projectPath as before.
 func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath string) (*NavigatorBootstrapResult, error) {
+	return r.executeNavigatorBootstrap(ctx, projectPath, runAsSettingsNow() != nil)
+}
+
+// executeNavigatorBootstrap is ExecuteNavigatorBootstrap; inWorkspace runs the
+// session in a new agent workspace instead of projectPath. The automatic run
+// of a task passes false: its projectPath is already the workspace of the task.
+func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath string, inWorkspace bool) (*NavigatorBootstrapResult, error) {
 	if r.backend == nil {
 		return nil, errors.New("navigator bootstrap: no backend configured")
 	}
@@ -104,6 +126,20 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 	// below fails closed. A scaffold error still returns before any spawn.
 	if err := ensureNavigatorScaffold(r, projectPath); err != nil {
 		return nil, err
+	}
+	// GH-7096: the report compares the project before and after the run.
+	before := snapshotNavigatorFiles(ctx, projectPath)
+
+	// GH-7096: the work place exists before any spawn; when it cannot be made
+	// the run stops here and no token is spent.
+	sessionPath := projectPath
+	if inWorkspace {
+		ws, removeWS, err := prepareNavigatorBootstrapWorkspace(ctx, projectPath, out.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		defer removeWS()
+		sessionPath = ws
 	}
 
 	// GH-6022: the session is a model spawn like any execution. Inside a task
@@ -126,7 +162,7 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 
 	var (
 		mu          sync.Mutex
-		touched     = map[string]struct{}{}
+		touched     []string
 		maxTurnsHit bool
 	)
 	handler := func(ev BackendEvent) {
@@ -137,7 +173,7 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 			switch ev.ToolName {
 			case "Write", "Edit", "MultiEdit":
 				if p, ok := ev.ToolInput["file_path"].(string); ok {
-					touched[p] = struct{}{}
+					touched = append(touched, p)
 				}
 			}
 		case EventTypeResult:
@@ -150,7 +186,7 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 	opts := ExecuteOptions{
 		Prompt:       BuildNavigatorBootstrapPrompt(date),
 		TaskID:       out.TaskID,
-		ProjectPath:  projectPath,
+		ProjectPath:  sessionPath,
 		AllowedTools: NavigatorBootstrapTools(),
 		// GH-5688: AllowedTools is inert under --dangerously-skip-permissions;
 		// the guard hook and the post-session sweep are the real boundary.
@@ -159,7 +195,7 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 		Model:         r.chatTurnModel(),
 		EventHandler:  handler,
 	}
-	baseline := snapshotStrayBaseline(tctx, projectPath)
+	baseline := snapshotStrayBaseline(tctx, sessionPath)
 
 	type outcome struct {
 		res *BackendResult
@@ -167,7 +203,7 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		res, err := r.backendExecute(tctx, nil, projectPath, opts)
+		res, err := r.backendExecute(tctx, nil, sessionPath, opts)
 		done <- outcome{res, err}
 	}()
 	var (
@@ -191,10 +227,7 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	mu.Lock()
 	out.Partial = timedOut || maxTurnsHit
-	paths := make([]string, 0, len(touched))
-	for p := range touched {
-		paths = append(paths, p)
-	}
+	paths := append([]string(nil), touched...)
 	mu.Unlock()
 
 	var model string
@@ -217,8 +250,6 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 	}
 	out.Model = model
 	out.CostUSD = estimateCostWithCacheTTL(out.TokensInput, out.TokensOutput, out.CacheCreationInputTokens, cacheCreation1h, out.CacheReadInputTokens, model)
-	out.FilesWritten = navigatorFilesWritten(projectPath, paths)
-	out.PlaceholdersRemain = navigatorReadmeHasPlaceholder(projectPath)
 
 	var runErr error
 	switch {
@@ -229,6 +260,24 @@ func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath stri
 	case res != nil && !res.Success && res.Error != "":
 		runErr = errors.New(res.Error)
 	}
+
+	// GH-7096: the results of a work place reach the project through the
+	// copy-back of a task run (tracked paths are never written, a filled
+	// README is never replaced, nothing is deleted). A failed session brings
+	// nothing back.
+	if sessionPath != projectPath && runErr == nil {
+		if _, cbErr := copyNavigatorBackNoFollow(sessionPath, projectPath); cbErr != nil {
+			r.log.Warn("Navigator bootstrap: copy-back from the agent workspace failed",
+				slog.String("workspace", sessionPath), slog.Any("error", cbErr))
+			runErr = fmt.Errorf("navigator bootstrap: copy-back from the agent workspace: %w", cbErr)
+		}
+	}
+
+	// The report and the placeholder check read the project, never the work
+	// place.
+	out.FilesWritten = navigatorFilesChanged(before, snapshotNavigatorFiles(context.Background(), projectPath))
+	out.NoEffectWrites = navigatorNoEffectWrites(sessionPath, paths, out.FilesWritten)
+	out.PlaceholdersRemain = navigatorReadmeHasPlaceholder(projectPath)
 
 	execResult := &ExecutionResult{
 		TaskID:                   out.TaskID,
@@ -290,30 +339,147 @@ func ensureNavigatorScaffold(r *Runner, projectPath string) error {
 	return nil
 }
 
-// navigatorFilesWritten keeps the touched paths that lie under the Navigator
-// directory and exist on disk. A path the CLI denied shows up as a tool_use
-// event too, but leaves no file behind, so existence is the filter.
-func navigatorFilesWritten(projectPath string, touched []string) []string {
+// navigatorBootstrapBranchPrefix starts the branch of a bootstrap workspace.
+// The branch lives in the workspace only: a bootstrap commits nothing and
+// pushes nothing.
+const navigatorBootstrapBranchPrefix = "pilot/"
+
+// prepareNavigatorBootstrapWorkspace makes the work place of a bootstrap
+// session with run_as_user set: an agent workspace of projectPath at its HEAD
+// commit (createAgentWorkspace, the clone a task run gets, owned by the agent
+// user) with the .agent directory of the project copied in
+// (copyNavigatorToAgentWorkspace, the untracked scaffold included). It returns
+// the path and the removal of the workspace; on an error nothing is left.
+//
+// Decision: the agent workspace of a task run, not a plain copy of the tree.
+// It reads only what git tracks plus .agent, the daemon writes no file inside
+// the workspace root, the name is one the workspace sweep knows, and the
+// copy-back (copyNavigatorBackNoFollow) needs a git repository in the
+// workspace to list its tracked paths. Its one need a bootstrap lacks is a
+// branch: a branch of the workspace alone, pilot/bootstrap-<date>, on HEAD.
+func prepareNavigatorBootstrapWorkspace(ctx context.Context, projectPath, taskID string) (string, func(), error) {
+	m := NewWorktreeManager(projectPath)
+	ws, _, err := m.createAgentWorkspace(ctx, taskID, navigatorBootstrapBranchPrefix+taskID, "HEAD")
+	if err != nil {
+		return "", nil, fmt.Errorf("navigator bootstrap: run_as_user is set and the agent workspace could not be made: %w", err)
+	}
+	var once sync.Once
+	remove := func() { once.Do(func() { removeNavigatorBootstrapWorkspace(ws) }) }
+	if err := copyNavigatorToAgentWorkspace(projectPath, ws); err != nil {
+		remove()
+		return "", nil, fmt.Errorf("navigator bootstrap: run_as_user is set and the Navigator files could not be copied into the agent workspace: %w", err)
+	}
+	return ws, remove, nil
+}
+
+// removeNavigatorBootstrapWorkspace stops the processes of the agent user
+// still in the workspace and removes it (removeAgentWorkspace).
+//
+// Decision: not finishAgentWorkspace, which keeps a workspace with commits
+// above its base. Nothing of a bootstrap leaves the workspace but the .agent
+// files of the copy-back, so a commit there is never work to keep.
+func removeNavigatorBootstrapWorkspace(ws string) {
+	defer agentWorkspaceBases.Delete(ws)
+	s := runAsSettingsNow()
+	if n, err := sweepAgentRunProcessesFunc(s, ws); err != nil || n > 0 {
+		slog.Warn("navigator bootstrap: processes of the session were stopped, or the sweep failed",
+			slog.String("workspace", ws), slog.Int("count", n), slog.Any("error", err))
+	}
+	if err := removeAgentWorkspace(s, ws); err != nil {
+		slog.Error("navigator bootstrap: the agent workspace was not removed",
+			slog.String("workspace", ws), slog.Any("error", err))
+	}
+}
+
+// navigatorFileSums maps the slash path (relative to the project) of each
+// regular file under the Navigator directory to a checksum of its content.
+type navigatorFileSums map[string]string
+
+// navigatorSnapshotScript lists the regular files under .agent of $1 with
+// their checksum and size (`cksum`: "CRC SIZE PATH"); find follows no link.
+const navigatorSnapshotScript = `cd -- "$1" || exit 1; [ -d .agent ] || exit 0; exec find .agent -type f -exec cksum {} +`
+
+// snapshotNavigatorFiles reads the checksums of the files under the Navigator
+// directory of dir. Inside the workspace root (the automatic bootstrap of a
+// task with run_as_user set) the list is made as the agent user. A failure
+// gives an empty map: the report then lists every file present at the end.
+func snapshotNavigatorFiles(ctx context.Context, dir string) navigatorFileSums {
+	sums := navigatorFileSums{}
+	agentDir := filepath.Join(dir, navigatorDirName)
+	if agent, err := agentFileRoute(agentDir); err != nil || agent {
+		if err != nil {
+			return sums
+		}
+		raw, err := runAgentFileScript(ctx, "list", agentDir, navigatorSnapshotScript, nil, dir)
+		if err != nil {
+			return sums
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			f := strings.SplitN(line, " ", 3)
+			if len(f) != 3 || !strings.HasPrefix(f[2], navigatorDirName+"/") {
+				continue
+			}
+			sums[f[2]] = f[0] + " " + f[1]
+		}
+		return sums
+	}
+	_ = filepath.WalkDir(agentDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(p) // #nosec G304 -- a file under the project's .agent, outside the workspace root.
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(data)
+		sums[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
+		return nil
+	})
+	return sums
+}
+
+// navigatorFilesChanged lists, sorted, the files of after that are new or
+// whose checksum differs from before.
+func navigatorFilesChanged(before, after navigatorFileSums) []string {
 	var files []string
+	for rel, sum := range after {
+		if old, ok := before[rel]; !ok || old != sum {
+			files = append(files, rel)
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+// navigatorNoEffectWrites counts the write tool calls whose path (absolute or
+// relative to sessionPath, the working directory of the session) names no
+// file of changed. A call the CLI refused, a write outside the Navigator
+// directory that the sweep reverted and a file the copy-back does not carry
+// all count.
+func navigatorNoEffectWrites(sessionPath string, touched, changed []string) int {
+	set := make(map[string]bool, len(changed))
+	for _, f := range changed {
+		set[f] = true
+	}
+	n := 0
 	for _, p := range touched {
 		rel := p
 		if filepath.IsAbs(p) {
 			var err error
-			if rel, err = filepath.Rel(projectPath, p); err != nil {
+			if rel, err = filepath.Rel(sessionPath, p); err != nil {
+				n++
 				continue
 			}
 		}
-		rel = filepath.ToSlash(filepath.Clean(rel))
-		if !strings.HasPrefix(rel, navigatorDirName+"/") {
-			continue
+		if !set[filepath.ToSlash(filepath.Clean(rel))] {
+			n++
 		}
-		if _, err := os.Stat(filepath.Join(projectPath, filepath.FromSlash(rel))); err != nil {
-			continue
-		}
-		files = append(files, rel)
 	}
-	sort.Strings(files)
-	return files
+	return n
 }
 
 // navigatorPlaceholderPhrases are the skeleton phrases the scaffold writes into
@@ -403,7 +569,9 @@ func (r *Runner) maybeBootstrapNavigator(ctx context.Context, executionPath, pro
 	if _, loaded := r.navBootstrapAttempted.LoadOrStore(projectPath, struct{}{}); loaded {
 		return
 	}
-	res, err := r.ExecuteNavigatorBootstrap(ctx, executionPath)
+	// GH-7096: executionPath is already the place of the task (with
+	// run_as_user its agent workspace); the session runs there.
+	res, err := r.executeNavigatorBootstrap(ctx, executionPath, false)
 	if err != nil {
 		r.log.Warn("Navigator bootstrap failed", slog.String("path", executionPath), slog.Any("error", err))
 		return
@@ -411,6 +579,7 @@ func (r *Runner) maybeBootstrapNavigator(ctx context.Context, executionPath, pro
 	r.log.Info("Navigator bootstrap finished",
 		slog.String("path", executionPath),
 		slog.Int("files_written", len(res.FilesWritten)),
+		slog.Int("no_effect_writes", res.NoEffectWrites),
 		slog.Bool("partial", res.Partial),
 		slog.Float64("cost_usd", res.CostUSD),
 	)

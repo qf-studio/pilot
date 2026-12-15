@@ -212,12 +212,31 @@ func checkRootClean(row *memory.Execution) tripwireCheckResult {
 	return tripwireCheckResult{}
 }
 
+// navigatorScaffoldFiles are the files at the top of .agent that the scaffold
+// (NavigatorInitializer.Initialize) makes besides the README (GH-7096).
+var navigatorScaffoldFiles = map[string]bool{
+	".agent/.nav-config.json": true,
+	".agent/.gitignore":       true,
+}
+
+// navigatorScaffoldGitkeepDirs are the directories of the scaffold outside
+// navigatorCopyBackDirs that it seeds with a .gitkeep file (GH-7096).
+var navigatorScaffoldGitkeepDirs = map[string]bool{
+	".agent/tasks": true,
+}
+
 // isNavigatorCopyBackPath reports whether path (slash-separated, relative to
 // the project root) is somewhere Navigator copy-back writes: under one of
 // navigatorCopyBackDirs, the knowledge graph itself (GH-5710), or the
-// README (TASK-549).
+// README (TASK-549). GH-7096: the other files of a fresh scaffold count too
+// (navigatorScaffoldFiles, a .gitkeep in navigatorScaffoldGitkeepDirs), so a
+// bootstrap of a fresh clone leaves no violation; any other file at the top
+// of .agent still is one.
 func isNavigatorCopyBackPath(path string) bool {
-	if path == navigatorCopyBackGraph || path == navigatorCopyBackReadme {
+	if path == navigatorCopyBackGraph || path == navigatorCopyBackReadme || navigatorScaffoldFiles[path] {
+		return true
+	}
+	if dir, ok := strings.CutSuffix(path, "/.gitkeep"); ok && navigatorScaffoldGitkeepDirs[dir] {
 		return true
 	}
 	for _, dir := range navigatorCopyBackDirs {
