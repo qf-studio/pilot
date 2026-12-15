@@ -1420,6 +1420,16 @@ func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequ
 					"execution_id", exec.ID, "task_id", exec.TaskID, "last_event", last)
 				continue
 			}
+		} else if started := orphanRowStart(exec); time.Since(started) < heartbeatWindow {
+			// GH-7097: a row with no event yet is a run that has just begun,
+			// or a run that a different process started (a bootstrap row of
+			// `pilot navigator bootstrap`) whose task id this daemon's
+			// dispatcher never holds. Its own age stands in for the missing
+			// heartbeat, measured against the same window; only a row older
+			// than that window resolves.
+			c.log.Debug("orphan-running sweep: young row with no event, treating as in-flight",
+				"execution_id", exec.ID, "task_id", exec.TaskID, "started", started)
+			continue
 		}
 
 		prURL := matchMergedPR(exec, mergedPRs)
@@ -1436,6 +1446,15 @@ func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequ
 				"execution_id", exec.ID, "task_id", exec.TaskID)
 		}
 	}
+}
+
+// orphanRowStart is the time the age of an orphan-running candidate counts
+// from: started_at when the row has one, else created_at. GH-7097.
+func orphanRowStart(exec *memory.Execution) time.Time {
+	if exec.StartedAt != nil {
+		return *exec.StartedAt
+	}
+	return exec.CreatedAt
 }
 
 // matchMergedPR reports the merged PR URL matching exec's own pr_url column or

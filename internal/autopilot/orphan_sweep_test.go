@@ -238,6 +238,100 @@ func TestSweepOrphanedRunningExecutions_MatchesByStoredPRURL(t *testing.T) {
 	}
 }
 
+// TestSweepOrphanedRunning_LeavesAYoungRowWithNoEvent is the GH-7097
+// regression gate: a running row whose task id the dispatcher does not hold
+// (a run that a different process started, like `pilot navigator bootstrap`,
+// or a run with no event yet) is left alone while it is younger than the
+// heartbeat window, measured from started_at, else created_at. Once older
+// than the window it resolves as before: failed, or completed on a merged PR.
+func TestSweepOrphanedRunning_LeavesAYoungRowWithNoEvent(t *testing.T) {
+	window := effectiveOrphanRunningWindow()
+	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
+	agoPtr := func(d time.Duration) *time.Time { t := ago(d); return &t }
+	mergedPR := &github.PullRequest{Number: 9, Head: github.PRRef{Ref: "pilot/GH-7097"}, HTMLURL: "https://github.com/owner/repo/pull/9", Merged: true}
+
+	tests := []struct {
+		name         string
+		exec         *memory.Execution
+		events       []*memory.Event
+		mergedPRs    []*github.PullRequest
+		wantResolved bool
+		wantPRURL    string
+	}{
+		{
+			name:         "young row with no event, 10 seconds old",
+			exec:         &memory.Execution{ID: "exec-young", TaskID: "GH-7097", ProjectPath: "/proj", CreatedAt: ago(10 * time.Second)},
+			wantResolved: false,
+		},
+		{
+			name:         "young started_at wins over an old created_at",
+			exec:         &memory.Execution{ID: "exec-young-start", TaskID: "GH-7097", ProjectPath: "/proj", CreatedAt: ago(window + time.Hour), StartedAt: agoPtr(10 * time.Second)},
+			wantResolved: false,
+		},
+		{
+			name:         "row with no event older than the window fails",
+			exec:         &memory.Execution{ID: "exec-old", TaskID: "GH-7097", ProjectPath: "/proj", CreatedAt: ago(window + time.Minute)},
+			wantResolved: true,
+		},
+		{
+			name:         "old started_at resolves even with a young created_at",
+			exec:         &memory.Execution{ID: "exec-old-start", TaskID: "GH-7097", ProjectPath: "/proj", CreatedAt: ago(10 * time.Second), StartedAt: agoPtr(window + time.Minute)},
+			wantResolved: true,
+		},
+		{
+			name:         "row with no event older than the window completes on a merged PR",
+			exec:         &memory.Execution{ID: "exec-old-merged", TaskID: "GH-7097", ProjectPath: "/proj", TaskBranch: "pilot/GH-7097", CreatedAt: ago(window + time.Minute)},
+			mergedPRs:    []*github.PullRequest{mergedPR},
+			wantResolved: true,
+			wantPRURL:    mergedPR.HTMLURL,
+		},
+		{
+			name: "row with a fresh event is left alone",
+			exec: &memory.Execution{ID: "exec-fresh", TaskID: "GH-7097", ProjectPath: "/proj", CreatedAt: ago(window + time.Hour)},
+			events: []*memory.Event{
+				{ExecutionID: "exec-fresh", Stage: memory.StageRunning, OccurredAt: ago(time.Minute)},
+			},
+			wantResolved: false,
+		},
+		{
+			name: "young bootstrap row with its start event is left alone",
+			exec: &memory.Execution{ID: "exec-bootstrap", TaskID: "bootstrap-2026-12-15", ProjectPath: "/proj", CreatedAt: ago(10 * time.Second)},
+			events: []*memory.Event{
+				{ExecutionID: "exec-bootstrap", Stage: memory.StageBootstrapStarted, OccurredAt: ago(10 * time.Second)},
+			},
+			wantResolved: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewController(DefaultConfig(), nil, nil, "owner", "repo")
+			evalMock := &mockEvalStore{
+				orphanedRunning: []*memory.Execution{tt.exec},
+				executionEvents: map[string][]*memory.Event{tt.exec.ID: tt.events},
+			}
+			c.SetEvalStore(evalMock)
+			// The dispatcher runs some other task, never this row's task id.
+			c.SetDispatcherLiveness(&mockDispatcherLiveness{runningTaskIDs: []string{"GH-1"}})
+
+			c.sweepOrphanedRunningExecutions(tt.mergedPRs)
+
+			if !tt.wantResolved {
+				if len(evalMock.resolvedOrphans) != 0 {
+					t.Fatalf("expected %s to stay running, got resolve calls: %+v", tt.exec.ID, evalMock.resolvedOrphans)
+				}
+				return
+			}
+			if len(evalMock.resolvedOrphans) != 1 {
+				t.Fatalf("expected exactly 1 resolve call, got %+v", evalMock.resolvedOrphans)
+			}
+			if got := evalMock.resolvedOrphans[0]; got.ID != tt.exec.ID || got.PRURL != tt.wantPRURL {
+				t.Errorf("resolve call = %+v, want ID=%s PRURL=%q", got, tt.exec.ID, tt.wantPRURL)
+			}
+		})
+	}
+}
+
 // TestSweepOrphanedRunningExecutions_NoEvalStoreNoOp verifies the sweep is
 // silent (no panic, no queries) when no eval store is wired. TASK-399/GH-4209.
 func TestSweepOrphanedRunningExecutions_NoEvalStoreNoOp(t *testing.T) {

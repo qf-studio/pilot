@@ -1375,6 +1375,11 @@ const (
 	// proceed. Detail is a JSON object: {"branch","files"}. Lets the finish
 	// tripwire and the dashboard attribute a clean clone to the heal.
 	StagePreflightSelfHeal Stage = "executor.preflight_self_heal"
+	// StageBootstrapStarted records (GH-7097) that a Navigator bootstrap
+	// session began: the first event of the bootstrap row (task id
+	// "bootstrap-<date>"), its heartbeat for the orphan-running sweep and the
+	// start of its run story. Detail names the project path.
+	StageBootstrapStarted Stage = "bootstrap_started"
 )
 
 // Event represents a single stage-transition record for an execution.
@@ -2940,9 +2945,12 @@ func (s *Store) GetLiveExecutions() ([]*Execution, error) {
 // (TASK-399/GH-4209). excludeTaskIDs is the caller's in-flight set (e.g. the
 // live executor.Monitor's running/queued task IDs), so a genuinely executing
 // task is never returned as a candidate for reconciliation.
+//
+// GH-7097: started_at is read too, so the sweep can measure the age of a row
+// that has no execution event yet.
 func (s *Store) FindOrphanedRunningExecutions(excludeTaskIDs []string) ([]*Execution, error) {
 	query := `
-		SELECT id, task_id, project_path, status, output, error, duration_ms, pr_url, commit_sha, created_at, completed_at, COALESCE(task_branch, '')
+		SELECT id, task_id, project_path, status, output, error, duration_ms, pr_url, commit_sha, created_at, started_at, completed_at, COALESCE(task_branch, '')
 		FROM executions
 		WHERE status = 'running'`
 	args := make([]interface{}, 0, len(excludeTaskIDs))
@@ -2964,9 +2972,13 @@ func (s *Store) FindOrphanedRunningExecutions(excludeTaskIDs []string) ([]*Execu
 	var executions []*Execution
 	for rows.Next() {
 		var exec Execution
+		var startedAt sql.NullTime
 		var completedAt sql.NullTime
-		if err := rows.Scan(&exec.ID, &exec.TaskID, &exec.ProjectPath, &exec.Status, &exec.Output, &exec.Error, &exec.DurationMs, &exec.PRUrl, &exec.CommitSHA, &exec.CreatedAt, &completedAt, &exec.TaskBranch); err != nil {
+		if err := rows.Scan(&exec.ID, &exec.TaskID, &exec.ProjectPath, &exec.Status, &exec.Output, &exec.Error, &exec.DurationMs, &exec.PRUrl, &exec.CommitSHA, &exec.CreatedAt, &startedAt, &completedAt, &exec.TaskBranch); err != nil {
 			return nil, err
+		}
+		if startedAt.Valid {
+			exec.StartedAt = &startedAt.Time
 		}
 		if completedAt.Valid {
 			exec.CompletedAt = &completedAt.Time
