@@ -301,6 +301,33 @@ func TestSweepOrphanedRunning_LeavesAYoungRowWithNoEvent(t *testing.T) {
 			},
 			wantResolved: false,
 		},
+		{
+			// GH-7103: the row start counts even when the row has events.
+			name: "one old event and a young started_at",
+			exec: &memory.Execution{ID: "exec-old-event-young-start", TaskID: "GH-7103", ProjectPath: "/proj", CreatedAt: ago(window + time.Hour), StartedAt: agoPtr(10 * time.Second)},
+			events: []*memory.Event{
+				{ExecutionID: "exec-old-event-young-start", Stage: memory.StageQueued, OccurredAt: ago(window + time.Hour)},
+			},
+			wantResolved: false,
+		},
+		{
+			name: "one old event and an old started_at",
+			exec: &memory.Execution{ID: "exec-old-event-old-start", TaskID: "GH-7103", ProjectPath: "/proj", CreatedAt: ago(window + time.Hour), StartedAt: agoPtr(window + time.Minute)},
+			events: []*memory.Event{
+				{ExecutionID: "exec-old-event-old-start", Stage: memory.StageQueued, OccurredAt: ago(window + time.Hour)},
+			},
+			wantResolved: true,
+		},
+		{
+			// GH-7103: the newest event is the maximum, not the last entry.
+			name: "two events in reverse order, the newer one young",
+			exec: &memory.Execution{ID: "exec-reverse-events", TaskID: "GH-7103", ProjectPath: "/proj", CreatedAt: ago(window + time.Hour), StartedAt: agoPtr(window + time.Hour)},
+			events: []*memory.Event{
+				{ExecutionID: "exec-reverse-events", Stage: memory.StageRunning, OccurredAt: ago(time.Minute)},
+				{ExecutionID: "exec-reverse-events", Stage: memory.StageQueued, OccurredAt: ago(window + time.Hour)},
+			},
+			wantResolved: false,
+		},
 	}
 
 	for _, tt := range tests {

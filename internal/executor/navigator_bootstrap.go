@@ -301,6 +301,15 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 	if out.ExecutionID != "" {
 		if _, ferr := lifecycle.Finish(out.ExecutionID, execResult, runErr, out.Duration); ferr != nil {
 			r.log.Warn("Failed to persist navigator bootstrap execution", slog.String("execution_id", out.ExecutionID), slog.Any("error", ferr))
+		} else {
+			// GH-7103: Finish (Classify + Persist) writes no execution event,
+			// so the row gets exactly one end event here and its run story
+			// ends instead of stopping at bootstrap_started.
+			if runErr == nil {
+				r.recordExecutionEvent(out.ExecutionID, memory.StageCompleted, "navigator bootstrap completed: "+projectPath)
+			} else {
+				r.recordExecutionEvent(out.ExecutionID, memory.StageFailed, "navigator bootstrap failed: "+projectPath)
+			}
 		}
 	}
 	return out, runErr

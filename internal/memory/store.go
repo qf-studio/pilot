@@ -4130,12 +4130,14 @@ func (s *Store) GetStaleQueuedExecutions(staleDuration time.Duration) ([]*Execut
 	return filterAndSortStale(executions, staleDuration), nil
 }
 
-// staleReference returns the timestamp GetStaleRunningExecutions and
-// GetStaleQueuedExecutions measure staleness from: started_at for a running
-// row (GH-4033 — a decomposed subtask can sit queued behind a sibling
-// legitimately before a worker picks it up), falling back to created_at when
-// unset (queued rows, or running rows written before started_at existed).
-func staleReference(exec *Execution) time.Time {
+// StartReference returns the time the age of the row counts from: started_at
+// when the row has one, else created_at. GetStaleRunningExecutions and
+// GetStaleQueuedExecutions measure staleness from it (GH-4033 — a decomposed
+// subtask can sit queued behind a sibling legitimately before a worker picks
+// it up; queued rows, or running rows written before started_at existed, fall
+// back to created_at), and the autopilot orphan-running sweep measures the age
+// of a candidate from it (GH-7103).
+func (exec *Execution) StartReference() time.Time {
 	if exec.StartedAt != nil {
 		return *exec.StartedAt
 	}
@@ -4162,12 +4164,12 @@ func filterAndSortStale(execs []*Execution, staleDuration time.Duration) []*Exec
 	cutoff := time.Now().Add(-staleDuration)
 	stale := make([]*Execution, 0, len(execs))
 	for _, exec := range execs {
-		if staleReference(exec).Before(cutoff) {
+		if exec.StartReference().Before(cutoff) {
 			stale = append(stale, exec)
 		}
 	}
 	sort.Slice(stale, func(i, j int) bool {
-		return staleReference(stale[i]).Before(staleReference(stale[j]))
+		return stale[i].StartReference().Before(stale[j].StartReference())
 	})
 	return stale
 }
@@ -4228,7 +4230,7 @@ func (s *Store) GetClaimedNonTerminalExecutions() ([]*Execution, error) {
 	// filterAndSortStale does — legacy-format rows must not be misordered by
 	// a raw string comparison.
 	sort.Slice(executions, func(i, j int) bool {
-		return staleReference(executions[i]).Before(staleReference(executions[j]))
+		return executions[i].StartReference().Before(executions[j].StartReference())
 	})
 
 	return executions, nil

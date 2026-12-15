@@ -4212,6 +4212,37 @@ func TestGetClaimedNonTerminalExecutions(t *testing.T) {
 // actively running gets evicted as "stuck" once its queue age alone crosses the
 // threshold — exactly what happened to GH-4021 (queued 18:09, started 18:34,
 // evicted 18:50 with a reported stuck_for of 41m computed off the 18:09 queue time).
+// TestExecutionStartReference pins the one age helper the stale queries and
+// the autopilot orphan sweep share: started_at, else created_at. GH-7103.
+func TestExecutionStartReference(t *testing.T) {
+	created := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	started := created.Add(30 * time.Minute)
+
+	tests := []struct {
+		name string
+		exec *Execution
+		want time.Time
+	}{
+		{
+			name: "started_at set",
+			exec: &Execution{CreatedAt: created, StartedAt: &started},
+			want: started,
+		},
+		{
+			name: "started_at nil",
+			exec: &Execution{CreatedAt: created},
+			want: created,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.exec.StartReference(); !got.Equal(tt.want) {
+				t.Errorf("StartReference() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestGetStaleRunningExecutions_UsesStartedAtNotCreatedAt(t *testing.T) {
 	tmpDir := t.TempDir()
 	store, err := NewStore(tmpDir)

@@ -305,7 +305,10 @@ type EvalStore interface {
 	SelfHealExecutionByPRURL(prURL string) error
 	// FindOrphanedRunningExecutions returns status='running' rows whose task_id
 	// is NOT in excludeTaskIDs (the live Monitor's running/queued set) —
-	// candidates for the orphan-running sweep. TASK-399/GH-4209.
+	// candidates for the orphan-running sweep. TASK-399/GH-4209. Each row must
+	// carry StartedAt and CreatedAt: the sweep takes the later of the row's
+	// StartReference() and its newest event time, and leaves the row alone
+	// while that time is younger than the heartbeat window. GH-7103.
 	FindOrphanedRunningExecutions(excludeTaskIDs []string) ([]*memory.Execution, error)
 	// ResolveOrphanedRunningExecution flips one orphan-running candidate to a
 	// terminal status: 'completed' when prURL is non-empty (a merged PR was
@@ -1373,8 +1376,15 @@ func effectiveOrphanRunningWindow() time.Duration {
 // sweepOrphanedRunningExecutions resolves status='running' execution rows
 // that are not actually in flight: absent from both the live Monitor's
 // running/queued set (dashboard mode only) and the Dispatcher's live-worker
-// set (GH-4412, always available), and with no execution_events heartbeat
-// inside effectiveOrphanRunningWindow(). Each surviving candidate resolves to
+// set (GH-4412, always available), and with a reference time older than
+// effectiveOrphanRunningWindow(). The reference time of a candidate is the
+// later of its StartReference() (started_at, else created_at — so the store
+// must return StartedAt and CreatedAt of each row) and the newest
+// execution_events time of the row, taken as the maximum over all its events
+// rather than the last entry of the list. A row whose reference time is
+// younger than the window is left alone: a run that has just begun, a run with
+// a recent heartbeat, and a run with only old events but a fresh start
+// (GH-7103) all count as in flight. Each surviving candidate resolves to
 // 'completed' when its pr_url or branch matches a PR in mergedPRs, else
 // 'failed'. mergedPRs is the same already-fetched PR list
 // ScanRecentlyMergedPRsWithWindow built for this tick — this sweep makes no
@@ -1413,22 +1423,22 @@ func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequ
 				"execution_id", exec.ID, "task_id", exec.TaskID, "error", evErr)
 			continue
 		}
-		if len(events) > 0 {
-			last := events[len(events)-1].OccurredAt
-			if time.Since(last) < heartbeatWindow {
-				c.log.Debug("orphan-running sweep: recent heartbeat, treating as in-flight",
-					"execution_id", exec.ID, "task_id", exec.TaskID, "last_event", last)
-				continue
+		// GH-7097/GH-7103: one reference time per row — the later of the row
+		// start and its newest event. A row with no event yet (a run that has
+		// just begun, or a bootstrap row of `pilot navigator bootstrap` whose
+		// task id this daemon's dispatcher never holds) and a row whose events
+		// are all old but whose start is fresh are both measured by their own
+		// start; the newest event is the maximum over all events, not the last
+		// entry of the list.
+		reference := exec.StartReference()
+		for _, ev := range events {
+			if ev.OccurredAt.After(reference) {
+				reference = ev.OccurredAt
 			}
-		} else if started := orphanRowStart(exec); time.Since(started) < heartbeatWindow {
-			// GH-7097: a row with no event yet is a run that has just begun,
-			// or a run that a different process started (a bootstrap row of
-			// `pilot navigator bootstrap`) whose task id this daemon's
-			// dispatcher never holds. Its own age stands in for the missing
-			// heartbeat, measured against the same window; only a row older
-			// than that window resolves.
-			c.log.Debug("orphan-running sweep: young row with no event, treating as in-flight",
-				"execution_id", exec.ID, "task_id", exec.TaskID, "started", started)
+		}
+		if time.Since(reference) < heartbeatWindow {
+			c.log.Debug("orphan-running sweep: recent start or heartbeat, treating as in-flight",
+				"execution_id", exec.ID, "task_id", exec.TaskID, "reference", reference)
 			continue
 		}
 
@@ -1446,15 +1456,6 @@ func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequ
 				"execution_id", exec.ID, "task_id", exec.TaskID)
 		}
 	}
-}
-
-// orphanRowStart is the time the age of an orphan-running candidate counts
-// from: started_at when the row has one, else created_at. GH-7097.
-func orphanRowStart(exec *memory.Execution) time.Time {
-	if exec.StartedAt != nil {
-		return *exec.StartedAt
-	}
-	return exec.CreatedAt
 }
 
 // matchMergedPR reports the merged PR URL matching exec's own pr_url column or
