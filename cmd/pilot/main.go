@@ -4622,36 +4622,17 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// TUI, so the daemon silently sat on stale releases whenever
 		// nobody was watching. Auto-enqueue the same request the
 		// keypress sends, unless disabled via config.
-		if upgradeCfg.AutoHotUpgrade {
-			select {
-			case upgradeRequestCh <- struct{}{}:
-			default:
-				// an upgrade is already queued/running
-			}
-		}
+		enqueueAutoUpgrade(upgradeCfg.AutoHotUpgrade, upgradeRequestCh)
 	})
 	if upgradeCfg.StaleReleaseThreshold > 0 {
 		versionChecker.SetStaleThreshold(upgradeCfg.StaleReleaseThreshold)
+		var staleAlert func(alerts.Event)
+		if alertsEngine != nil {
+			staleAlert = alertsEngine.ProcessEvent
+		}
 		versionChecker.OnStale(func(info *upgrade.VersionInfo) {
-			upgradeNotifyLog(program, fmt.Sprintf(
-				"! %d releases behind (running %s, latest %s) — check ~/.pilot/logs/daemon.log",
-				info.ReleasesBehind, info.Current, info.Latest))
-			if alertsEngine != nil {
-				alertsEngine.ProcessEvent(alerts.Event{
-					Type:      alerts.EventTypeConfigError,
-					TaskID:    "self-upgrade",
-					TaskTitle: "Self-upgrade staleness check",
-					Error: fmt.Sprintf("daemon is %d releases behind (running %s, latest %s)",
-						info.ReleasesBehind, info.Current, info.Latest),
-					Metadata: map[string]string{
-						"check":           "self_upgrade_stale",
-						"current_version": info.Current,
-						"latest_version":  info.Latest,
-						"releases_behind": fmt.Sprintf("%d", info.ReleasesBehind),
-					},
-					Timestamp: time.Now(),
-				})
-			}
+			// GH-7111: no alert while the operator pause holds the upgrade.
+			handleStaleRelease(info, admissionOwners.Owners, func(line string) { upgradeNotifyLog(program, line) }, staleAlert)
 		})
 	}
 	versionChecker.Start(ctx)
@@ -4671,118 +4652,94 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	drainAlertGate := &drainTimeoutAlertGate{}
 	// GH-7070: hotUpgradeState and the gateway upgrade sources are set before
 	// the gateway starts (above); this goroutine reports into the same holder.
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-upgradeRequestCh:
-				info := versionChecker.GetLatestInfo()
-				switch decideSelfUpgrade(info, admissionOwners.Owners) {
-				case selfUpgradeNoUpdate:
-					upgradeNotify(program, dashboard.NotifyUpgradeComplete(false, "No update available")(), "self-upgrade: no update available")
-					continue
-				case selfUpgradeHeldByOperator:
-					// GH-7105: the operator pause lives only in memory; the
-					// restart of the upgrade would end it with no resume call.
-					// Drop the request: no pause of the upgrade owner, no
-					// upgrader. The version checker sends a new request at
-					// each check while the update exists, so the upgrade
-					// starts after the resume with no new call.
-					slog.Warn(selfUpgradeHeldText,
-						slog.String("component", "self-upgrade"),
-						slog.String("current_version", version),
-						slog.String("target_version", info.Latest),
-					)
-					upgradeNotifyLog(program, fmt.Sprintf("%s (%s waits)", selfUpgradeHeldText, info.Latest))
-					continue
-				}
-
-				// GH-4683: PerformHotUpgrade pauses admission before draining
-				// (via the hooks below) — the dispatcher stops starting any
-				// NEW execution (queued rows stay queued; pollers may keep
-				// enqueueing), so the drain only has to wait out tasks already
-				// running. GH-6187: after a drain timeout it reopens admission
-				// and waits passively for a gap instead of re-pausing every
-				// cooldown. Resumed on every path out of this attempt except a
-				// successful Unix exec-restart, where the whole process is
-				// replaced and nothing after PerformHotUpgrade runs anyway.
-
-				// Perform hot upgrade with a running-only TaskChecker
-				// (GH-4683): the drain waits solely for tasks the Monitor
-				// currently shows as RUNNING, never queued ones — see
-				// runningOnlyTaskChecker / liveWorkerTaskChecker.
-				hotUpgrader, err := upgrade.NewHotUpgrader(version, upgradeTaskChecker)
-				if err != nil {
-					if dispatcher != nil {
-						dispatcher.ResumeAdmissionFor(selfUpgradeAdmissionPauseOwner)
-					}
-					upgradeNotify(program, dashboard.NotifyUpgradeComplete(false, err.Error())(), "")
-					upgradeNotifyLog(program, fmt.Sprintf("✗ upgrade failed: %v", err))
-					continue
-				}
-
-				upgradeCfg := &upgrade.HotUpgradeConfig{
-					WaitForTasks: true,
-					TaskTimeout:  30 * time.Minute,
-					MaxWait:      upgradeCfg.MaxWait,
-					PauseAdmission: func() {
-						if dispatcher != nil {
-							dispatcher.PauseAdmissionFor(selfUpgradeAdmissionPauseOwner)
-						}
-						upgradeNotifyLog(program, "◌ pausing task admission — queued work waits, running tasks finish normally")
-					},
-					ResumeAdmission: func() {
-						if dispatcher != nil {
-							dispatcher.ResumeAdmissionFor(selfUpgradeAdmissionPauseOwner)
-						}
-						upgradeNotifyLog(program, "◌ drain timed out — admission reopened, waiting for the running task to end")
-					},
-					OnMaxWait: func(waited time.Duration, blockedBy []string) {
-						reportUpgradeMaxWait(alertsEngine, version, info.Latest, waited, blockedBy)
-					},
-					OnStateChange: hotUpgradeState.Set,
-					OnProgress: func(pct int, msg string) {
-						upgradeNotify(program, dashboard.NotifyUpgradeProgress(pct, msg)(), fmt.Sprintf("upgrade progress %d%%: %s", pct, msg))
-					},
-					FlushSession: func() error {
-						// Future: flush session state to SQLite here
-						return nil
-					},
-				}
-
-				if err := hotUpgrader.PerformHotUpgrade(ctx, info.LatestRelease, upgradeCfg); err != nil {
-					if dispatcher != nil {
-						dispatcher.ResumeAdmissionFor(selfUpgradeAdmissionPauseOwner)
-					}
-					upgradeNotify(program, dashboard.NotifyUpgradeComplete(false, err.Error())(), "")
-					upgradeNotifyLog(program, fmt.Sprintf("✗ upgrade failed: %v", err))
-					if drainAlertGate.observe(err) {
-						reportUpgradeFailure(alertsEngine, version, info.Latest, err)
-					} else {
-						slog.Warn("self-upgrade drain timeout — retrying next check, not alerting yet (1st consecutive occurrence)",
-							slog.String("current_version", version),
-							slog.String("target_version", info.Latest),
-							slog.Any("error", err),
-						)
-					}
-				} else {
-					// On Unix, process is replaced via exec and this line is
-					// never reached, so ResumeAdmission below is moot — a
-					// brand new process starts unpaused. On Windows, hot
-					// restart is not supported: the OLD process keeps
-					// running (the new binary is only installed on disk),
-					// so admission must resume here or the daemon would stay
-					// paused indefinitely until a manual restart. GH-4683.
-					if dispatcher != nil {
-						dispatcher.ResumeAdmissionFor(selfUpgradeAdmissionPauseOwner)
-					}
-					drainAlertGate.observe(nil)
-					upgradeNotify(program, dashboard.NotifyUpgradeComplete(true, "")(), "")
-					upgradeNotifyLog(program, "✓ upgrade installed — restart pilot to apply")
-				}
+	// GH-7111: one pass of the loop is runUpgradeRequest; a request held by the
+	// operator pause stays pending, and the ticker runs it after the resume.
+	upgradeDeps := upgradeRequestDeps{
+		decide: func() (*upgrade.VersionInfo, selfUpgradeDecision) {
+			info := versionChecker.GetLatestInfo()
+			return info, decideSelfUpgrade(info, admissionOwners.Owners)
+		},
+		notify: func(msg tea.Msg, line string) { upgradeNotify(program, msg, line) },
+		resume: func() {
+			if dispatcher != nil {
+				dispatcher.ResumeAdmissionFor(selfUpgradeAdmissionPauseOwner)
 			}
-		}
+		},
+		reportFailure: func(info *upgrade.VersionInfo, err error) {
+			if drainAlertGate.observe(err) {
+				reportUpgradeFailure(alertsEngine, version, info.Latest, err)
+			} else {
+				slog.Warn("self-upgrade drain timeout — retrying next check, not alerting yet (1st consecutive occurrence)",
+					slog.String("current_version", version),
+					slog.String("target_version", info.Latest),
+					slog.Any("error", err),
+				)
+			}
+		},
+		observeSuccess: func() { drainAlertGate.observe(nil) },
+		upgrade: func(info *upgrade.VersionInfo) error {
+			// GH-4683: PerformHotUpgrade pauses admission before draining
+			// (via the hooks below) — the dispatcher stops starting any
+			// NEW execution (queued rows stay queued; pollers may keep
+			// enqueueing), so the drain only has to wait out tasks already
+			// running. GH-6187: after a drain timeout it reopens admission
+			// and waits passively for a gap instead of re-pausing every
+			// cooldown. runUpgradeRequest resumes on every path out of this
+			// attempt except a successful Unix exec-restart, where the whole
+			// process is replaced and nothing after PerformHotUpgrade runs.
+
+			// Perform hot upgrade with a running-only TaskChecker
+			// (GH-4683): the drain waits solely for tasks the Monitor
+			// currently shows as RUNNING, never queued ones — see
+			// runningOnlyTaskChecker / liveWorkerTaskChecker.
+			hotUpgrader, err := upgrade.NewHotUpgrader(version, upgradeTaskChecker)
+			if err != nil {
+				return &upgraderInitError{err: err}
+			}
+
+			hotCfg := &upgrade.HotUpgradeConfig{
+				WaitForTasks: true,
+				TaskTimeout:  30 * time.Minute,
+				MaxWait:      upgradeCfg.MaxWait,
+				PauseAdmission: func() {
+					if dispatcher != nil {
+						dispatcher.PauseAdmissionFor(selfUpgradeAdmissionPauseOwner)
+					}
+					upgradeNotifyLog(program, "◌ pausing task admission — queued work waits, running tasks finish normally")
+				},
+				ResumeAdmission: func() {
+					if dispatcher != nil {
+						dispatcher.ResumeAdmissionFor(selfUpgradeAdmissionPauseOwner)
+					}
+					upgradeNotifyLog(program, "◌ drain timed out — admission reopened, waiting for the running task to end")
+				},
+				// GH-7111: the wait for the runs can last hours; an operator
+				// pause set in that time holds the install and the restart.
+				BeforeInstall: func() error {
+					if upgradeHeldByOperatorPause(admissionOwners.Owners()) {
+						return upgrade.ErrUpgradeHeld
+					}
+					return nil
+				},
+				OnMaxWait: func(waited time.Duration, blockedBy []string) {
+					reportUpgradeMaxWait(alertsEngine, version, info.Latest, waited, blockedBy)
+				},
+				OnStateChange: hotUpgradeState.Set,
+				OnProgress: func(pct int, msg string) {
+					upgradeNotify(program, dashboard.NotifyUpgradeProgress(pct, msg)(), fmt.Sprintf("upgrade progress %d%%: %s", pct, msg))
+				},
+				FlushSession: func() error {
+					// Future: flush session state to SQLite here
+					return nil
+				},
+			}
+			return hotUpgrader.PerformHotUpgrade(ctx, info.LatestRelease, hotCfg)
+		},
+	}
+	pendingUpgradeTicker := time.NewTicker(upgrade.DefaultCheckInterval)
+	go func() {
+		defer pendingUpgradeTicker.Stop()
+		upgradeRequestLoop(ctx, upgradeRequestCh, pendingUpgradeTicker.C, admissionOwners.Owners, &upgradeRequestState{}, upgradeDeps)
 	}()
 
 	// Dashboard mode: run TUI and handle shutdown via TUI quit

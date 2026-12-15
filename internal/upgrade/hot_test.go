@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -786,3 +787,85 @@ func TestPerformHotUpgrade_NoRunningTasks_PausesOnceAndInstalls(t *testing.T) {
 // upgradeCheckIntervalForTest mirrors DefaultCheckInterval so the replay test
 // reads in production timings.
 const upgradeCheckIntervalForTest = DefaultCheckInterval
+
+// TestPerformHotUpgrade_BeforeInstall covers GH-7111: the hook runs once after
+// the drain and before the install. ErrUpgradeHeld stops the attempt with the
+// state back at idle; nil hook and a hook with no error go on to the install.
+//
+// mutation pin: do not call BeforeInstall in PerformHotUpgrade -> the case
+// "held" fails.
+func TestPerformHotUpgrade_BeforeInstall(t *testing.T) {
+	tests := []struct {
+		name        string
+		hook        func() error // nil = no hook
+		wantInstall bool
+		wantHeld    bool
+	}{
+		{name: "held", hook: func() error { return ErrUpgradeHeld }, wantHeld: true},
+		{name: "nil hook", wantInstall: true},
+		{name: "hook with no error", hook: func() error { return nil }, wantInstall: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _ := newTestHotUpgrader(t, &NoOpTaskChecker{})
+
+			var events []string
+			var states []HotUpgradePhase
+			cfg := &HotUpgradeConfig{
+				WaitForTasks:   true,
+				TaskTimeout:    time.Minute,
+				PauseAdmission: func() { events = append(events, "pause") },
+				FlushSession: func() error {
+					events = append(events, "install")
+					return nil
+				},
+				OnStateChange: func(st HotUpgradeState) { states = append(states, st.Phase) },
+			}
+			hookCalls := 0
+			if tt.hook != nil {
+				cfg.BeforeInstall = func() error {
+					hookCalls++
+					events = append(events, "hook")
+					return tt.hook()
+				}
+			}
+
+			// The release has no assets: an install that starts ends in
+			// "upgrade failed" right after FlushSession.
+			err := h.PerformHotUpgrade(context.Background(), &Release{TagName: "v2.0.0"}, cfg)
+
+			installed := false
+			for _, e := range events {
+				if e == "install" {
+					installed = true
+				}
+			}
+			if installed != tt.wantInstall {
+				t.Errorf("install step called = %v, want %v (events %v)", installed, tt.wantInstall, events)
+			}
+			if tt.hook != nil {
+				if hookCalls != 1 {
+					t.Errorf("BeforeInstall calls = %d, want 1", hookCalls)
+				}
+				if len(events) < 2 || events[0] != "pause" || events[1] != "hook" {
+					t.Errorf("events = %v, want the hook right after the drain", events)
+				}
+			}
+			if got := errors.Is(err, ErrUpgradeHeld); got != tt.wantHeld {
+				t.Errorf("errors.Is(%v, ErrUpgradeHeld) = %v, want %v", err, got, tt.wantHeld)
+			}
+			if tt.wantHeld {
+				if len(states) == 0 || states[len(states)-1] != HotUpgradePhaseIdle {
+					t.Errorf("states = %v, want the last state idle", states)
+				}
+				for _, st := range states {
+					if st == HotUpgradePhaseInstalling {
+						t.Errorf("states = %v, want no installing state", states)
+					}
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "upgrade failed") {
+				t.Errorf("PerformHotUpgrade() error = %v, want the install step to be reached", err)
+			}
+		})
+	}
+}
