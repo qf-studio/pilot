@@ -1,6 +1,6 @@
 # TASK-688: Control tools, review repairs — an operator pause holds the self-upgrade, the upgrade call gives a true answer, and the admission tools say what they did
 
-**Status**: 🚀 **P1 DISPATCHED 12-15 19:42Z → [pilot#7105](https://github.com/qf-studio/pilot/issues/7105) (`pilot` + `no-decompose`), with the founder's go ("Hold the upgrade", "Plan and dispatch all"). Held: LEG U1 (the upgrade call) and LEG A1 (the admission tools) until #7105 is merged, because P1 edits the pause warning and the upgrade request code that they edit too; they then go together. Change against the question round: the third ticket does not start together with the first.** Before: 📝 **12-15 19:42Z: planned from the session reviews of PR 7057 and PR 7063 (level high) and two research passes on `origin/main`.**
+**Status**: 🚀 **P2 and A1 DISPATCHED 12-15 20:59Z → [pilot#7111](https://github.com/qf-studio/pilot/issues/7111) (the hold is complete) and [pilot#7112](https://github.com/qf-studio/pilot/issues/7112) (the admission tools say what they did), each `pilot` + `no-decompose`. #7105 is merged (PR 7110, 20:57Z; on main, in no release yet). Held: LEG U1 (the upgrade call) until #7111 is merged, because it edits the function that #7111 adds.** Before: 🔎 **12-15 20:40Z: session review of PR 7110 (#7105), level high, verified by one research pass on the pull request head: the main case is repaired (a pause before an upgrade request holds the upgrade). Two gaps: a pause that starts while the upgrade waits for runs is still lost at the restart; with `auto_hot_upgrade: false` a held upgrade never starts after the resume. Four small faults. No block for the merge. Repair: LEG P2, which also puts one pass of the loop into a function with tests. New order: P1, then P2 and A1 together, then U1 (it builds on the function of P2).** Before: 🚀 **P1 DISPATCHED 12-15 19:42Z → [pilot#7105](https://github.com/qf-studio/pilot/issues/7105) (`pilot` + `no-decompose`), with the founder's go ("Hold the upgrade", "Plan and dispatch all"). Held: LEG U1 (the upgrade call) and LEG A1 (the admission tools) until #7105 is merged, because P1 edits the pause warning and the upgrade request code that they edit too; they then go together. Change against the question round: the third ticket does not start together with the first.** Before: 📝 **12-15 19:42Z: planned from the session reviews of PR 7057 and PR 7063 (level high) and two research passes on `origin/main`.**
 **Created**: 2026-12-15
 **Assignee**: Pilot (legs), the session (plan, reviews)
 **Parent**: [TASK-683](TASK-683-mcp-control-tools.md) (MCP control tools) · **Sibling**: [TASK-685](TASK-685-upgrade-state-true-from-daemon-start.md) (upgrade state from the start)
@@ -51,8 +51,9 @@ An operator pause stays in force until the operator ends it or the daemon is res
 - [ ] 1. The self-upgrade waits while an operator pause of admission is in force (LEG P1)
 
 ### Phase 2: True answers
-- [ ] 2. The upgrade call starts no second attempt and says when it has no version check result (LEG U1) (needs 1)
+- [ ] 2. The hold is complete: a pause set while the upgrade waits stops the install, and a held upgrade starts after the resume (LEG P2) (needs 1)
 - [ ] 3. The admission tools write one warning, no false resume line, and the status command shows an operator pause (LEG A1) (needs 1)
+- [ ] 4. The upgrade call starts no second attempt and says when it has no version check result (LEG U1) (needs 2)
 
 ### Waits for you
 - [ ] Nothing. Safe habit until step 1 is released: after a pause, read the status after each release and pause again when the pause is gone.
@@ -167,17 +168,72 @@ A stored pause that survives a crash or a hand restart. The guard against a seco
 - Navigator TASK-688 in this repo
 - Navigator TASK-683 (the control tools); PR 7057 and PR 7063 (the changes that this issue completes)
 
-### LEG U1 — repo: qf-studio/pilot — title: fix(upgrade): the upgrade call starts no second attempt and says when the daemon has no version check result — a claim flag, the answers no_version_check and not_supported, and the tool is not marked idempotent
+### LEG P2 — repo: qf-studio/pilot — title: fix(upgrade): the hold of the self-upgrade is complete — an operator pause set while the upgrade waits for runs stops the install, a held upgrade starts after the resume with auto upgrade off too, and the hold writes one log line
 
-probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*upgradeRequester\)[[:space:]]RequestUpgrade\(
+probe: present qf-studio/pilot func[[:space:]]decideSelfUpgrade\(
 probe: present qf-studio/pilot func[[:space:]]upgradeHeldByOperatorPause\(
-probe: absent  qf-studio/pilot UpgradeRequestNoVersionChec[k][[:space:]]+UpgradeRequestResult
+probe: absent  qf-studio/pilot func[[:space:]]runUpgradeReques[t]\(
+probe: absent  qf-studio/pilot ErrUpgradeHel[d][[:space:]]+=
 
 Depends on: #{{P1}}
 
 ## Context
 
-This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{P1}} merged first: that issue edits the same function and the same handler.
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{P1}} merged first: that issue adds the hold that this issue completes.
+
+Navigator TASK-688. #{{P1}} made the loop in `cmd/pilot/main.go` that reads `upgradeRequestCh` drop an upgrade request while the pause owner of the operator holds admission (`decideSelfUpgrade` in `cmd/pilot/upgrade.go`), and made the upgrade call answer operator_pause. A review found two gaps and four small faults:
+
+- The check runs one time for one request, before `PerformHotUpgrade` in `internal/upgrade/hot.go`. That function waits for the active runs (30 minutes), and after that limit it opens admission again and waits with no limit. An operator can pause in that time. Nothing reads the pause owners again before the install and the restart, so the pause is lost. In the same time the upgrade call answers operator_pause, which says that the upgrade waits.
+- A held request is not kept. The version checker sends a new request at each check, but only when the config value `upgrade.auto_hot_upgrade` is true. With it false, an upgrade call that got operator_pause never starts after the resume, and the answer text says that it starts by itself.
+- Each held request writes one Warn line and one notice line. With auto upgrade on that is two lines each 5 minutes for the full pause.
+- The stale release callback of the version checker (registered above the loop) sends the alert "self-upgrade may not be firing" while the hold is on purpose.
+- The dashboard key u sets the upgrade panel to "in progress" before it sends the request (`internal/dashboard/zoom.go`); the held arm of the loop sends no message that sets the panel back.
+- The test of #{{P1}} calls only `decideSelfUpgrade`. No test fails when the held arm is removed from the loop.
+
+## Scope
+
+1. `internal/upgrade/hot.go`: the type `HotUpgradeConfig` gets the field `BeforeInstall func() error`. `PerformHotUpgrade` calls it one time, after the wait for the active runs returns with no error and before the state "installing" is emitted. A nil field means no check. When it returns an error: emit the idle state, do not install, and return that error. Add the exported error value `ErrUpgradeHeld` in the same package.
+2. `cmd/pilot/upgrade.go`: move one pass of the loop into a function `runUpgradeRequest`. Its inputs are small function values, so a test can drive it with fakes: the decision (the version info and the result of `decideSelfUpgrade`), the notice to the dashboard, the upgrade step (it builds the hot upgrader and calls `PerformHotUpgrade`), the resume of the upgrade owner, and the failure report. It also gets a pointer to a small state with one bool, pending.
+3. The pass, in order: "no update" keeps the behaviour of today and clears pending. "Held by the operator": when pending was false, write the Warn line and the notice line of #{{P1}} one time; each later held pass writes one Debug line; set pending; send `dashboard.NotifyUpdateAvailable` with the version info so the panel shows "available" again; return. Else run the upgrade step. When its error is `upgrade.ErrUpgradeHeld` (use errors.Is): resume the upgrade owner, set pending, write the held lines by the same one-time rule, send `dashboard.NotifyUpdateAvailable`, and do NOT call the failure report or the drain alert gate. Each other error keeps the behaviour of today. An end with no error clears pending.
+4. `cmd/pilot/main.go`: the loop calls `runUpgradeRequest` for a request from the channel. The config of the hot upgrader sets `BeforeInstall` to a function that returns `upgrade.ErrUpgradeHeld` when `upgradeHeldByOperatorPause` is true for the owners of the dispatcher at that moment. Add one ticker arm to the select of the loop, with the interval `upgrade.DefaultCheckInterval`: when pending is true and the operator owner does not hold, run one pass. This arm does not depend on the config value auto_hot_upgrade. Stop the ticker when the loop ends.
+5. The same file, the stale release callback: when `upgradeHeldByOperatorPause` is true for the owners of the dispatcher, write one Debug line and send no alert event and no notice line.
+6. Text: the comment in `cmd/pilot/upgrade.go` and the description of `pilot_upgrade_start` in `internal/mcpserver/tools.go` say "the upgrade starts by itself within one check interval (5 minutes) after the resume". `docs/content/features/mcp-server.mdx`: the same sentence, and add the comma that is missing after the busy result in the table of the control tools.
+7. Tests, table-driven:
+   - The test file of the hot upgrader in `internal/upgrade/`: `TestPerformHotUpgrade_BeforeInstall`: the hook returns `ErrUpgradeHeld` -> the install step is not called, the last state is idle, and the returned error matches with errors.Is; a nil hook and a hook with no error -> the install step is called.
+   - `cmd/pilot/upgrade_request_test.go`: `TestRunUpgradeRequest` with one row for each arm: no update; held (the upgrade step is never called, pending is true, one Warn line for two held passes in sequence); the upgrade step returns `ErrUpgradeHeld` (resume called, no failure report, pending true); a different error (failure report called); success (pending false).
+   - `TestUpgradePendingStartsAfterResume`: pending true and the operator owner gone -> the ticker pass calls the upgrade step, with auto upgrade off in the test config.
+   - A test of the stale callback decision: held -> no alert event.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/upgrade/ ./internal/mcpserver/ -run 'RunUpgradeRequest|UpgradePending|UpgradeHeld|UpgradeRequester|PerformHotUpgrade|MCPServerControlUpgrade'` passes; paste the output into the PR body.
+- [ ] Remove the held arm from runUpgradeRequest -> its row of TestRunUpgradeRequest fails
+- [ ] Do not call BeforeInstall in PerformHotUpgrade -> TestPerformHotUpgrade_BeforeInstall fails
+- [ ] Call the failure report for ErrUpgradeHeld -> its row of TestRunUpgradeRequest fails
+- [ ] Remove the ticker pass -> TestUpgradePendingStartsAfterResume fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A callback of the dispatcher at a resume call (no change in `internal/executor/dispatcher.go` and none in the admission handler of the gateway). The claim flag against a second attempt, the answer with no version check result and the idempotent mark (a later issue of TASK-688). The short time between the check and the restart, while the release is downloaded. A stored pause.
+
+## Refs
+
+- Navigator TASK-688 in this repo
+- #{{P1}} and its pull request 7110
+
+### LEG U1 — repo: qf-studio/pilot — title: fix(upgrade): the upgrade call starts no second attempt and says when the daemon has no version check result — a claim flag, the answers no_version_check and not_supported, and the tool is not marked idempotent
+
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*upgradeRequester\)[[:space:]]RequestUpgrade\(
+probe: present qf-studio/pilot func[[:space:]]runUpgradeRequest\(
+probe: absent  qf-studio/pilot UpgradeRequestNoVersionChec[k][[:space:]]+UpgradeRequestResult
+
+Depends on: #{{P2}}
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #{{P2}} merged first: that issue puts one pass of the upgrade loop into the function `runUpgradeRequest`, which this issue edits.
 
 Navigator TASK-688. `RequestUpgrade` of the upgrade requester in `cmd/pilot/upgrade.go` decides the answer of the control route POST /api/v1/control/upgrade. It answers busy when the phase of the upgrade state holder is not idle, or when the request channel (one slot) is full. The loop in `cmd/pilot/main.go` takes the request from the channel, then builds the upgrader, pauses admission and reads the active runs before the first phase that is not idle. In that window the channel is empty and the phase is idle, so a second call is accepted. Its request waits in the channel. When the first attempt ends with a failure, the phase goes back to idle and the loop starts a second attempt: a second pause of admission, a second download, a second failure alert.
 
@@ -188,7 +244,7 @@ The MCP tool `pilot_upgrade_start` in `internal/mcpserver/tools.go` has the mark
 ## Scope
 
 1. `cmd/pilot/upgrade.go`: the upgrade requester gets a claim flag (`atomic.Bool`). `RequestUpgrade` answers busy when the flag is set. It sets the flag only when the send to the channel succeeds. One method, `Release`, clears it.
-2. `cmd/pilot/main.go`, the loop that reads `upgradeRequestCh`: clear the claim on each way out of one pass of the loop: no update, held by the operator pause, an error of `NewHotUpgrader`, a failed attempt, and the end of an attempt that did not replace the process. Use one `defer` in a function that holds one pass, so a new way out cannot miss it. A request that the version checker or the dashboard puts into the channel has no claim; the loop clears the flag for it too, with no error.
+2. `cmd/pilot/upgrade.go`, the function `runUpgradeRequest`: clear the claim on each way out of one pass with one `defer` at its start, so a new way out cannot miss it: no update, held by the operator pause, an error of the upgrade step, and an end with no error. A request that the version checker, the ticker or the dashboard starts has no claim; the clear is then a no-op with no error.
 3. `internal/gateway/server.go`: two new values of `UpgradeRequestResult`: `UpgradeRequestNoVersionCheck` ("no_version_check") and `UpgradeRequestNotSupported` ("not_supported"). `internal/gateway/control.go`, the upgrade handler: no_version_check gets status 503; not_supported gets status 501 with the same body as the 501 of a daemon with no upgrade source. Each has its audit word.
 4. `RequestUpgrade`: nil info answers no_version_check, not no_update. A Homebrew install answers not_supported: the requester gets a function field for it that the start code sets from `IsHomebrew` of the version checker (nil means false). `no_update` stays for a check that ran and sees no newer release.
 5. `internal/mcpserver/tools.go`, the entry `pilot_upgrade_start`: idempotent false; the field `stateTool` set to "pilot_status"; the description names each answer (accepted, busy, no_update, no_version_check, operator_pause, not supported) and says that the decision uses the last version check, at most 5 minutes old.
@@ -197,20 +253,20 @@ The MCP tool `pilot_upgrade_start` in `internal/mcpserver/tools.go` has the mark
    - `cmd/pilot/upgrade_request_test.go`, `TestUpgradeRequester`: "accepted, then the channel is read, the phase is idle: the second call is busy"; "after Release the next call is accepted"; "a failed send (full channel) does not set the claim". `TestUpgradeRequesterBeforeChecker`: the expected result is no_version_check. One case for Homebrew: not_supported, nothing in the channel.
    - `internal/gateway/control_upgrade_test.go`, `TestControlUpgradeResults`: rows for 503 no_version_check and 501 not_supported with one audit line each.
    - `internal/mcpserver/control_test.go`: the tool list gives `pilot_upgrade_start` the idempotent hint false; a call with no answer gets the error text that names `pilot_status`.
-   - One test of the loop pass: a pass that ends at "no update" clears a set claim.
+   - In `TestRunUpgradeRequest`: each row asserts that a set claim is clear after the pass.
 
 ## Acceptance
 
 - [ ] `go build ./...` passes; paste the output into the PR body.
 - [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ -run 'UpgradeRequester|UpgradeHeld|ControlUpgrade|MCPServerControl'` passes; paste the output into the PR body.
 - [ ] Decide busy from the phase and the channel only -> the case "the second call is busy" fails
-- [ ] Do not clear the claim at the "no update" way out -> the test of the loop pass fails
+- [ ] Clear the claim only at the end with no error -> the row "no update" of TestRunUpgradeRequest fails
 - [ ] Answer no_update for nil info -> TestUpgradeRequesterBeforeChecker fails
 - [ ] Do not re-run make build, make test or make lint as evidence.
 
 ## Out of scope
 
-A fresh version check inside the call. The hold of the upgrade during an operator pause (#{{P1}}). The admission handlers. The phase names of the upgrade state and the status route.
+A fresh version check inside the call. The hold of the upgrade during an operator pause (#{{P2}} and the issue before it). The admission handlers. The phase names of the upgrade state and the status route.
 
 ## Refs
 
@@ -279,3 +335,5 @@ A stored pause. The text of the Warn line and the hold of the upgrade (#{{P1}}).
 ## Refs
 
 - P1 → https://github.com/qf-studio/pilot/issues/7105
+- P2 → https://github.com/qf-studio/pilot/issues/7111
+- A1 → https://github.com/qf-studio/pilot/issues/7112
