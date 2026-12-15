@@ -319,6 +319,13 @@ func TestMCPServerControlUpgrade(t *testing.T) {
 			want:    `daemon answered 409: {"result":"no_update","current_version":"v2.340.0","latest_version":"v2.340.0"}`,
 		},
 		{
+			name:    "409 operator pause",
+			status:  http.StatusConflict,
+			body:    `{"result":"operator_pause","current_version":"v2.339.0","latest_version":"v2.340.0"}` + "\n",
+			wantErr: true,
+			want:    `daemon answered 409: {"result":"operator_pause","current_version":"v2.339.0","latest_version":"v2.340.0"}`,
+		},
+		{
 			name:    "501",
 			status:  http.StatusNotImplemented,
 			body:    `{"result":"not_supported","current_version":"v2.339.0","latest_version":""}`,

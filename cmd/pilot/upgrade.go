@@ -93,14 +93,97 @@ func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
 	return st
 }
 
+// admissionStatusReader is the part of *executor.Dispatcher that the
+// self-upgrade reads for the owners of an admission pause (GH-7105).
+type admissionStatusReader interface {
+	AdmissionStatus() executor.AdmissionStatus
+}
+
+// admissionOwnersRef gives the self-upgrade the owners of the admission pause
+// before the dispatcher exists (GH-7105): runPollingMode builds the upgrade
+// requester before the gateway listens, and the dispatcher much later. Until
+// Store runs, Owners returns nil: no dispatcher means no pause of the
+// operator (the admission routes answer 503 without one). Safe between
+// goroutines: the HTTP handlers read while the start code stores.
+type admissionOwnersRef struct {
+	mu     sync.RWMutex
+	source admissionStatusReader
+}
+
+// Store sets the source that Owners reads from now on. Call it only with a
+// non-nil dispatcher.
+func (r *admissionOwnersRef) Store(s admissionStatusReader) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.source = s
+}
+
+// Owners returns the owners of the admission pause, or nil when no source is
+// stored yet.
+func (r *admissionOwnersRef) Owners() []string {
+	r.mu.RLock()
+	s := r.source
+	r.mu.RUnlock()
+	if s == nil {
+		return nil
+	}
+	return s.AdmissionStatus().Owners
+}
+
+// upgradeHeldByOperatorPause reports whether a pause of admission by the
+// operator holds the self-upgrade (GH-7105). The pause lives only in the
+// memory of the dispatcher, so an upgrade would end it with the restart: the
+// new process starts with no pause owner and admits tickets with no resume
+// call. Only the operator owner holds the upgrade; the self-upgrade owner,
+// the usage limit, the billing pause and the breaker do not.
+func upgradeHeldByOperatorPause(owners []string) bool {
+	for _, o := range owners {
+		if o == executor.AdmissionPauseOwnerOperator {
+			return true
+		}
+	}
+	return false
+}
+
+// selfUpgradeDecision is what the upgrader goroutine does with one request
+// from upgradeRequestCh.
+type selfUpgradeDecision int
+
+const (
+	selfUpgradeProceed selfUpgradeDecision = iota
+	selfUpgradeNoUpdate
+	selfUpgradeHeldByOperator
+)
+
+// decideSelfUpgrade is the check of the upgrader goroutine before it pauses
+// admission and builds the hot upgrader (GH-7105). owners returns the owners
+// of the admission pause; nil (no dispatcher) means "not held". A held
+// request is dropped: the version checker calls its update callback at each
+// check while an update exists (upgrade.VersionChecker.evaluate), so the
+// upgrade starts by itself at the first check after the resume.
+func decideSelfUpgrade(info *upgrade.VersionInfo, owners func() []string) selfUpgradeDecision {
+	if info == nil || !info.UpdateAvail || info.LatestRelease == nil {
+		return selfUpgradeNoUpdate
+	}
+	if owners != nil && upgradeHeldByOperatorPause(owners()) {
+		return selfUpgradeHeldByOperator
+	}
+	return selfUpgradeProceed
+}
+
+// selfUpgradeHeldText is the Warn line of a self-upgrade that an operator
+// pause holds (GH-7105).
+const selfUpgradeHeldText = "self-upgrade waits: an operator pause of admission is in force"
+
 // upgradeRequester starts the self-upgrade for the control route upgrade
 // (GH-7059). It applies the same checks as the consumer of requests, so the
 // caller learns at once what the daemon does with the request.
 type upgradeRequester struct {
-	state    *upgrade.HotUpgradeStateHolder // the holder the status source reads
-	latest   func() *upgrade.VersionInfo    // versionCheckerRef.LatestInfo; nil info before the first check
-	current  string
-	requests chan<- struct{} // upgradeRequestCh of the upgrader goroutine
+	state       *upgrade.HotUpgradeStateHolder // the holder the status source reads
+	latest      func() *upgrade.VersionInfo    // versionCheckerRef.LatestInfo; nil info before the first check
+	pauseOwners func() []string                // admissionOwnersRef.Owners (GH-7105); nil = never held
+	current     string
+	requests    chan<- struct{} // upgradeRequestCh of the upgrader goroutine
 }
 
 func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
@@ -119,6 +202,12 @@ func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 	// drops such a request with only a notice.
 	if info == nil || !info.UpdateAvail || info.LatestRelease == nil {
 		req.Result = gateway.UpgradeRequestNoUpdate
+		return req
+	}
+	// GH-7105: the consumer drops the request while the operator pause is in
+	// force; say so, and queue nothing.
+	if r.pauseOwners != nil && upgradeHeldByOperatorPause(r.pauseOwners()) {
+		req.Result = gateway.UpgradeRequestOperatorPause
 		return req
 	}
 	if phase := r.state.Snapshot().Phase; phase != upgrade.HotUpgradePhaseIdle {

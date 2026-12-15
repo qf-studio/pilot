@@ -164,6 +164,10 @@ const (
 	// UpgradeRequestNoUpdate means the last version check sees no newer
 	// release, or has no answer yet.
 	UpgradeRequestNoUpdate UpgradeRequestResult = "no_update"
+	// UpgradeRequestOperatorPause means an operator pause of admission is in
+	// force (GH-7105): the self-upgrade waits for the resume, because the
+	// restart would end the pause.
+	UpgradeRequestOperatorPause UpgradeRequestResult = "operator_pause"
 	// UpgradeRequestNotSupported means the daemon runs no self-upgrade.
 	UpgradeRequestNotSupported UpgradeRequestResult = "not_supported"
 )

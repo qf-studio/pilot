@@ -3361,6 +3361,9 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// and the start-up recovery); the sources read it through this reference
 	// and answer "no version check yet" until it is stored.
 	latestVersionCheck := &versionCheckerRef{}
+	// GH-7105: the owners of the admission pause, for the upgrade requester
+	// and the upgrader goroutine; stored once the dispatcher has started.
+	admissionOwners := &admissionOwnersRef{}
 	if !noGateway && cfg.Gateway != nil {
 		// GH-4784: enforce bearer auth on /api/v1 when an api-token is
 		// configured (cfg.Auth); empty/default token keeps today's open
@@ -3523,10 +3526,11 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// GH-7059: POST /api/v1/control/upgrade sends to the same channel
 		// as the version checker and the dashboard key u.
 		gwServer.SetUpgradeRequestSource(&upgradeRequester{
-			state:    hotUpgradeState,
-			latest:   latestVersionCheck.LatestInfo,
-			current:  version,
-			requests: upgradeRequestCh,
+			state:       hotUpgradeState,
+			latest:      latestVersionCheck.LatestInfo,
+			pauseOwners: admissionOwners.Owners, // GH-7105: answer operator_pause
+			current:     version,
+			requests:    upgradeRequestCh,
 		})
 		go func() {
 			addr := fmt.Sprintf("%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
@@ -3861,6 +3865,9 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			logging.WithComponent("start").Info("Task dispatcher started")
 			wireBillingChip(dispatcher, program) // GH-6053
 		}
+	}
+	if dispatcher != nil {
+		admissionOwners.Store(dispatcher) // GH-7105: an operator pause holds the self-upgrade
 	}
 
 	// GH-4609: wire the Dispatcher's live-worker liveness signal (and the
@@ -4671,8 +4678,23 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 				return
 			case <-upgradeRequestCh:
 				info := versionChecker.GetLatestInfo()
-				if info == nil || !info.UpdateAvail || info.LatestRelease == nil {
+				switch decideSelfUpgrade(info, admissionOwners.Owners) {
+				case selfUpgradeNoUpdate:
 					upgradeNotify(program, dashboard.NotifyUpgradeComplete(false, "No update available")(), "self-upgrade: no update available")
+					continue
+				case selfUpgradeHeldByOperator:
+					// GH-7105: the operator pause lives only in memory; the
+					// restart of the upgrade would end it with no resume call.
+					// Drop the request: no pause of the upgrade owner, no
+					// upgrader. The version checker sends a new request at
+					// each check while the update exists, so the upgrade
+					// starts after the resume with no new call.
+					slog.Warn(selfUpgradeHeldText,
+						slog.String("component", "self-upgrade"),
+						slog.String("current_version", version),
+						slog.String("target_version", info.Latest),
+					)
+					upgradeNotifyLog(program, fmt.Sprintf("%s (%s waits)", selfUpgradeHeldText, info.Latest))
 					continue
 				}
 

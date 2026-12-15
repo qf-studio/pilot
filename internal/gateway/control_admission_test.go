@@ -242,7 +242,7 @@ func TestControlAdmissionNoSource(t *testing.T) {
 func TestControlAdmissionAuditLine(t *testing.T) {
 	readLog := captureControlLog(t)
 	srv := newControlAdmissionGateway(t, executor.NewDispatcher(nil, nil, nil))
-	const warn = "admission paused by the operator: the pause stays until a resume call or the next start of the daemon"
+	const warn = "admission paused by the operator: the pause stays until a resume call, a crash or a hand restart of the daemon; the self-upgrade waits while it is in force"
 
 	steps := []struct {
 		name     string

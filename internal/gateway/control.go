@@ -451,7 +451,7 @@ func (s *Server) handleControlAdmission(w http.ResponseWriter, r *http.Request, 
 		}
 		control.PauseAdmissionFor(owner)
 		if !wasHeld {
-			logging.WithComponent("gateway").Warn("admission paused by the operator: the pause stays until a resume call or the next start of the daemon",
+			logging.WithComponent("gateway").Warn("admission paused by the operator: the pause stays until a resume call, a crash or a hand restart of the daemon; the self-upgrade waits while it is in force",
 				slog.String("owner", owner),
 				slog.String("by", controlActor(r)))
 		}
@@ -478,9 +478,10 @@ type controlUpgradeResponse struct {
 
 // handleControlUpgrade asks the daemon to start the self-upgrade. POST
 // /api/v1/control/upgrade (GH-7059). The body is read only for its size
-// limit. accepted gives 202; busy and no_update give 409; a daemon with no
-// self-upgrade gives 501 with the result not_supported. The upgrade itself
-// runs later in the upgrader goroutine; pilot_status shows its progress.
+// limit. accepted gives 202; busy, no_update and operator_pause (GH-7105)
+// give 409; a daemon with no self-upgrade gives 501 with the result
+// not_supported. The upgrade itself runs later in the upgrader goroutine;
+// pilot_status shows its progress.
 func (s *Server) handleControlUpgrade(w http.ResponseWriter, r *http.Request) {
 	const action = "upgrade_start"
 	if _, status, word := readControlBody(w, r); status != 0 {
@@ -501,7 +502,7 @@ func (s *Server) handleControlUpgrade(w http.ResponseWriter, r *http.Request) {
 	switch req.Result {
 	case UpgradeRequestAccepted:
 		status = http.StatusAccepted
-	case UpgradeRequestBusy, UpgradeRequestNoUpdate:
+	case UpgradeRequestBusy, UpgradeRequestNoUpdate, UpgradeRequestOperatorPause:
 		status = http.StatusConflict
 	case UpgradeRequestNotSupported:
 		status = http.StatusNotImplemented
