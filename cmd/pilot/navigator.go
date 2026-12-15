@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,6 +38,12 @@ and writes the Key Components, Key Files and Project Structure sections of
 knowledge graph. Writes are restricted to the .agent/ directory; no tracked
 file is touched and no PR is opened. The run is recorded as an execution with
 task id bootstrap-<date>.
+
+With claude_code.run_as_user set the session runs as the agent user in an
+agent workspace of the project, and its .agent results are copied back into
+the project. The summary lists only files whose content changed in the
+project; the command ends with exit code 1 when the session ran and no file
+changed.
 
 The same session runs automatically before the first task when
 executor.navigator.bootstrap is "auto".`,
@@ -72,12 +80,7 @@ executor.navigator.bootstrap is "auto".`,
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			fmt.Printf("Bootstrapping Navigator for %s (up to 10 minutes)...\n", path)
-			res, err := runner.ExecuteNavigatorBootstrap(ctx, path)
-			if res != nil {
-				printNavigatorBootstrapSummary(res)
-			}
-			return err
+			return runNavigatorBootstrap(ctx, runner, path, os.Stdout)
 		},
 	}
 
@@ -85,25 +88,51 @@ executor.navigator.bootstrap is "auto".`,
 	return cmd
 }
 
-func printNavigatorBootstrapSummary(res *executor.NavigatorBootstrapResult) {
-	fmt.Println()
-	fmt.Printf("Task:      %s\n", res.TaskID)
-	fmt.Printf("Model:     %s\n", res.Model)
-	fmt.Printf("Duration:  %s\n", res.Duration.Round(100*1e6))
-	fmt.Printf("Tokens:    %s in / %s out\n", formatTokens(res.TokensInput), formatTokens(res.TokensOutput))
-	fmt.Printf("Cost:      $%.4f (estimated)", res.CostUSD)
-	if res.ReportedCostUSD != nil {
-		fmt.Printf(", $%.4f (reported)", *res.ReportedCostUSD)
+// errNavigatorBootstrapNoChange ends a bootstrap whose session ran and changed
+// no file of the project with exit code 1 (GH-7096).
+var errNavigatorBootstrapNoChange = errors.New("navigator bootstrap: the session ran and no file changed")
+
+// runNavigatorBootstrap runs the bootstrap of path and writes its summary to w.
+func runNavigatorBootstrap(ctx context.Context, runner *executor.Runner, path string, w io.Writer) error {
+	_, _ = fmt.Fprintf(w, "Bootstrapping Navigator for %s (up to 10 minutes)...\n", path)
+	res, err := runner.ExecuteNavigatorBootstrap(ctx, path)
+	if res != nil {
+		printNavigatorBootstrapSummary(w, res)
 	}
-	fmt.Printf("\nKey:       %s\n", res.KeySource)
-	fmt.Printf("Files written (%d):\n", len(res.FilesWritten))
-	for _, f := range res.FilesWritten {
-		fmt.Printf("  %s\n", f)
+	if err == nil && res != nil && len(res.FilesWritten) == 0 {
+		return errNavigatorBootstrapNoChange
+	}
+	return err
+}
+
+func printNavigatorBootstrapSummary(w io.Writer, res *executor.NavigatorBootstrapResult) {
+	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
+	p("\n")
+	p("Task:      %s\n", res.TaskID)
+	p("Model:     %s\n", res.Model)
+	p("Duration:  %s\n", res.Duration.Round(100*1e6))
+	p("Tokens:    %s in / %s out\n", formatTokens(res.TokensInput), formatTokens(res.TokensOutput))
+	p("Cost:      $%.4f (estimated)", res.CostUSD)
+	if res.ReportedCostUSD != nil {
+		p(", $%.4f (reported)", *res.ReportedCostUSD)
+	}
+	p("\nKey:       %s\n", res.KeySource)
+	// GH-7096: only files whose content changed in the project are listed.
+	if len(res.FilesWritten) == 0 {
+		p("No file changed\n")
+	} else {
+		p("Files written (%d):\n", len(res.FilesWritten))
+		for _, f := range res.FilesWritten {
+			p("  %s\n", f)
+		}
+	}
+	if res.NoEffectWrites > 0 {
+		p("%d write calls had no effect\n", res.NoEffectWrites)
 	}
 	if res.Partial {
-		fmt.Println("Session stopped on its turn or time limit; the output may be partial.")
+		p("Session stopped on its turn or time limit; the output may be partial.\n")
 	}
 	if res.PlaceholdersRemain {
-		fmt.Println("Placeholder text remains in the README context sections; rerun to finish.")
+		p("Placeholder text remains in the README context sections; rerun to finish.\n")
 	}
 }
