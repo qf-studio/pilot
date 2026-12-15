@@ -1,6 +1,6 @@
 # TASK-549: Legacy repo bootstrap — build real Navigator context on first run, persist it, and price it
 
-**Status**: ✅ **12-15 12:02Z: both tickets are merged: the README of a run reaches the project clone (#7076) and the docs routes know a configured project by its name (#7077). On main and in no release yet. Open: the release and its version number for the console session; the cost measurement (TASK-581); then the hosted config.** Before: 🚀 **12-14 21:32Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the README of a run reaches the project clone ([#7076](https://github.com/qf-studio/pilot/issues/7076)) and the docs routes know a configured project by its name ([#7077](https://github.com/qf-studio/pilot/issues/7077)). The founder's go covers the recommended scope rule: the docs of a project that is not the docs project of the daemon are served only with the dashboard scope "all". Open: the cost measurement (TASK-581), then the hosted config.** Before: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for the docs of a hosted project. A research of the code found two engine gaps, and two leg texts are written: D1 (the README of a scaffold or of a bootstrap session does not reach the project clone: the copy-back list has no README) and D2 (the docs routes do not know a project by its name). Evidence: a hosted canary answered 404 "no .agent directory" with no project and 404 "not found" for its project name. Not dispatched: the go of the founder is open. The cost measurement is TASK-581; each box step and each model spend needs a second word of the founder.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work until the founder opens it again. State at the park: the bootstrap session and the copy-back are on main (#5679, #5680, closed 10-14), with a manual trigger; the cold-start bench was not run; the console part waits on console#401; the three choices D1 to D3 have no answer. Before: 🚀 **PHASES 2+3 DISPATCHED 2026-10-14** — [#5679](https://github.com/qf-studio/pilot/issues/5679) bootstrap session (trigger config `navigator.bootstrap` default **manual** until D1 is answered) · [#5680](https://github.com/qf-studio/pilot/issues/5680) copy-back of worktree learnings. Phase 1 (cold-start bench) is a Navigator-session job, not filed. Phase 4 waits on console#401; phase 5 waits on D3.
+**Status**: 🔎 **12-15 13:34Z: the cost measurement on the founder box (TASK-581) found that the bootstrap does NOT deliver on a host with run_as_user: two sessions on v2.342.0 and v2.343.0 left the README with its placeholders. Cause, proved in the session transcript (12 write tries, 13 tool errors "EACCES: permission denied"): the command runs the session in the project clone, which the daemon user owns, as the agent user. Two more faults: the report "Files written" names files that no write changed, and the orphan sweep of the daemon set the row of the second run to failed three seconds after its start. Two tickets dispatched 12-15 13:35Z (`pilot` + `no-decompose`): [#7096](https://github.com/qf-studio/pilot/issues/7096) (the bootstrap delivers with run_as_user) and [#7097](https://github.com/qf-studio/pilot/issues/7097) (the orphan sweep). `bootstrap: auto` for hosted projects stays off until both are released.** Before: ✅ **12-15 12:02Z: both tickets are merged: the README of a run reaches the project clone (#7076) and the docs routes know a configured project by its name (#7077). On main and in no release yet. Open: the release and its version number for the console session; the cost measurement (TASK-581); then the hosted config.** Before: 🚀 **12-14 21:32Z: two tickets dispatched with the founder's go (`pilot` + `no-decompose`): the README of a run reaches the project clone ([#7076](https://github.com/qf-studio/pilot/issues/7076)) and the docs routes know a configured project by its name ([#7077](https://github.com/qf-studio/pilot/issues/7077)). The founder's go covers the recommended scope rule: the docs of a project that is not the docs project of the daemon are served only with the dashboard scope "all". Open: the cost measurement (TASK-581), then the hosted config.** Before: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for the docs of a hosted project. A research of the code found two engine gaps, and two leg texts are written: D1 (the README of a scaffold or of a bootstrap session does not reach the project clone: the copy-back list has no README) and D2 (the docs routes do not know a project by its name). Evidence: a hosted canary answered 404 "no .agent directory" with no project and 404 "not found" for its project name. Not dispatched: the go of the founder is open. The cost measurement is TASK-581; each box step and each model spend needs a second word of the founder.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work until the founder opens it again. State at the park: the bootstrap session and the copy-back are on main (#5679, #5680, closed 10-14), with a manual trigger; the cold-start bench was not run; the console part waits on console#401; the three choices D1 to D3 have no answer. Before: 🚀 **PHASES 2+3 DISPATCHED 2026-10-14** — [#5679](https://github.com/qf-studio/pilot/issues/5679) bootstrap session (trigger config `navigator.bootstrap` default **manual** until D1 is answered) · [#5680](https://github.com/qf-studio/pilot/issues/5680) copy-back of worktree learnings. Phase 1 (cold-start bench) is a Navigator-session job, not filed. Phase 4 waits on console#401; phase 5 waits on D3.
 **Created**: 2026-10-13
 **Assignee**: Navigator plans · Pilot executes (pilot repo first, console second)
 **Parent**: [TASK-405](archive/PILOT-CLOUD-TASKS-MOVED.md) · **Sibling**: [TASK-546](archive/PILOT-CLOUD-TASKS-MOVED.md) (pricing v3; D11 there points here) · [TASK-531](TASK-531-chat-issue-untracked-path-rewrite.md) (chat cites untracked `.agent/`)
@@ -86,6 +86,10 @@ The founder opened this task again on 2026-12-14 for the docs of a hosted projec
 ### Phase A: The engine gaps
 - [ ] A1. The README of a Navigator scaffold or of a bootstrap session reaches the project clone, so the docs routes and the next run see it (#7076)
 - [ ] A2. The docs routes know a configured project by its name, and they tell "unknown project" from "no documents yet" (#7077)
+
+### Phase A2: The bootstrap on a host with run_as_user (found by the measurement of 12-15)
+- [ ] A3. The bootstrap command delivers its result on a host with run_as_user, and its report lists only files that changed (#7096)
+- [ ] A4. The orphan sweep of the daemon does not fail a bootstrap run that just started (#7097)
 
 ### Phase B: Hosted projects (each step needs the founder's word)
 - [ ] B1. The cost of one bootstrap session is measured on the canary (TASK-581; model spend)
@@ -226,6 +230,112 @@ A change of what the tree lists or of the file limits. A docs source that is not
 
 ---
 
+### LEG D3 — repo: qf-studio/pilot — title: fix(executor): the bootstrap command delivers its result on a host with run_as_user — the session runs in an agent workspace and its files come back to the project, and the report lists only files that changed
+
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*Runner\)[[:space:]]ExecuteNavigatorBootstrap\(ctx
+probe: present qf-studio/pilot func[[:space:]]copyNavigatorToAgentWorkspace\(sourceRepo
+probe: present qf-studio/pilot func[[:space:]]navigatorFilesWritten\(projectPath
+probe: present qf-studio/pilot func[[:space:]]isNavigatorCopyBackPath\(path
+probe: absent  qf-studio/pilot func[[:space:]]TestNavigatorBootstrap_RunAsUserDeliversIntoTheProjec[t]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-549. Proof on a production host on 2026-12-15 (versions 2.342.0 and 2.343.0, the config value run_as_user of the Claude Code executor set to a second Unix user): the command `pilot navigator bootstrap --project PATH` on a fresh clone ran an agent session of 55 to 70 seconds, used 8,000 to 12,000 output tokens, printed "Files written (2)" and left NOTHING in the project: the README still had its three placeholder sections, the knowledge graph was empty, no architecture note and no memory existed. The transcript of the session has 12 write tries and 13 tool errors, each one "EACCES: permission denied" on a path under the folder .agent of the project.
+
+The cause, read in the code of v2.343.0:
+- ExecuteNavigatorBootstrap (`internal/executor/navigator_bootstrap.go`) starts the session with the project path as its working directory. With run_as_user, the model process is the agent user (the wrapper of `internal/executor/agent_command.go`). The project clone and the scaffold of .agent are owned by the daemon user with the modes 755 and 644, so the agent user cannot write there.
+- A TASK run does not have this fault: the runner creates an agent workspace that the agent user owns (createAgentWorkspace in `internal/executor/agent_workspace.go`, called only from `internal/executor/runner.go`), copies the Navigator files into it (copyNavigatorToAgentWorkspace in `internal/executor/navigator_agent_copy.go`) and copies the results back at its end (the copy-back functions of `internal/executor/worktree.go` and of that file; they have the README since GH-7076). The command path does none of this.
+- The report "Files written" (navigatorFilesWritten) lists each path of a Write or Edit tool call that exists on disk. A refused write also has a tool call, and the scaffold made the files, so the report names files that no write changed.
+- The check of a clean project root (checkRootClean in `internal/executor/finish_tripwires.go`) reports a violation after EACH bootstrap of a fresh clone: the scaffold makes the untracked files .nav-config.json, .gitignore and tasks/.gitkeep in the folder .agent, and isNavigatorCopyBackPath does not know them.
+
+## Scope
+
+1. ExecuteNavigatorBootstrap: when run_as_user is set (read how the runner decides it for a task), the session does NOT run in the project path. Prepare a place that the agent user owns and can write, with the project files to read and the folder .agent to write, by the SAME functions that a task run uses for its agent workspace where they fit; when they need a git branch or a worktree that a bootstrap does not have, add the smallest helper beside them (a copy of the project tree without the folder .git is enough to read; say in the pull request what you chose and why). Run the session there. After the session, copy the folder .agent results back into the project with the copy-back function of the no-follow variant (so the rules of GH-7076 apply: a tracked path is never written, a filled README is never replaced by a placeholder, nothing is deleted). Remove the work place at the end, also after an error.
+2. Without run_as_user nothing changes: the session runs in the project path as today.
+3. When the work place cannot be made, the command fails BEFORE the model starts, with an error that names the cause; no token is spent.
+4. The check of the placeholders and the report after the session read the PROJECT (after the copy-back), not the work place.
+5. navigatorFilesWritten: the report lists a file only when its content changed in the project between the start of the command (after the scaffold) and its end (compare a hash or the size and the time of each file under .agent, taken before the session). A file that no write changed is not listed. When a write tool call had no effect, add one line to the summary of the command: "N write calls had no effect" with the count.
+6. The summary of the command says "No file changed" in place of an empty list, and the command ends with exit code 1 when the session ran and no file changed (today it ends with 0).
+7. `internal/executor/finish_tripwires.go`, isNavigatorCopyBackPath: the three scaffold files of the folder .agent (.nav-config.json, .gitignore, and a .gitkeep file in a folder of the scaffold) count as Navigator paths, so the check does not report a fresh scaffold. A different untracked file at the top of the folder .agent still counts as a violation.
+8. The automatic bootstrap inside a task run (maybeBootstrapNavigator) already runs in the agent workspace of the task; do not change its place. It uses the new report of point 5.
+9. `docs/content` (the page that names the command `pilot navigator bootstrap`, when one exists) and `.agent/system/FEATURE-MATRIX.md`: the row of the Navigator bootstrap says that the command works with run_as_user and what its report means.
+10. Tests, table-driven. Use the test doubles that the tests of the agent workspace and of run_as_user use today (a fake of the agent command, no real second user):
+    - TestNavigatorBootstrap_RunAsUserDeliversIntoTheProject: with run_as_user set and a fake model that writes a filled README, an architecture note under system and one memory file into ITS working directory: after the command the PROJECT has the three files, the working directory of the fake was not the project path, and the work place is gone.
+    - The same with a fake model that fails: the work place is gone and the project has no new file.
+    - Without run_as_user the fake runs in the project path (the behaviour of today).
+    - The report: a fake model that makes a Write tool call whose write fails: the list is empty, the line "1 write calls had no effect" is in the summary, and the exit code is 1. A fake that changes one file: only that file is listed.
+    - The tripwire: a fresh scaffold in a clean clone gives no violation; an extra untracked file at the top of .agent gives one.
+    - A tracked README in the project is not written by the copy-back of the bootstrap.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ ./cmd/pilot/ -run 'NavigatorBootstrap|FinishTripwire|RootClean|CopyNavigatorBack|AgentWorkspace|NavigatorCmd'` passes; paste the output into the PR body.
+- [ ] Run the session in the project path with run_as_user set -> TestNavigatorBootstrap_RunAsUserDeliversIntoTheProject fails
+- [ ] List each path of a write tool call again -> the case of the failed write fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the bootstrap prompt, of its tools, of its turn and time limits or of its model. A budget key. The orphan sweep of the autopilot (a second issue). A change of the ownership or of the modes of a project clone. The agent workspace of a task run.
+
+## Refs
+
+- Navigator TASK-549 in this repo
+- GH-7076 (the README in the copy-back)
+
+---
+
+### LEG D4 — repo: qf-studio/pilot — title: fix(autopilot): the orphan sweep does not fail a run that just started — a running row with no event is left alone until it is older than the stale limit, so a bootstrap run keeps its real status
+
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Controller\)[[:space:]]sweepOrphanedRunningExecutions\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]FindOrphanedRunningExecutions\(
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*Runner\)[[:space:]]beginBootstrapExecution\(
+probe: absent  qf-studio/pilot func[[:space:]]TestSweepOrphanedRunning_LeavesAYoungRowWithNoEven[t]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-549. Proof on a production host on 2026-12-15: the command `pilot navigator bootstrap` created its execution row (task id "bootstrap-" and the date, status running) at 13:28:07Z. At 13:28:10Z the row was failed, while the session ran until 13:29:18Z. At its end the command logged "CAS-guarded write rejected: row already terminal ... attempted_status=completed current_status=failed". The daemon of that host had started about one minute before.
+
+The cause, read in the code of v2.343.0: sweepOrphanedRunningExecutions in `internal/autopilot/controller.go` runs at each scan for merged pull requests, also at the scan of the daemon start. It takes each row with the status running whose task id the dispatcher of THIS daemon does not run (FindOrphanedRunningExecutions in `internal/memory/store.go`). It skips a row whose last event is newer than its stale limit; a row with NO event is not skipped, and the age of the row is never read. It then sets the row to failed with the text "orphaned running execution: no live process and no merged PR found" (ResolveOrphanedRunningExecution).
+
+A bootstrap run is such a row: the command, or the automatic bootstrap inside a task run, records it with its own task id (beginBootstrapExecution in `internal/executor/navigator_bootstrap.go`) and writes no event. The dispatcher never has that id. So each sweep during a bootstrap fails its row, also for the automatic bootstrap of a hosted project. The usage data then shows a failed run for a session that worked.
+
+## Scope
+
+1. The sweep leaves a running row alone when it has no event AND it is younger than the stale limit that the sweep uses for the last event (read the constant; do not add a second limit). The age is the start time of the row when it has one, else its creation time. A row with no event that is OLDER than the limit is resolved as today.
+2. Put the rule where the candidates are chosen or where they are skipped, in one place, with a comment that names the case (a run that a different process started, or a run that has no event yet).
+3. beginBootstrapExecution records one execution event at its start (the stage name in the style of the stages that exist, for example the start of the bootstrap), so the row has a heartbeat for the sweep and for the run story. Check that an event for a row with this task id does not break a reader of events.
+4. No change of ResolveOrphanedRunningExecution, of the boot reconcile of the dispatcher or of the stale check of the dispatcher.
+5. Tests, table-driven, in the test file of the sweep and of the store query:
+   - TestSweepOrphanedRunning_LeavesAYoungRowWithNoEvent: a running row with no event, 10 seconds old, a task id that the dispatcher does not run: after the sweep it is still running.
+   - The same row older than the stale limit: resolved as today (failed, or completed with a merged pull request).
+   - A running row with a fresh event: left alone (the case of today).
+   - A row with the task id of a bootstrap and the start event of point 3: left alone while it is young.
+   - The existing tests of the sweep pass; change only an assert that the new rule makes wrong, and name each such change in the pull request.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/autopilot/ ./internal/memory/ ./internal/executor/ -run 'SweepOrphaned|OrphanedRunning|NavigatorBootstrap'` passes; paste the output into the PR body.
+- [ ] Remove the age rule -> TestSweepOrphanedRunning_LeavesAYoungRowWithNoEvent fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the stale limit. A new status. The usage data of a bootstrap. The work place of the bootstrap session (a second issue). A link of the bootstrap row to the task that started it.
+
+## Refs
+
+- Navigator TASK-549 in this repo
+- GH-4423 (the guard of a terminal row)
+
+---
+
 ## Out of Scope
 
 - Committing `.agent/` into customer repos by default (D2 opt-in later).
@@ -278,3 +388,5 @@ go test ./internal/executor/ -run 'Bootstrap|ContextSections|NavigatorCopyBack' 
 
 - D1 → https://github.com/qf-studio/pilot/issues/7076
 - D2 → https://github.com/qf-studio/pilot/issues/7077
+- D3 → https://github.com/qf-studio/pilot/issues/7096
+- D4 → https://github.com/qf-studio/pilot/issues/7097

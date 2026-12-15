@@ -1,6 +1,6 @@
 # TASK-581: Bootstrap unit economics — measure deep-research cost per repo size, set the per-repo cap and the degrade path
 
-**Status**: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for a written plan only: the section "Plan for one small measurement". No run and no spend. Each run needs a second word of the founder with a spend limit.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work and no cost run until the founder opens it again. State at the park: the harness is on main (#5788, closed 10-21); the live cost run on the box (limit 250 USD) was never done; the five choices D1 to D5 have no answer. Before: 🚀 HARNESS DISPATCHED 2026-10-21 → [#5788](https://github.com/qf-studio/pilot/issues/5788); the live 4-repo run is an operator step on the founder box (spends real Opus tokens); caps below are provisional until the run lands.
+**Status**: 🔎 **12-15 13:34Z: first measurement done on the founder box with the founder's go: two sessions on a small repository, 0.20 and 0.28 USD by the API price list, each with NO result in the project (the bootstrap cannot write on a host with run_as_user; TASK-549 D3). No valid product cost yet; the next measurement waits for the repair.** Before: 📝 **OPENED AGAIN 2026-12-14 20:54Z (founder: "Open") for a written plan only: the section "Plan for one small measurement". No run and no spend. Each run needs a second word of the founder with a spend limit.** Before: ⏸ **PARKED 2026-12-04 (founder: "park for now").** No work and no cost run until the founder opens it again. State at the park: the harness is on main (#5788, closed 10-21); the live cost run on the box (limit 250 USD) was never done; the five choices D1 to D5 have no answer. Before: 🚀 HARNESS DISPATCHED 2026-10-21 → [#5788](https://github.com/qf-studio/pilot/issues/5788); the live 4-repo run is an operator step on the founder box (spends real Opus tokens); caps below are provisional until the run lands.
 **Created**: 2026-10-21
 **Assignee**: Navigator plans · Pilot builds the harness · founder runs the matrix and decides D1–D5
 **Parent**: [TASK-549](TASK-549-legacy-repo-navigator-bootstrap.md) (legacy-repo bootstrap) · **Sibling**: [TASK-546](archive/PILOT-CLOUD-TASKS-MOVED.md) (pricing v3, D11) · [TASK-405](archive/PILOT-CLOUD-TASKS-MOVED.md)
@@ -137,6 +137,31 @@ Reading: at a $25 cap the free bootstrap pays for itself in the first month if �
 5. **Model fallback is not a degrade step** — switching Stage 1 to Sonnet mid-run loses the cache namespace and the depth claim; Sonnet Stage 1 is measured only to price a cheaper tier later.
 
 The XL-scoped runs in the matrix test step 2 directly: the acceptance bar is that the scoped XL run meets the same evidence-validity and ticket-count bar as an L run at full depth, at ≤ the soft cap.
+
+---
+
+## Results of the first measurement (2026-12-15, founder box, one session each)
+
+The founder gave the go for one session on the founder box (choice "A", 12-15). The box runs in the billing mode subscription, so the USD values are the API price list for the tokens, not a bill.
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Daemon version | 2.342.0 | 2.343.0 |
+| Repository | sqlx, 25 files, about 8,100 lines of Go | the same |
+| Model | claude-sonnet-5-5 | claude-sonnet-5-5 |
+| Duration | 54.7 s | 1 min 10 s |
+| Tokens in / out | 16 / 8,571 | 18 / 12,058 |
+| Cache read / write | 190,811 / 23,571 | 254,523 / 33,193 |
+| Cost, estimated and reported | 0.1991 USD | 0.2788 USD |
+| Result in the project | none: the README keeps its placeholders | none |
+| Stored status | completed | failed (set by the orphan sweep, 3 s after the start) |
+
+**The numbers are NOT a valid product cost.** Each session failed to write: the agent user had no write right in the project clone (TASK-549, leg D3). They are a lower limit for a small repository: the session read the repository and wrote its text, and each write was refused.
+
+Facts for the next measurement:
+- A bootstrap by hand on a box needs the environment of the daemon (the config reads its keys from the environment); a new shell of the box user fails at the config load, with no spend.
+- The command prints the cost in its summary, and `pilot_usage` returns the same row (the id begins with `bootstrap-`), so the usage route DOES return these rows.
+- Repeat the measurement after the legs D3 and D4 of TASK-549 are released: one small and one medium repository.
 
 ---
 
