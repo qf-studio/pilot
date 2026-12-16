@@ -866,3 +866,24 @@ func TestNavigatorBootstrap_SweepKeepsPreexistingChanges(t *testing.T) {
 		t.Errorf("pre-existing untracked file was removed: %q", got)
 	}
 }
+
+// TestIsBootstrapTaskID pins the helper the self-upgrade uses to find a
+// bootstrap row (GH-7121).
+func TestIsBootstrapTaskID(t *testing.T) {
+	tests := []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{name: "real bootstrap id", id: "bootstrap-2026-12-15", want: true},
+		{name: "different id", id: "GH-7121", want: false},
+		{name: "empty text", id: "", want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsBootstrapTaskID(tc.id); got != tc.want {
+				t.Errorf("IsBootstrapTaskID(%q) = %v, want %v", tc.id, got, tc.want)
+			}
+		})
+	}
+}

@@ -31,7 +31,24 @@ const (
 
 	navigatorBootstrapMaxTurns = 60
 	navigatorBootstrapTimeout  = 10 * time.Minute
+
+	// navigatorBootstrapTaskIDPrefix starts the task id of each bootstrap
+	// row: "bootstrap-<date>".
+	navigatorBootstrapTaskIDPrefix = "bootstrap-"
 )
+
+// IsBootstrapTaskID reports whether id is the task id of a Navigator
+// bootstrap row, from `pilot navigator bootstrap` or from the automatic run
+// of navigator.bootstrap auto (GH-7121).
+func IsBootstrapTaskID(id string) bool {
+	return strings.HasPrefix(id, navigatorBootstrapTaskIDPrefix)
+}
+
+// NavigatorBootstrapTimeLimit is the time limit of one bootstrap session.
+// The self-upgrade counts a bootstrap row as live within it (GH-7121).
+func NavigatorBootstrapTimeLimit() time.Duration {
+	return navigatorBootstrapTimeout
+}
 
 // BootstrapMode returns the normalized navigator.bootstrap value: auto,
 // manual or off. Empty, nil or unknown values mean manual.
@@ -120,7 +137,7 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 	now := time.Now()
 	date := now.Format("2006-01-02")
 	out := &NavigatorBootstrapResult{
-		TaskID:    "bootstrap-" + date,
+		TaskID:    navigatorBootstrapTaskIDPrefix + date,
 		KeySource: KeySourceFromEnv(),
 	}
 

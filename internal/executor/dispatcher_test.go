@@ -3456,67 +3456,6 @@ func TestReconcileOrphanedExecutions_RunningRowStillStalled(t *testing.T) {
 	}
 }
 
-// TestReconcileOrphanedExecutions_LiveBootstrapRow is the GH-7107 regression:
-// a running row of `pilot navigator bootstrap` inside its session time limit
-// belongs to a live process, so the boot reconcile leaves it running with no
-// event and does not count it; an older bootstrap row, or a young row of any
-// other task, is stalled as before.
-func TestReconcileOrphanedExecutions_LiveBootstrapRow(t *testing.T) {
-	tests := []struct {
-		name        string
-		taskID      string
-		age         time.Duration
-		wantStatus  string
-		wantCounted int
-	}{
-		{name: "young bootstrap row stays running", taskID: "bootstrap-2026-12-15", age: time.Minute, wantStatus: "running", wantCounted: 0},
-		{name: "bootstrap row past the limit is stalled", taskID: "bootstrap-2026-12-15", age: 13 * time.Minute, wantStatus: "stalled", wantCounted: 1},
-		{name: "young row of another task is stalled", taskID: "GH-7107-R", age: time.Minute, wantStatus: "stalled", wantCounted: 1},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			store, cleanup := setupTestStore(t)
-			defer cleanup()
-			stubBootPRChecks(t)
-
-			execID, err := NewExecutionLifecycle(store).Begin(&Task{ID: tc.taskID, ProjectPath: "/project-7107"}, ExecStatusRunning)
-			if err != nil {
-				t.Fatalf("setup Begin: %v", err)
-			}
-			start := time.Now().Add(-tc.age).UTC()
-			if _, err := store.DB().Exec(`UPDATE executions SET created_at = ?, started_at = ? WHERE id = ?`, start, start, execID); err != nil {
-				t.Fatalf("backdate start: %v", err)
-			}
-
-			dispatcher := NewDispatcher(store, NewRunner(), nil)
-			if reconciled := dispatcher.reconcileOrphanedExecutions(); reconciled != tc.wantCounted {
-				t.Errorf("reconciled = %d, want %d", reconciled, tc.wantCounted)
-			}
-
-			exec, err := store.GetExecution(execID)
-			if err != nil {
-				t.Fatalf("GetExecution: %v", err)
-			}
-			if exec.Status != tc.wantStatus {
-				t.Errorf("status = %q, want %q", exec.Status, tc.wantStatus)
-			}
-			events, err := store.ListExecutionEvents(execID)
-			if err != nil {
-				t.Fatalf("ListExecutionEvents: %v", err)
-			}
-			var stalledEvents int
-			for _, ev := range events {
-				if ev.Stage == memory.StageStalled {
-					stalledEvents++
-				}
-			}
-			if wantStalled := tc.wantCounted; stalledEvents != wantStalled {
-				t.Errorf("stalled events = %d, want %d: %+v", stalledEvents, wantStalled, events)
-			}
-		})
-	}
-}
-
 // TestDispatcher_ReconcileOrphanedExecutions is the GH-4392 regression suite
 // for Dispatcher.Start's boot-time orphan reconciliation: a claimed
 // queued/running row found before this process has created any worker can
@@ -3568,6 +3507,37 @@ func TestDispatcher_ReconcileOrphanedExecutions(t *testing.T) {
 		}
 		if !strings.Contains(events[0].Detail, "GH-4392") {
 			t.Errorf("expected detail to reference GH-4392, got %q", events[0].Detail)
+		}
+	})
+
+	t.Run("young running bootstrap row becomes stalled", func(t *testing.T) {
+		// GH-7121: the boot reconcile has no bootstrap exemption — a running
+		// row of a bootstrap session is a row of a dead owner like any other;
+		// the self-upgrade waits for a live session instead.
+		store, cleanup := setupTestStore(t)
+		defer cleanup()
+		stubBootPRChecks(t)
+
+		execID, err := NewExecutionLifecycle(store).Begin(&Task{ID: "bootstrap-2026-12-15", ProjectPath: "/project-7121"}, ExecStatusRunning)
+		if err != nil {
+			t.Fatalf("setup Begin: %v", err)
+		}
+		start := time.Now().Add(-time.Minute).UTC()
+		if _, err := store.DB().Exec(`UPDATE executions SET created_at = ?, started_at = ? WHERE id = ?`, start, start, execID); err != nil {
+			t.Fatalf("backdate start: %v", err)
+		}
+
+		dispatcher := NewDispatcher(store, NewRunner(), nil)
+		if reconciled := dispatcher.reconcileOrphanedExecutions(); reconciled != 1 {
+			t.Errorf("reconciled = %d, want 1", reconciled)
+		}
+
+		exec, err := store.GetExecution(execID)
+		if err != nil {
+			t.Fatalf("GetExecution: %v", err)
+		}
+		if exec.Status != "stalled" {
+			t.Errorf("status = %q, want %q", exec.Status, "stalled")
 		}
 	})
 
