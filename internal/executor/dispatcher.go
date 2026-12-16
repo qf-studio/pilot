@@ -3649,6 +3649,9 @@ func (d *Dispatcher) ResumeAdmission() {
 // GH-7112: the result is true when owner was not in the owner set before this
 // call. The check and the insert are under one lock, so of two calls for the
 // same owner at the same moment exactly one gets true.
+//
+// GH-7125: a new owner beside a pause already in force gets an Info line with
+// the owners, so each owner that later logs a release has a pause line too.
 func (d *Dispatcher) PauseAdmissionFor(owner string) bool {
 	d.admissionPauseMu.Lock()
 	if d.admissionPauseOwners == nil {
@@ -3658,8 +3661,20 @@ func (d *Dispatcher) PauseAdmissionFor(owner string) bool {
 	newOwner := !d.admissionPauseOwners[owner]
 	d.admissionPauseOwners[owner] = true
 	d.admissionPaused.Store(true)
+	var owners []string
+	if alreadyPaused && newOwner {
+		owners = make([]string, 0, len(d.admissionPauseOwners))
+		for o := range d.admissionPauseOwners {
+			owners = append(owners, o)
+		}
+	}
 	d.admissionPauseMu.Unlock()
 
+	if alreadyPaused && newOwner {
+		sort.Strings(owners)
+		d.log.Info("dispatcher admission pause: owner added", "owner", owner, "owners", owners)
+		return newOwner
+	}
 	if alreadyPaused {
 		d.log.Debug("dispatcher admission pause re-asserted", "owner", owner)
 		return newOwner
