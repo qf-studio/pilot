@@ -868,6 +868,11 @@ executor:
   # pre_pr_review:             # Pre-PR review (TASK-620): the post-merge reviewer's checklist run over the
   #                            # full diff, in a read-only checkout of the worktree HEAD, after the quality
   #                            # gates and before the push. Same place as intent_judge in the pipeline.
+  #                            # Also with claude_code.run_as_user: the checkout and the confine files are
+  #                            # made by the agent user below the workspace root. A review that could not
+  #                            # get a checkout reads the diff only and says so in the PR body with the
+  #                            # line "Checkout: none, the review read the diff only (REASON)";
+  #                            # pilot_reviews_diff_only_total{kind} counts it.
   #   mode: off                # off    = not run (default)
   #                            # shadow = run, record the verdict (execution event + log), write nothing to GitHub
   #                            # enforce = shadow plus acting on the verdict (later legs)

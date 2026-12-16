@@ -474,6 +474,8 @@ quality:
 
 The self-review phase and the in-run intent judge were removed in GH-6157. Their build and lint checks are the quality gates above, and the [pre-PR review](/getting-started/configuration) covers the diff-versus-issue check, including the issue's acceptance criteria. After the gates, the only backend call that can follow is the pre-PR review's fix round, in `enforce` mode. The pre-flight issue judge before dispatch is unchanged.
 
+The pre-PR review reads the repository through a read-only checkout of the commit (tools Read, Grep and Glob only, confined to the checkout), also on a host with `claude_code.run_as_user`. A review that got no checkout reads the diff only, and the `## Pre-PR review` section of the PR body says so with the line `Checkout: none, the review read the diff only (REASON)`: such a review cannot see callers or producers outside the diff.
+
 `skip_self_review` and `self_review_timeout` are still accepted in config and do nothing.
 
 ## Minimal Configuration

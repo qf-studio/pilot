@@ -171,6 +171,10 @@ type PostMergeReview struct {
 	// Checkout is true when the reviewer ran in a read-only checkout of the
 	// merge commit with read tools (GH-5916).
 	Checkout bool
+	// NoCheckoutReason says why a review read the diff only (GH-7157): no
+	// local repository or commit, the checkout failed, or the confine files
+	// failed. Empty for a review with a checkout.
+	NoCheckoutReason string
 	// FilesRead is the number of distinct files the reviewer opened with Read
 	// in that checkout; zero without one.
 	FilesRead int
@@ -277,6 +281,8 @@ type PostMergeReviewer struct {
 	cmdRunner func(ctx context.Context, dir, home string, args ...string) ([]byte, error)
 	// checkout creates the review checkout; a seam for tests.
 	checkout func(ctx context.Context, repoPath, sha string) (*postMergeCheckout, error)
+	// confine prepares the confine files of a checkout; a seam for tests.
+	confine func(ctx context.Context, co *postMergeCheckout) (*postMergeReviewEnv, error)
 }
 
 // NewPostMergeReviewer builds a reviewer that calls the Claude Code
@@ -295,6 +301,7 @@ func NewPostMergeReviewer(claudeCmd, model string, timeout time.Duration) *PostM
 		log:          slog.Default().With("component", "post-merge-reviewer"),
 		cmdRunner:    NewIntentJudge(claudeCmd).runCmdInHome,
 		checkout:     createPostMergeCheckout,
+		confine:      preparePostMergeReviewEnv,
 	}
 }
 
@@ -512,13 +519,16 @@ func (r *PostMergeReviewer) Review(ctx context.Context, in PostMergeReviewInput)
 	// detached worktree of it. A checkout failure is not a review failure: the
 	// diff-only review that ran before this still runs.
 	workDir, home := "", ""
+	noCheckout := postMergeNoCheckoutNoRepo
 	var confine *postMergeReviewEnv
 	if in.ProjectPath != "" && in.MergeCommitSHA != "" {
 		co, err := r.checkout(reviewCtx, in.ProjectPath, in.MergeCommitSHA)
+		noCheckout = postMergeNoCheckoutFailed
 		if err == nil {
 			// GH-5920: the tools never run unconfined — without the hook and
 			// the review HOME the checkout is not used.
-			if confine, err = preparePostMergeReviewEnv(co.path); err != nil {
+			if confine, err = r.confine(reviewCtx, co); err != nil {
+				noCheckout = postMergeNoCheckoutNoConfine
 				co.cleanup()
 			}
 		}
@@ -587,6 +597,9 @@ func (r *PostMergeReviewer) Review(ctx context.Context, in PostMergeReviewInput)
 	}
 	downgradeEvidenceFailWithGreenCI(review.Defects, postMergeCIStatus(in.CIResult), in.PRNumber, r.log)
 	rederivePostMergeVerdict(review)
+	if !hasCheckout {
+		markPostMergeDiffOnly(review, noCheckout, in.PreMerge)
+	}
 	review.DiffBytes = report.OriginalBytes
 	review.DiffFiles = report.Files
 	review.Memories = memoriesRendered
@@ -798,6 +811,60 @@ func downgradePRBodyDefects(defects []PostMergeDefect) bool {
 		}
 	}
 	return changed
+}
+
+// GH-7157: a review with no checkout read the diff only. On a host with
+// run_as_user every pre-PR review fell back to the diff for weeks with one
+// Warn line as the only sign; the line below makes the fall-back visible in
+// the review text (the notes of a post-merge comment, the section of the PR
+// body) and pilot_reviews_diff_only_total counts it.
+
+// postMergeCheckoutNoneText starts the line of a review with no checkout.
+const postMergeCheckoutNoneText = "Checkout: none, the review read the diff only"
+
+// The reasons of a review with no checkout (PostMergeReview.NoCheckoutReason).
+// The error itself stays in the Warn line: it holds local paths.
+const (
+	postMergeNoCheckoutNoRepo    = "no local repository or commit"
+	postMergeNoCheckoutFailed    = "the checkout could not be made"
+	postMergeNoCheckoutNoConfine = "the confine hook could not be set"
+)
+
+// The kind label of pilot_reviews_diff_only_total.
+const (
+	ReviewKindPreMerge  = "pre-merge"
+	ReviewKindPostMerge = "post-merge"
+)
+
+// reviewsDiffOnly counts the reviews that read the diff only, by kind.
+var reviewsDiffOnly prePRCounter
+
+// ReviewsDiffOnlyTotal returns the count of reviews with no checkout by kind
+// (ReviewKindPreMerge, ReviewKindPostMerge), exported as
+// pilot_reviews_diff_only_total{kind}.
+func ReviewsDiffOnlyTotal() map[string]int64 { return reviewsDiffOnly.snapshot() }
+
+// CheckoutNoneLine is the line "Checkout: none, the review read the diff only
+// (REASON)" of a review with no checkout, "" for a review with one.
+func (r *PostMergeReview) CheckoutNoneLine() string {
+	if r == nil || r.Checkout || r.NoCheckoutReason == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s)", postMergeCheckoutNoneText, r.NoCheckoutReason)
+}
+
+// markPostMergeDiffOnly records on review that it read the diff only for
+// reason: the reason, the line on top of the notes and one count of the
+// metric under the kind of the review.
+func markPostMergeDiffOnly(review *PostMergeReview, reason string, preMerge bool) {
+	review.Checkout = false
+	review.NoCheckoutReason = reason
+	review.Notes = strings.TrimSpace(review.CheckoutNoneLine() + "\n" + review.Notes)
+	kind := ReviewKindPostMerge
+	if preMerge {
+		kind = ReviewKindPreMerge
+	}
+	reviewsDiffOnly.inc(kind)
 }
 
 // postMergeNoFilesReadNote is the first note of a checkout review that opened

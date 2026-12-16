@@ -330,6 +330,13 @@ func (e *PrometheusExporter) WritePrometheus(w io.Writer) error {
 	writeHelp(w, "pilot_post_merge_reviews_no_files_read_total", "Total post-merge checkout reviews that read no file (also counted under their verdict)")
 	writeType(w, "pilot_post_merge_reviews_no_files_read_total", "counter")
 	writeCounter(w, "pilot_post_merge_reviews_no_files_read_total", snap.PostMergeReviewNoFilesRead)
+	// GH-7157: reviews with no checkout, which read the diff only, by kind.
+	writeHelp(w, "pilot_reviews_diff_only_total", "Total pre-PR (pre-merge) and post-merge reviews that had no checkout and read the diff only, by kind (also counted under their verdict). Resets to 0 on restart")
+	writeType(w, "pilot_reviews_diff_only_total", "counter")
+	diffOnly := executor.ReviewsDiffOnlyTotal()
+	for _, k := range []string{executor.ReviewKindPreMerge, executor.ReviewKindPostMerge} {
+		writeCounter(w, "pilot_reviews_diff_only_total", diffOnly[k], "kind", k)
+	}
 
 	// pilot_label_cleanups_total
 	writeHelp(w, "pilot_label_cleanups_total", "Total label cleanup operations")

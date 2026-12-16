@@ -919,3 +919,25 @@ func TestPrometheus_ProjectInflightRuns(t *testing.T) {
 		t.Errorf("Output missing HELP line for pilot_project_inflight_runs\nGot:\n%s", output)
 	}
 }
+
+// TestPrometheusExporter_ReviewsDiffOnly is GH-7157: pilot_reviews_diff_only_total
+// is always exported with both kind labels and reports the executor counter.
+func TestPrometheusExporter_ReviewsDiffOnly(t *testing.T) {
+	exporter := NewPrometheusExporter(autopilot.NewMetrics())
+	var buf bytes.Buffer
+	if err := exporter.WritePrometheus(&buf); err != nil {
+		t.Fatalf("WritePrometheus() error = %v", err)
+	}
+	output := buf.String()
+	counts := executor.ReviewsDiffOnlyTotal()
+	for _, want := range []string{
+		"# HELP pilot_reviews_diff_only_total",
+		"# TYPE pilot_reviews_diff_only_total counter",
+		fmt.Sprintf(`pilot_reviews_diff_only_total{kind="pre-merge"} %d`, counts[executor.ReviewKindPreMerge]),
+		fmt.Sprintf(`pilot_reviews_diff_only_total{kind="post-merge"} %d`, counts[executor.ReviewKindPostMerge]),
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("output missing %q", want)
+		}
+	}
+}

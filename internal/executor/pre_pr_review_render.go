@@ -61,6 +61,10 @@ func RenderPrePRReviewSection(out *PrePRReviewOutcome) string {
 			out.Fix.RegateElapsed.Round(time.Second), out.Fix.RegateBudget.Round(time.Second))
 	}
 	fmt.Fprintf(&sb, "Fix: %s\n", fix)
+	// GH-7157: a review of the diff only says so; the parser skips the key.
+	if line := out.Review.CheckoutNoneLine(); line != "" {
+		fmt.Fprintf(&sb, "%s\n", line)
+	}
 
 	if defects := out.Review.Defects; len(defects) > 0 {
 		sb.WriteString("\nDefects:\n")

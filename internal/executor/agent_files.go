@@ -90,6 +90,8 @@ umask "$2" || exit 1; set -C; { cat && chmod -- "$3" "$1"; } > "$1"`
 	agentRemoveScript = `[ -e "$1" ] || [ -L "$1" ] || exit 3
 if [ -d "$1" ] && [ ! -L "$1" ]; then exec rmdir -- "$1"; fi
 exec rm -f -- "$1"`
+	// $1 path: os.RemoveAll, a missing path is nothing to remove.
+	agentRemoveAllScript = `exec rm -rf -- "$1"`
 	// $1 path: remove the directory when it is an empty directory, else
 	// nothing.
 	agentRemoveEmptyDirScript = `{ [ -d "$1" ] && [ ! -L "$1" ]; } || exit 0
@@ -472,6 +474,20 @@ func agentRemove(ctx context.Context, path string) error {
 		return os.Remove(path)
 	}
 	_, err = runAgentFileScript(ctx, "remove", path, agentRemoveScript, nil, path)
+	return err
+}
+
+// agentRemoveAll is os.RemoveAll(path), as the agent user for a path inside
+// the workspace root (GH-7157: the files of a review checkout).
+func agentRemoveAll(ctx context.Context, path string) error {
+	agent, err := agentFileRoute(path)
+	if err != nil {
+		return err
+	}
+	if !agent {
+		return os.RemoveAll(path)
+	}
+	_, err = runAgentFileScript(ctx, "remove all", path, agentRemoveAllScript, nil, path)
 	return err
 }
 
