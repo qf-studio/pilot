@@ -1,6 +1,6 @@
 # TASK-689: The tests of two runs at the same time use worktree isolation — no two runs create a branch in one clone, and the pre-push gate passes on macOS
 
-**Status**: 🚀 **T1 DISPATCHED 12-16 13:32Z → [pilot#7131](https://github.com/qf-studio/pilot/issues/7131) (`pilot` + `no-decompose`): the helpers of the two-run tests use worktree isolation, and one assertion proves that the clone stays on `main`. Held: the product rule for `use_worktree: false` with a run limit above one; it waits for the founder.** Before: 🚧 **12-16 13:05Z: planned from the failed pre-push gate of the v2.344.0 tag push. One ticket (the tests) is ready for dispatch. One product decision waits for the founder: the run limit of a project with `use_worktree: false`.**
+**Status**: ✅ **12-16 14:38Z: the ticket is merged: #7131 (PR 7133, 14:22Z; one test file, no product change). Session review by hand on the pull request head `c6b98d1e6`, each claim proved by a run on the laptop (macOS): the two-run tests pass 20 of 20 times with the race detector; with worktree isolation off in `startTwoRunDispatcher` the test fails at `assertCloneOnMain` (the clone is on `pilot/GH-9802`); with it off in `parallelQueue` the test fails on macOS at the older check of the two first calls, on each run; no `pilot-worktree-*` directory stays in the temporary directory after the runs (the pull request body did not say which clean-up removes them). After the merge the short tests of the whole `executor` package pass on main `6a0ca4504` on the laptop (`ok ... 892.279s`), the gate step that failed for the tag v2.344.0. On main, in no release yet. Open: the first tag push from the laptop through the full gate; the founder decision on the product rule for `use_worktree: false` with a run limit above one (a known gap: two runs share one clone, no config check and no lock).** Before: 🚀 **T1 DISPATCHED 12-16 13:32Z → [pilot#7131](https://github.com/qf-studio/pilot/issues/7131) (`pilot` + `no-decompose`): the helpers of the two-run tests use worktree isolation, and one assertion proves that the clone stays on `main`. Held: the product rule for `use_worktree: false` with a run limit above one; it waits for the founder.** Before: 🚧 **12-16 13:05Z: planned from the failed pre-push gate of the v2.344.0 tag push. One ticket (the tests) is ready for dispatch. One product decision waits for the founder: the run limit of a project with `use_worktree: false`.**
 **Created**: 2026-12-16
 **Assignee**: Pilot
 
@@ -49,8 +49,8 @@ The tests that start two runs of one project use the production default: each ru
 ## Route
 
 ### Phase 1: The tests use the production default
-- [ ] 1. The two helpers of the two-run tests build the runner with worktree isolation, and one assertion proves that the clone stays on `main`. (#7131)
-- [ ] 2. Run the two-run tests 20 times on the laptop at the review of the pull request. (operator, needs 1)
+- [x] 1. The two helpers of the two-run tests build the runner with worktree isolation, and one assertion proves that the clone stays on `main`. (#7131)
+- [x] 2. Run the two-run tests 20 times on the laptop at the review of the pull request. (operator, needs 1)
 
 ### Waits for you
 - [ ] Decide the product rule for `use_worktree: false` with a run limit above one: clamp the limit to one with a Warn line at the start (recommended), a lock around the branch step, or leave it as a known limit.
@@ -96,8 +96,8 @@ go test -race -count=20 -run 'TestProcessQueue_TwoSlots|TestDispatcher_TwoRuns' 
 
 ## Done
 
-- [ ] The pull request of LEG T1 is merged after a session review.
-- [ ] The laptop run of the Verify command passes (20 of 20).
+- [x] The pull request of LEG T1 is merged after a session review.
+- [x] The laptop run of the Verify command passes (20 of 20).
 - [ ] The next tag push passes the pre-push gate with no `--no-verify`.
 
 ---

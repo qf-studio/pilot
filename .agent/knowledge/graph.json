@@ -4091,7 +4091,7 @@
       "TASK-689": {
         "path": ".agent/tasks/TASK-689-two-run-tests-use-worktree-isolation.md",
         "title": "The tests of two runs at the same time use worktree isolation \u2014 no two runs create a branch in one clone, and the pre-push gate passes on macOS",
-        "status": "dispatched",
+        "status": "merged",
         "concepts": [
           "context",
           "testing",
