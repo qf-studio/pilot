@@ -1,6 +1,6 @@
 # TASK-690: Hosted documents, engine gates — the Navigator files stay out of a customer pull request, the status answer counts the runs in progress, and the bootstrap works on a shallow clone
 
-**Status**: 🚀 **N1, N2, S1, W1 DISPATCHED 12-16 15:19Z (`pilot` + `no-decompose`): the workspace ignores the Navigator folder → [pilot#7135](https://github.com/qf-studio/pilot/issues/7135); the lint amend stages the paths of the commit path → [pilot#7136](https://github.com/qf-studio/pilot/issues/7136); the status answer has the key `runs_in_progress` → [pilot#7137](https://github.com/qf-studio/pilot/issues/7137); the agent workspace works on a shallow clone → [pilot#7138](https://github.com/qf-studio/pilot/issues/7138). Founder word 12-16 for the three points and for the cost of the proof run of the automatic bootstrap. Nothing is held.** Before: 🚧 **12-16 15:05Z: planned with the founder's word for three points (the lint gap, the count in the status answer, the shallow clone). The research pass of 12-16 showed a second path for the first point (the agent's own commit), so it has two tickets. Four tickets are ready for dispatch.**
+**Status**: 🚀 **S2 and N3 DISPATCHED 12-16 16:20Z and 16:20Z (`pilot` + `no-decompose`), with the founder's word of 12-16 for three repair tickets: the count reads the running rows of the store → [pilot#7142](https://github.com/qf-studio/pilot/issues/7142); the exclude decides from the base branch of the project → [pilot#7143](https://github.com/qf-studio/pilot/issues/7143). HELD: the third repair (the exclude with plain worktrees, the block LEG N4): it changes the same file and needs the function of pilot#7143 on main. Merged: #7137 (PR 7140, 16:01Z) and #7135 (PR 7141). Each had a session review (level high) and one research pass. Verified faults of PR 7140: the count is 0 for a Telegram, Slack or chat task on a daemon with no dashboard; two runs with one task id count as one; a status read with the dashboard can set a monitor entry to failed; the fault came from the ticket text of this session. Verified faults of PR 7141: a second run on a branch that already has Navigator files gets no line; the bootstrap workspace has no call; no test of the whole path in an agent workspace; with plain worktrees the line is never removed and a pooled worktree keeps the folder of the last task. In the queue: #7136, #7138.** Before: 🚀 **N1, N2, S1, W1 DISPATCHED 12-16 15:19Z (`pilot` + `no-decompose`): the workspace ignores the Navigator folder → [pilot#7135](https://github.com/qf-studio/pilot/issues/7135); the lint amend stages the paths of the commit path → [pilot#7136](https://github.com/qf-studio/pilot/issues/7136); the status answer has the key `runs_in_progress` → [pilot#7137](https://github.com/qf-studio/pilot/issues/7137); the agent workspace works on a shallow clone → [pilot#7138](https://github.com/qf-studio/pilot/issues/7138). Founder word 12-16 for the three points and for the cost of the proof run of the automatic bootstrap. Nothing is held.** Before: 🚧 **12-16 15:05Z: planned with the founder's word for three points (the lint gap, the count in the status answer, the shallow clone). The research pass of 12-16 showed a second path for the first point (the agent's own commit), so it has two tickets. Four tickets are ready for dispatch.**
 **Created**: 2026-12-16
 **Assignee**: Pilot
 
@@ -47,11 +47,14 @@ A customer repository that does not track `.agent/` gets no file of that folder 
 - [ ] 1. A workspace ignores the Navigator folder when the repository does not track it, so no `git add` of the agent or of the engine stages it. (#7135)
 - [ ] 2. The lint amend stages the same paths as the commit path, and a rename entry gives no wrong path. (#7136)
 - [ ] 3. The status answer has a count of the runs in progress of the whole daemon. (#7137)
+- [ ] 7. The count reads the running rows of the store, so a run outside a dispatcher worker counts and a status read changes no state. (#7142, needs 3)
+- [ ] 8. The exclude decides from the base branch of the project, so a second run on a branch with Navigator files still gets the line. (#7143, needs 1)
 
 ### Phase 2: After the gates
 - [ ] 4. The agent workspace works on a shallow project clone. (#7138)
+- [ ] 9. The exclude is safe with plain worktrees: the line of Pilot is removed when the repository tracks the folder, and a pooled worktree starts clean. (needs 8)
 - [ ] 5. Prove the automatic bootstrap on the founder box with one real ticket on a test project. (operator, needs 1, 2)
-- [ ] 6. Tell the console session the first release of the steps 1, 2 and 3. (operator, needs 1, 2, 3)
+- [ ] 6. Tell the console session the first release of the steps 1, 2, 3, 7 and 8. (operator, needs 1, 2, 3, 7, 8)
 
 ### Waits for you
 - [ ] The box proof of the pause (TASK-688) at the release of these tickets: your word.
@@ -247,6 +250,153 @@ The status route (`handleStatus` in `internal/gateway/server.go`) takes its opti
 
 A change of the queue route or of the dashboard scope. A list of ids or projects in the status answer. A hold of a config push in the daemon. A change of the self-upgrade or of the checker. Queued rows: the count is the runs in progress, not the queue.
 
+### LEG S2 — repo: qf-studio/pilot — title: fix(gateway): the count of runs in progress reads the running rows of the store — a run that is not in a dispatcher worker counts, two runs with one task id count as two, and a read of the status route changes no state
+
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]SetRunsInProgressSource\(
+probe: present qf-studio/pilot func[[:space:]]\(a[[:space:]]\*runsInProgressAdapter\)[[:space:]]RunsInProgress\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]GetNonTerminalExecutions\(
+probe: absent  qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]CountRunningExecution[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. The status route has the key `runs_in_progress` since GH-7137. A hosted console holds a config push (the push starts the daemon again) while the value is above 0. So a value that is too LOW stops a run; a value that is too HIGH only delays a push.
+
+`runsInProgressAdapter` in `cmd/pilot/upgrade.go` counts the ids of the drain checker of the self-upgrade (`newUpgradeTaskChecker` in `cmd/pilot/main.go`). The session review of the pull request of GH-7137, verified by one research pass on 12-16, showed that this source is wrong for the purpose. The fault came from the text of GH-7137, not from its implementation:
+
+1. On a daemon with no dashboard the checker reads only the worker sets of the dispatcher and the bootstrap rows. A task from Telegram, Slack or chat (`internal/comms/handler.go` calls the lifecycle `Begin` with the status running and then `Execute` of the runner) is in no worker set, and its running row is dropped because its id has no bootstrap prefix. The count is 0 while the task runs.
+2. The ids are plain task ids. Two projects that each run a ticket with the same number, and two bootstrap rows of one day, count as one.
+3. With the dashboard, the checker calls `ReconcileDeadOwners` of the monitor, which can set an entry of the monitor to failed. A GET of the status route now does that at each call.
+4. A read error of the store writes the Warn line of the self-upgrade ("self-upgrade: cannot read running rows for a bootstrap session; not waiting for one") at each status call, though no upgrade runs.
+5. The test of the description of the status tool in `internal/mcpserver/server_test.go` loops over the tool list and skips each tool with a different name; it passes when no tool has the name.
+
+Each run that goes through the lifecycle `Begin` has a row with the status running in the store, for each mode and each project.
+
+## Scope
+
+1. `internal/memory/store.go`: a new method `(s *Store) CountRunningExecutions() (int, error)`: one `SELECT COUNT(*)` over the executions with the status running and no canary mark (the same canary rule as `GetNonTerminalExecutions`). No project filter. It reads no text column.
+2. `cmd/pilot/upgrade.go`, `runsInProgressAdapter`: it no longer holds the drain checker. It holds the store and the dispatcher (each may be nil). `RunsInProgress` returns the larger of two numbers: the count of the store, and the number of ids from `GetRunningTaskIDs` of the dispatcher (no call into the monitor, no bootstrap checker). A nil store or a nil dispatcher gives 0 for its part. Remove the rule "each id counts one time" from the adapter.
+3. A read error of the store: return the number of the dispatcher part, and write one Warn line with the text "status: cannot count the running rows" and the error. Do not write that line more than one time in each minute (a time stamp in the adapter, guarded for calls at the same moment).
+4. `cmd/pilot/main.go`: at the two places that call `SetRunsInProgressSource`, build the adapter from the store and the dispatcher of that mode. The drain of the self-upgrade keeps its checker as before this issue's parent: the status source and the drain share no value. Say in the pull request body where the call of `newUpgradeTaskChecker` is after the change and that its arguments are the same as on main before GH-7137.
+5. The texts: the description of `pilot_status` in `internal/mcpserver/tools.go`, the row of `pilot_status` in `docs/content/features/mcp-server.mdx` and the status row of `.agent/system/FEATURE-MATRIX.md` say what the number is: the rows with the status running of each project, so (a) the row of a process that died counts until the stale sweep ends it, (b) an automatic bootstrap counts as a run of its own beside its ticket, (c) a ticket of the gateway mode from a webhook and a direct run with no dispatcher write no row and do not count. The value is a lower limit after a read error of the store.
+6. Tests, table-driven:
+   - `internal/memory`: `TestCountRunningExecutions`: no row; two running rows of two projects with the same task id give 2; a queued row, a completed row and a canary row do not count.
+   - `cmd/pilot/upgrade_status_test.go`: the adapter with a real store in a temporary directory and a fake of the dispatcher part: a running row with a task id that no worker has gives 1 (the chat case); two rows with one task id give 2; a store count of 1 with three worker ids gives 3; a closed store gives the worker number and one Warn line for two calls; nil parts give 0. Replace the case "one id two times".
+   - A test that the adapter calls no method of the monitor: build it with no monitor value at all (the type must not need one).
+   - `internal/mcpserver/server_test.go`: the loop over the tools sets a flag when it finds the status tool, and the test fails when the flag stays false.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/memory/ ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ -run 'CountRunningExecutions|RunsInProgress|Status|UpgradeTaskChecker'` passes; paste the output into the PR body.
+- [ ] Count distinct task ids in CountRunningExecutions -> the case "two running rows of two projects with the same task id" fails
+- [ ] Drop the canary rule from CountRunningExecutions -> the canary case fails
+- [ ] Return only the dispatcher number from the adapter -> the chat case fails
+- [ ] Remove the found flag from the description test -> say in the PR body that the test then passes with a renamed tool, and keep the flag
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The key name and its place in the status answer. The self-upgrade, its drain checker and its bootstrap rule. A row for a webhook ticket of the gateway mode or for a direct run. The stale sweep. The queue route and the dashboard scope. A cache of the count.
+
+### LEG N3 — repo: qf-studio/pilot — title: fix(executor): the Navigator exclude decides from the base branch of the project — a second run on a branch that already has Navigator files still gets the line, the bootstrap workspace gets it, and a test proves the path in an agent workspace
+
+probe: present qf-studio/pilot func[[:space:]]ensureNavigatorGitExclude\(
+probe: present qf-studio/pilot func[[:space:]]excludeNavigatorFromGit\(
+probe: present qf-studio/pilot func[[:space:]]prepareNavigatorBootstrapWorkspace\(
+probe: absent  qf-studio/pilot func[[:space:]]navigatorTrackedOnBas[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. Since GH-7135 the helper `ensureNavigatorGitExclude` in `internal/executor/navigator_git_exclude.go` adds one line for the Navigator folder (the folder with the name .agent at the root) to the info/exclude file of the git directory of a workspace, when the repository does not track the folder. Its callers go through `excludeNavigatorFromGit`: `EnsureNavigatorInWorktree` in `internal/executor/worktree.go`, `maybeInitNavigator` in `internal/executor/runner_git.go`, and the scaffold step of the bootstrap in `internal/executor/navigator_bootstrap.go`.
+
+The session review of the pull request of GH-7135, verified by one research pass on 12-16, left three faults for a host with `claude_code.run_as_user` (each run gets a new agent workspace):
+
+1. The helper asks whether the commit `HEAD` of the WORKSPACE has the folder. For a continuation or a fix run, that commit is the tip of the task branch. A task branch that already has Navigator files (from a `git add -A` of an older run) reads as "the repository tracks the folder", so no line is written and the next `git add -A` puts more Navigator files into the same pull request.
+2. `prepareNavigatorBootstrapWorkspace` in `internal/executor/navigator_bootstrap.go` calls `copyNavigatorToAgentWorkspace` and does not call the helper.
+3. No test proves the whole path in an agent workspace: the tests of GH-7135 with `git add -A` run with no agent user, and `TestEnsureNavigatorGitExclude_RunAsUser` covers the helper only. Its counter `writes` also matches the read call, so it does not prove that the write took the agent route.
+
+## Scope
+
+1. A new function `navigatorTrackedOnBase(ctx context.Context, projectPath string) (bool, error)` in `internal/executor/navigator_git_exclude.go`. It answers from the PROJECT CLONE (the repository of the daemon), not from the workspace: the base branch of the project is the one that `GetDefaultBranch` of the git operations gives for that clone; it reads `git ls-tree --name-only` for the Navigator folder on the remote-tracking ref of that branch, then on the local branch when the remote ref is absent, then on `HEAD` of the clone when no branch resolves. A repository with no commit gives false and no error.
+2. `ensureNavigatorGitExclude` gets the answer as an argument (a bool, or the project path; choose the form that keeps each caller simple) and no longer reads `HEAD` of the workspace. `excludeNavigatorFromGit` passes it on. Each caller has the project path: `EnsureNavigatorInWorktree` has `sourceRepo`, `maybeInitNavigator` and the bootstrap scaffold have `projectPath`.
+3. An error of `navigatorTrackedOnBase` is one Warn line with the project path, and the helper then writes NO line (a wrong line in a repository that tracks the folder hides new memory files; that is the worse fault).
+4. `prepareNavigatorBootstrapWorkspace` calls `excludeNavigatorFromGit` for its workspace after the copy.
+5. Tests, table-driven, temporary repositories only (`cmd.Dir` set):
+   - `TestNavigatorTrackedOnBase`: the base branch has the folder; the base branch has no folder; the base branch has no folder and the checked-out branch of the clone has it (answer false); only a local base branch exists; a repository with no commit.
+   - The continuation case: the base branch has no folder, a task branch has one committed Navigator file, the workspace is on that task branch; after the helper the exclude file has the line, and `git add -A` stages no NEW path of the folder.
+   - `TestNavigatorExcludeInAgentWorkspace` with the fixture of the agent user that `internal/executor/navigator_agent_copy_test.go` and `TestEnsureNavigatorGitExclude_RunAsUser` use: a project clone with no tracked folder and a scaffold in it; `EnsureNavigatorInWorktree` on an agent workspace; then `git add -A` in the workspace stages no path of the folder, and a file outside the folder is staged.
+   - `TestEnsureNavigatorGitExclude_RunAsUser`: count the write by its own script (the write script of the agent route), not by each call that names the path.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'NavigatorTrackedOnBase|NavigatorGitExclude|NavigatorExcludeInAgentWorkspace|EnsureNavigatorInWorktree|NavigatorBootstrap'` passes; paste the output into the PR body.
+- [ ] Read HEAD of the workspace in the helper again -> the continuation case fails
+- [ ] Remove the call from prepareNavigatorBootstrapWorkspace -> say in the PR body which test fails, or add one that does
+- [ ] Match each call that names the path in the writes counter -> say in the PR body why the new counter cannot pass with a direct write
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The removal of a line that the helper wrote before. A pooled worktree. The order of the scaffold and the helper. A project in a subdirectory of its repository. The write of the exclude file (truncate and write). The error text of a failed git command. These are a later issue of TASK-690.
+
+### LEG N4 — repo: qf-studio/pilot — title: fix(executor): the Navigator exclude is safe with plain worktrees — the line of Pilot is removed when the repository tracks the folder, a pooled worktree starts clean, and a failed scaffold or git command leaves no gap
+
+probe: present qf-studio/pilot func[[:space:]]navigatorTrackedOnBase\(
+probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*WorktreeManager\)[[:space:]]preparePooledWorktree\(
+probe: present qf-studio/pilot func[[:space:]]agentReplaceFile\(
+probe: absent  qf-studio/pilot func[[:space:]]removeNavigatorGitExclud[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. `ensureNavigatorGitExclude` in `internal/executor/navigator_git_exclude.go` adds one line for the Navigator folder (the folder with the name .agent at the root) to the info/exclude file of the git directory of a workspace, when the base branch of the project does not track the folder (`navigatorTrackedOnBase`).
+
+With no agent user, a workspace is a git worktree of the project clone, and `git rev-parse --git-path info/exclude` names the file of the COMMON git directory: the clone and each worktree share it. The session review of the pull request of GH-7135, verified by one research pass with git experiments on 12-16, left these faults for that mode:
+
+1. The line is never removed. When the repository starts to track the folder later, the line stays; git then ignores each NEW file of the folder, so `git add -A` no longer stages a new memory file. Tracked files stay tracked.
+2. `preparePooledWorktree` in `internal/executor/worktree.go` cleans a pooled worktree with `git clean -fd`. That command keeps ignored paths, so with the line the Navigator folder of the last task stays, and the copy for the next task only replaces files with the same name. (The pool is off by default.)
+3. `maybeInitNavigator` in `internal/executor/runner_git.go` and `ensureNavigatorScaffold` in `internal/executor/navigator_bootstrap.go` return on an error of the scaffold before the helper runs. A scaffold that fails in the middle leaves files with no exclude line; the task of `maybeInitNavigator` goes on.
+4. The file is read and then written whole with a truncate. Two tasks that start at the same moment can read an empty file in that window.
+5. A failed git command of the helper gives only "exit status 128" in the Warn line; the error text of git is lost.
+6. For a project path that is a subdirectory of its repository, the helper checks and ignores the folder at the repository root, not the folder of the project.
+
+## Scope
+
+1. The line of Pilot gets a mark: the helper writes a comment line "# pilot: Navigator folder, not tracked on the base branch" directly before the folder line. A new function `removeNavigatorGitExclude(ctx context.Context, workspacePath string) error` removes that comment line and the folder line after it, and no other line. A folder line with no mark before it is the user's own line: leave it.
+2. When `navigatorTrackedOnBase` is true, the helper calls the removal (it did nothing before). A file from GH-7135 that has the folder line with no mark keeps it; say so in the pull request body.
+3. The write: replace the whole-file write by `agentReplaceFile` in `internal/executor/agent_files.go` (a new file and a rename), for the add and for the removal, and guard the read and the write of one exclude file with a mutex for each file path inside the process.
+4. `preparePooledWorktree`: after `git clean -fd`, remove the Navigator folder of the pooled worktree when the base branch does not track it (when it is tracked, the reset of the function restores it). Use the file route of the worktree (`agentFileRoute`), as the other writes of this file do.
+5. `maybeInitNavigator` and `ensureNavigatorScaffold`: call `excludeNavigatorFromGit` also when the scaffold returns an error (before the return).
+6. An error of a git command in this file carries the error text of git: read stderr of the command (for example with a combined output for the message) and add its trimmed text to the wrapped error.
+7. A project in a subdirectory: read `git rev-parse --show-prefix` in the workspace path. With a prefix that is not empty, the folder line is the prefix and the folder name with a slash before and after, and `navigatorTrackedOnBase` reads the folder under that prefix. With an empty prefix nothing changes.
+8. Tests, table-driven, temporary repositories only:
+   - The line with its mark is written one time; the removal takes both lines and keeps each other line; a folder line with no mark stays.
+   - A repository with the marked line whose base branch now tracks the folder: after the helper, a new file of the folder IS staged by `git add -A`.
+   - Two goroutines call the helper for two worktrees of one clone 50 times: the file keeps a user line that was there before, and has the folder line one time.
+   - `preparePooledWorktree` on a worktree with the line and a left file of the last task in the folder: the file is gone after the call. With a tracked folder, the tracked files are there.
+   - A scaffold that fails (a fake initializer or a path that cannot be written): the exclude line exists after `maybeInitNavigator` returns its error.
+   - A git command that fails: the error text holds a part of the message of git.
+   - A project in a subdirectory with its own folder: `git status --porcelain` lists no path of that folder, and a tracked folder at the repository root still takes a new file.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'NavigatorGitExclude|NavigatorTrackedOnBase|PooledWorktree|MaybeInitNavigator|EnsureNavigatorInWorktree'` passes; paste the output into the PR body.
+- [ ] Remove a folder line with no mark in removeNavigatorGitExclude -> the case "a folder line with no mark stays" fails
+- [ ] Skip the removal when the base branch tracks the folder -> the case of the new memory file fails
+- [ ] Keep git clean as the only clean step of the pooled worktree -> the pooled worktree case fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The decision from the base branch and the agent workspace test (an earlier issue of TASK-690). The lint amend. A filter of the agent's commits. The worktree pool itself. A repository whose branches differ in whether they track the folder, beyond the base branch rule.
+
 ### LEG W1 — repo: qf-studio/pilot — title: fix(executor): the agent workspace works on a shallow project clone — the workspace gets the shallow boundary before the fetch from the bundle
 
 probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*WorktreeManager\)[[:space:]]createAgentWorkspace\(
@@ -309,3 +459,5 @@ A change of the bundle transport. A deeper fetch from the remote of the project 
 - N2 → https://github.com/qf-studio/pilot/issues/7136
 - S1 → https://github.com/qf-studio/pilot/issues/7137
 - W1 → https://github.com/qf-studio/pilot/issues/7138
+- S2 → https://github.com/qf-studio/pilot/issues/7142
+- N3 → https://github.com/qf-studio/pilot/issues/7143
