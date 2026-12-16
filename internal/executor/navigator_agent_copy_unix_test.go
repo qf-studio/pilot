@@ -341,7 +341,7 @@ func TestNavigatorCopy_OptionEmpty_LinksAsToday(t *testing.T) {
 		t.Fatal(err)
 	}
 	wt := t.TempDir()
-	if err := EnsureNavigatorInWorktree(src, wt); err != nil {
+	if err := EnsureNavigatorInWorktree(src, wt, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := readTestFile(t, filepath.Join(wt, ".agent", "sops", "linked.md")); got != "through the link\n" {

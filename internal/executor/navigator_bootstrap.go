@@ -385,7 +385,8 @@ func ensureNavigatorScaffold(ctx context.Context, r *Runner, projectPath string)
 			return fmt.Errorf("navigator bootstrap: scaffold: %w", err)
 		}
 	}
-	excludeNavigatorFromGit(ctx, r.log, projectPath)
+	// No task here: the default branch of origin of the project decides.
+	excludeNavigatorFromGit(ctx, r.log, projectPath, projectPath, "")
 	return nil
 }
 
@@ -419,6 +420,9 @@ func prepareNavigatorBootstrapWorkspace(ctx context.Context, projectPath, taskID
 		remove()
 		return "", nil, fmt.Errorf("navigator bootstrap: run_as_user is set and the Navigator files could not be copied into the agent workspace: %w", err)
 	}
+	// TASK-690: the copied folder stays out of git when the project does
+	// not track it.
+	excludeNavigatorFromGit(ctx, nil, ws, projectPath, "")
 	return ws, remove, nil
 }
 
@@ -621,6 +625,12 @@ func (r *Runner) maybeBootstrapNavigator(ctx context.Context, executionPath, pro
 	}
 	// GH-7096: executionPath is already the place of the task (with
 	// run_as_user its agent workspace); the session runs there.
+	//
+	// Decision (TASK-690): the scaffold step inside asks the git exclude with
+	// executionPath and no base branch. Passing the clone and the base branch
+	// of the task needs two more arguments in this chain, so the call stays;
+	// maybeInitNavigator wrote the line from the clone and the base branch of
+	// the task just before this call, and the helper never removes a line.
 	res, err := r.executeNavigatorBootstrap(ctx, executionPath, false)
 	if err != nil {
 		r.log.Warn("Navigator bootstrap failed", slog.String("path", executionPath), slog.Any("error", err))

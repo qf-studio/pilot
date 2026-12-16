@@ -396,7 +396,7 @@ func TestWorktreeIsolationWithNavigatorCopy(t *testing.T) {
 	defer result.Cleanup()
 
 	// Copy Navigator to worktree
-	if err := EnsureNavigatorInWorktree(localRepo, result.Path); err != nil {
+	if err := EnsureNavigatorInWorktree(localRepo, result.Path, ""); err != nil {
 		t.Fatalf("EnsureNavigatorInWorktree failed: %v", err)
 	}
 

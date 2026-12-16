@@ -4594,7 +4594,7 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 		executionPath = worktreePath
 
 		// Copy Navigator config to worktree (handles untracked .agent/ content)
-		if err := EnsureNavigatorInWorktree(task.ProjectPath, worktreePath); err != nil {
+		if err := EnsureNavigatorInWorktree(task.ProjectPath, worktreePath, task.BaseBranch); err != nil {
 			cleanup()
 			r.log.Error("Failed to copy Navigator to worktree",
 				slog.String("task_id", task.ID),
@@ -4686,7 +4686,7 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 				slog.String("task_id", task.ID),
 				slog.String("project_path", task.ProjectPath),
 			)
-		} else if err := r.maybeInitNavigator(ctx, executionPath, task.ProjectPath); err != nil {
+		} else if err := r.maybeInitNavigator(ctx, executionPath, task.ProjectPath, task.BaseBranch); err != nil {
 			r.log.Warn("Navigator auto-init failed", slog.Any("error", err))
 			// Continue without Navigator - graceful degradation
 		}

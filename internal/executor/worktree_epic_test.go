@@ -92,7 +92,7 @@ func TestWorktreeEpicIntegration(t *testing.T) {
 	defer worktreeResult.Cleanup()
 
 	// Copy Navigator to worktree
-	if err := EnsureNavigatorInWorktree(localRepo, worktreeResult.Path); err != nil {
+	if err := EnsureNavigatorInWorktree(localRepo, worktreeResult.Path, ""); err != nil {
 		t.Fatalf("Failed to ensure navigator in worktree: %v", err)
 	}
 
@@ -274,7 +274,7 @@ func TestWorktreeEpicWithNavigatorCopy(t *testing.T) {
 	defer result.Cleanup()
 
 	// Copy Navigator to worktree (as done in executeWithOptions)
-	if err := EnsureNavigatorInWorktree(localRepo, result.Path); err != nil {
+	if err := EnsureNavigatorInWorktree(localRepo, result.Path, ""); err != nil {
 		t.Fatalf("EnsureNavigatorInWorktree failed: %v", err)
 	}
 

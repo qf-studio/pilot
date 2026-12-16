@@ -170,7 +170,7 @@ func TestWorktreePathIntegration(t *testing.T) {
 		defer result.Cleanup()
 
 		// Copy Navigator config to worktree
-		if err := EnsureNavigatorInWorktree(localRepo, result.Path); err != nil {
+		if err := EnsureNavigatorInWorktree(localRepo, result.Path, ""); err != nil {
 			t.Fatalf("EnsureNavigatorInWorktree failed: %v", err)
 		}
 
