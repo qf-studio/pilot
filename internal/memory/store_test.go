@@ -1893,58 +1893,6 @@ func TestCountQueuedTasks(t *testing.T) {
 	}
 }
 
-// TestCountRunningExecutions covers GH-7142: each running row counts, of each
-// project and with no distinct rule on the task id; queued, completed and
-// canary rows do not count.
-func TestCountRunningExecutions(t *testing.T) {
-	tests := []struct {
-		name string
-		rows []*Execution
-		want int
-	}{
-		{name: "no row", want: 0},
-		{
-			name: "two running rows of two projects with the same task id",
-			rows: []*Execution{
-				{ID: "a", TaskID: "GH-1", ProjectPath: "/p1", Status: "running"},
-				{ID: "b", TaskID: "GH-1", ProjectPath: "/p2", Status: "running"},
-			},
-			want: 2,
-		},
-		{
-			name: "queued, completed and canary rows do not count",
-			rows: []*Execution{
-				{ID: "r", TaskID: "GH-1", ProjectPath: "/p", Status: "running"},
-				{ID: "q", TaskID: "GH-2", ProjectPath: "/p", Status: "queued"},
-				{ID: "c", TaskID: "GH-3", ProjectPath: "/p", Status: "completed"},
-				{ID: "k", TaskID: "canary-1", ProjectPath: "/sandbox", Status: "running", IsCanary: true},
-			},
-			want: 1,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			store, err := NewStore(t.TempDir())
-			if err != nil {
-				t.Fatalf("NewStore: %v", err)
-			}
-			defer func() { _ = store.Close() }()
-			for _, e := range tt.rows {
-				if err := store.SaveExecution(e); err != nil {
-					t.Fatalf("SaveExecution(%s): %v", e.ID, err)
-				}
-			}
-			got, err := store.CountRunningExecutions()
-			if err != nil {
-				t.Fatalf("CountRunningExecutions: %v", err)
-			}
-			if got != tt.want {
-				t.Fatalf("CountRunningExecutions() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
 // TestTaskLabelsRoundTrip verifies that Task.Labels survive the queue round-trip
 // (SaveExecution → GetExecution and GetQueuedTasksForProject). Without this, labels
 // like "no-decompose" are silently dropped and runner-side gates bypassed (GH-2326).

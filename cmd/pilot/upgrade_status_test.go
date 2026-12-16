@@ -1,16 +1,13 @@
 package main
 
 import (
-	"bytes"
-	"log/slog"
 	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/gateway"
-	"github.com/qf-studio/pilot/internal/memory"
 	"github.com/qf-studio/pilot/internal/upgrade"
 )
 
@@ -130,66 +127,28 @@ type fakeWorkerIDs struct{ ids []string }
 
 func (f *fakeWorkerIDs) GetRunningTaskIDs() []string { return f.ids }
 
-// TestRunsInProgressAdapter covers GH-7142: the source of runs_in_progress
-// is the larger of the running rows of the store (each row, each project) and
-// the ids in the workers of the dispatcher; a nil part gives 0.
+// TestRunsInProgressAdapter covers GH-7148: the source of runs_in_progress
+// is the larger of the runs in flight of this process and the ids in the
+// workers of the dispatcher; a nil dispatcher gives 0 for its part.
 func TestRunsInProgressAdapter(t *testing.T) {
 	tests := []struct {
-		name    string
-		rows    []*memory.Execution // nil with noStore: no store part
-		noStore bool
-		workers []string // nil with noWorkers: no dispatcher part
-		noWork  bool
-		want    int
+		name     string
+		inFlight int
+		workers  []string // nil with noWork: no dispatcher part
+		noWork   bool
+		want     int
 	}{
-		{name: "nil parts", noStore: true, noWork: true, want: 0},
-		{name: "no row and no worker", want: 0},
-		{
-			name: "a running row that no worker has (chat)",
-			rows: []*memory.Execution{{ID: "e1", TaskID: "chat-1", ProjectPath: "/p", Status: "running"}},
-			want: 1,
-		},
-		{
-			name: "two rows with one task id",
-			rows: []*memory.Execution{
-				{ID: "e1", TaskID: "GH-1", ProjectPath: "/p1", Status: "running"},
-				{ID: "e2", TaskID: "GH-1", ProjectPath: "/p2", Status: "running"},
-			},
-			workers: []string{"GH-1"},
-			want:    2,
-		},
-		{
-			name:    "a store count of 1 with three worker ids",
-			rows:    []*memory.Execution{{ID: "e1", TaskID: "GH-1", ProjectPath: "/p", Status: "running"}},
-			workers: []string{"GH-1", "GH-2", "GH-3"},
-			want:    3,
-		},
-		{name: "a nil store with two worker ids", noStore: true, workers: []string{"GH-1", "GH-2"}, want: 2},
-		{
-			name:   "a nil dispatcher with a running row",
-			rows:   []*memory.Execution{{ID: "e1", TaskID: "GH-1", ProjectPath: "/p", Status: "running"}},
-			noWork: true,
-			want:   1,
-		},
+		{name: "a chat turn in flight and no worker id", inFlight: 1, want: 1},
+		{name: "no run in flight and two worker ids", workers: []string{"GH-1", "GH-2"}, want: 2},
+		{name: "three runs in flight and one worker id", inFlight: 3, workers: []string{"GH-1"}, want: 3},
+		{name: "no run in flight and no worker id", want: 0},
+		{name: "a nil dispatcher with one run in flight", inFlight: 1, noWork: true, want: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// The type holds no monitor: the adapter is built from the two
-			// parts alone, so it cannot call ReconcileDeadOwners.
-			a := &runsInProgressAdapter{}
-			if !tt.noStore {
-				store, err := memory.NewStore(t.TempDir())
-				if err != nil {
-					t.Fatalf("NewStore: %v", err)
-				}
-				t.Cleanup(func() { _ = store.Close() })
-				for _, e := range tt.rows {
-					if err := store.SaveExecution(e); err != nil {
-						t.Fatalf("SaveExecution(%s): %v", e.ID, err)
-					}
-				}
-				a.store = store
-			}
+			// The type holds no store and no monitor: the adapter is built
+			// from the counter and the dispatcher alone.
+			a := &runsInProgressAdapter{inFlight: func() int { return tt.inFlight }}
 			if !tt.noWork {
 				a.dispatcher = &fakeWorkerIDs{ids: tt.workers}
 			}
@@ -200,108 +159,18 @@ func TestRunsInProgressAdapter(t *testing.T) {
 	}
 }
 
-// TestRunsInProgressAdapter_StoreReadError covers GH-7142: a closed store
-// gives the worker number, and two calls within a minute write one Warn line.
-func TestRunsInProgressAdapter_StoreReadError(t *testing.T) {
-	store, err := memory.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	var buf bytes.Buffer
-	a := &runsInProgressAdapter{
-		store:      store,
-		dispatcher: &fakeWorkerIDs{ids: []string{"GH-1", "GH-2"}},
-		logger:     slog.New(slog.NewTextHandler(&buf, nil)),
-	}
-	for i := 0; i < 2; i++ {
-		if got := a.RunsInProgress(); got != 2 {
-			t.Fatalf("call %d: RunsInProgress() = %d, want 2", i+1, got)
-		}
-	}
-	if n := strings.Count(buf.String(), "status: cannot count the running rows"); n != 1 {
-		t.Fatalf("Warn lines = %d, want 1; log:\n%s", n, buf.String())
-	}
-	if !strings.Contains(buf.String(), "level=WARN") {
-		t.Fatalf("log line is not Warn: %s", buf.String())
-	}
-}
-
-// TestRunsInProgressAdapter_WarnOncePerMinute covers GH-7142: the Warn line
-// of a read error comes again only after a minute, also for calls at the same
-// moment.
-func TestRunsInProgressAdapter_WarnOncePerMinute(t *testing.T) {
-	store, err := memory.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	var (
-		buf    syncBuffer
-		clock  = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
-		clockM sync.Mutex
-	)
-	a := &runsInProgressAdapter{
-		store:  store,
-		logger: slog.New(slog.NewTextHandler(&buf, nil)),
-		now: func() time.Time {
-			clockM.Lock()
-			defer clockM.Unlock()
-			return clock
-		},
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_ = a.RunsInProgress()
-		}()
-	}
-	wg.Wait()
-	if n := strings.Count(buf.String(), "status: cannot count the running rows"); n != 1 {
-		t.Fatalf("after calls at one moment: Warn lines = %d, want 1", n)
-	}
-	clockM.Lock()
-	clock = clock.Add(time.Minute)
-	clockM.Unlock()
-	_ = a.RunsInProgress()
-	if n := strings.Count(buf.String(), "status: cannot count the running rows"); n != 2 {
-		t.Fatalf("after one minute: Warn lines = %d, want 2", n)
-	}
-}
-
-// syncBuffer is a bytes.Buffer safe for writes from many goroutines.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-// TestNewRunsInProgressAdapter_NilParts covers GH-7142: a nil store or a nil
+// TestNewRunsInProgressAdapter_NilDispatcher covers GH-7142 and GH-7148: a nil
 // dispatcher of a mode is not stored as a typed nil, so it gives 0 and is
-// never called.
-func TestNewRunsInProgressAdapter_NilParts(t *testing.T) {
-	a := newRunsInProgressAdapter(nil, nil)
-	if a.store != nil || a.dispatcher != nil {
-		t.Fatalf("newRunsInProgressAdapter(nil, nil) stored a part: store=%v dispatcher=%v", a.store, a.dispatcher)
+// never called; the counter is executor.RunsInFlight.
+func TestNewRunsInProgressAdapter_NilDispatcher(t *testing.T) {
+	a := newRunsInProgressAdapter(nil)
+	if a.dispatcher != nil {
+		t.Fatalf("newRunsInProgressAdapter(nil) stored a dispatcher: %v", a.dispatcher)
 	}
-	if got := a.RunsInProgress(); got != 0 {
-		t.Fatalf("RunsInProgress() = %d, want 0", got)
+	if a.inFlight == nil {
+		t.Fatal("newRunsInProgressAdapter(nil) has no counter")
+	}
+	if got, want := a.RunsInProgress(), executor.RunsInFlight(); got != want {
+		t.Fatalf("RunsInProgress() = %d, want executor.RunsInFlight() = %d", got, want)
 	}
 }

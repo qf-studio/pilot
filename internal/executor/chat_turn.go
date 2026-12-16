@@ -132,6 +132,7 @@ type ChatTurnResult struct {
 // branch or worktree, no quality gates, no PR. It therefore passes a nil task
 // to backendExecute, for which the worktree-isolation guard never fires.
 func (r *Runner) ExecuteChatTurn(ctx context.Context, turn ChatTurn, onProgress func(message string)) (ChatTurnResult, error) {
+	defer beginRunInFlight()() // GH-7148
 	// GH-6016: one credential resolution per chat turn, before the spawn. An
 	// api_key mode key that does not resolve fails the turn closed.
 	ctx, cred, release, err := r.billingContext(ctx, turn.ConversationID, turn.ProjectPath, "chat")

@@ -154,12 +154,15 @@ type UpgradeStatusSource interface {
 	UpgradeStatus() UpgradeStatus
 }
 
-// RunsInProgressSource exposes the count of the runs in progress of the whole
-// daemon to /api/v1/status (GH-7137): the runs in the workers of the
-// dispatcher plus each live bootstrap run, of each project. A hosted console
-// with the read token reads it before a config push, which starts the daemon
-// again. The start code counts the ids of the drain checker of the
-// self-upgrade.
+// RunsInProgressSource exposes to /api/v1/status (GH-7137) the count of the
+// runs that this daemon process has in flight (GH-7148): a ticket (one for a
+// ticket with its nested sessions and its automatic bootstrap), a chat task,
+// question, research or plan run, a web chat turn, and a review of a merged
+// pull request; at least the runs in the workers of the dispatcher. A run of
+// a different process (a `pilot task` or bootstrap command of the command
+// line) and the short classifier and judge calls are not in the number. A
+// hosted console with the read token reads it before a config push, which
+// starts the daemon again.
 type RunsInProgressSource interface {
 	RunsInProgress() int
 }
@@ -828,8 +831,8 @@ func (s *Server) SetUpgradeStatusSource(source UpgradeStatusSource) {
 	s.upgradeSource = source
 }
 
-// SetRunsInProgressSource wires the count of the runs in progress of the
-// whole daemon into /api/v1/status (GH-7137). Call it at both daemon
+// SetRunsInProgressSource wires the count of the runs that this daemon
+// process has in flight into /api/v1/status (GH-7137, GH-7148). Call it at both daemon
 // construction sites, before MarkReady.
 func (s *Server) SetRunsInProgressSource(source RunsInProgressSource) {
 	s.mu.Lock()
