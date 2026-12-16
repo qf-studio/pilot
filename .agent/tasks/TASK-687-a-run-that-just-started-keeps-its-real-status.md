@@ -1,6 +1,6 @@
 # TASK-687: A run that just started keeps its real status — the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event
 
-**Status**: 🚀 **B1 and A2 DISPATCHED 12-15 20:16Z → [pilot#7107](https://github.com/qf-studio/pilot/issues/7107) (the reconcile of a daemon start) and [pilot#7108](https://github.com/qf-studio/pilot/issues/7108) (the end event follows the real state of the row), each `pilot` + `no-decompose`. #7103 is merged (PR 7106, 20:14Z; on main, in no release yet). Nothing of this task is held.** Before: 🔎 **12-15 20:00Z: session review of PR 7106 (#7103), level high, verified by one research pass on the pull request head: the sweep part and the age helper have no finding; the new end event has one important fault (a completed event on a row that a different writer ended) and three small ones; two comments are wrong. No block for the merge: the fault needs a daemon restart inside a bootstrap session, and the row is stalled with or without the pull request. Repair: LEG A2, held with LEG B1 until #7103 is merged; then both go together (different files).** Before: 🚀 **A1 DISPATCHED 12-15 19:25Z → [pilot#7103](https://github.com/qf-studio/pilot/issues/7103) (`pilot` + `no-decompose`), with the founder's go ("Yes, one ticket after the release"). Held: LEG B1 (the reconcile of a daemon start) until #7103 is merged, because it uses the helper of A1; its default rule is in the decision table and the founder can change it before the dispatch. Deviation from the go: two legs in sequence, not one ticket.** Before: 📝 **12-15 19:25Z: planned from the session review of PR 7101 and one research pass on `origin/main`.**
+**Status**: 🚀 **B2 DISPATCHED 12-16 09:10Z → [pilot#7121](https://github.com/qf-studio/pilot/issues/7121) (`pilot` + `no-decompose`; it waits for #7120): the self-upgrade waits for a bootstrap run in progress, and the bootstrap exemption of the daemon start reconcile is removed. Why: the session review of PR 7115 (#7107), level high, verified by one research pass (12-15 21:29Z), showed that the rule of LEG B1 was wrong. It came from the plan of this session, not from the executor: the prefix `bootstrap-` does not tell a hand bootstrap from a daemon bootstrap (`navigator.bootstrap: auto`), a row that the rule leaves alone is not checked again, and on a host with run_as_user the clean-up at a daemon start removes the workspace of a live session with or without the rule. Founder decision 12-15: "Remove it; the upgrade waits". PR 7115 merged at 21:43Z before the answer, so the removal is a part of B2. No release holds PR 7115 (the newest release is v2.343.1). Merged in the night of 12-15: #7108 (PR 7116, the end event follows the real state of the row) and #7107 (PR 7115). Open: the session reviews of PR 7116; a hand restart during a bootstrap session still loses the session (out of scope, the operator chooses that moment).** Before: 🚀 **B1 and A2 DISPATCHED 12-15 20:16Z → [pilot#7107](https://github.com/qf-studio/pilot/issues/7107) (the reconcile of a daemon start) and [pilot#7108](https://github.com/qf-studio/pilot/issues/7108) (the end event follows the real state of the row), each `pilot` + `no-decompose`. #7103 is merged (PR 7106, 20:14Z; on main, in no release yet). Nothing of this task is held.** Before: 🔎 **12-15 20:00Z: session review of PR 7106 (#7103), level high, verified by one research pass on the pull request head: the sweep part and the age helper have no finding; the new end event has one important fault (a completed event on a row that a different writer ended) and three small ones; two comments are wrong. No block for the merge: the fault needs a daemon restart inside a bootstrap session, and the row is stalled with or without the pull request. Repair: LEG A2, held with LEG B1 until #7103 is merged; then both go together (different files).** Before: 🚀 **A1 DISPATCHED 12-15 19:25Z → [pilot#7103](https://github.com/qf-studio/pilot/issues/7103) (`pilot` + `no-decompose`), with the founder's go ("Yes, one ticket after the release"). Held: LEG B1 (the reconcile of a daemon start) until #7103 is merged, because it uses the helper of A1; its default rule is in the decision table and the founder can change it before the dispatch. Deviation from the go: two legs in sequence, not one ticket.** Before: 📝 **12-15 19:25Z: planned from the session review of PR 7101 and one research pass on `origin/main`.**
 **Created**: 2026-12-15
 **Assignee**: Pilot (legs), the session (plan, reviews)
 **Parent**: [TASK-549](TASK-549-legacy-repo-navigator-bootstrap.md) (legacy repo bootstrap) · **Sibling**: [TASK-581](TASK-581-bootstrap-unit-economics.md) (the cost measurement needs a bootstrap run with a true status)
@@ -50,6 +50,7 @@ A run that just started keeps its real status in each sweep of the daemon. A boo
 ### Phase 2: The start of the daemon
 - [ ] 2. The reconcile of a daemon start leaves a bootstrap run in progress alone (LEG B1) (needs 1)
 - [ ] 3. The end event of a bootstrap run follows the real state of its row (LEG A2) (needs 1)
+- [ ] 4. The self-upgrade waits for a bootstrap run in progress; the exemption of step 2 is removed (LEG B2) (needs 2)
 
 ### Waits for you
 - [ ] The rule of LEG B before its dispatch: the default is "bootstrap rows younger than the bootstrap time limit plus a margin". Say so if you want a different rule.
@@ -92,6 +93,7 @@ A run that just started keeps its real status in each sweep of the daemon. A boo
 | Age reference in the sweep | the last list entry; the maximum over the events and the row start | **maximum over the events and the row start** | One check for each row; no dependence on the list order. |
 | Home of the age helper | a function in the controller; an exported function of `memory`; a method on `Execution` | **method on `Execution`** | The autopilot and the executor import `memory` already; one rule for the age of a row. |
 | Rule of the reconcile | a young row rule for each row; an owner process id column; bootstrap rows under the time limit | **bootstrap rows under the time limit plus 2 minutes** | A dispatcher row of a dead daemon must be picked again at once (GH-4392); a column is a schema change; the bootstrap row is the only row that a different live process owns. |
+| Protection of a bootstrap run from a restart (12-16, replaces the row above) | keep the reconcile exemption and add an owner process id, a liveness test and a workspace guard; remove it and accept `stalled`; remove it and make the self-upgrade wait | **remove it; the self-upgrade waits for a young running bootstrap row** (founder, 12-15) | The exemption cannot tell the owner of a row and does not save the session on a run_as_user host. The self-upgrade is the restart that occurs with no action of the operator; a wait of 12 minutes at most removes it with about 35 lines and no link between two processes. |
 | End event of a bootstrap run | a new stage name; `completed` and `failed` | **`completed` and `failed`** | Both are terminal stages for the dashboard and for the heal code of today. |
 
 ---
@@ -259,6 +261,64 @@ A new field of the outcome of `Finish` that says whether the write landed (a cha
 - Navigator TASK-687 in this repo
 - #{{A1}} and its pull request 7106
 
+### LEG B2 — repo: qf-studio/pilot — title: fix(upgrade): the self-upgrade waits for a bootstrap run in progress, and the daemon start reconcile has no bootstrap exemption — a release does not restart the daemon under a live bootstrap session
+
+probe: present qf-studio/pilot func[[:space:]]isLiveBootstrapRow\(
+probe: present qf-studio/pilot type[[:space:]]liveWorkerTaskChecker[[:space:]]struct
+probe: present qf-studio/pilot func[[:space:]]runUpgradeRequest\(
+probe: absent  qf-studio/pilot type[[:space:]]bootstrapAwareTaskChecke[r][[:space:]]struct
+
+Depends on: #7120
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It needs #7120 merged first: that issue edits the same file of the upgrade code.
+
+Navigator TASK-687. #7107 made the reconcile of a daemon start (`reconcileOrphanedExecutions` in `internal/executor/dispatcher.go`) leave a running row alone when its task id starts with "bootstrap-" and it is younger than the bootstrap time limit plus a margin (`isLiveBootstrapRow`). A review showed that this rule is wrong, and the founder decided to remove it (12-15):
+
+- Two code paths make a row with this task id: the command `pilot navigator bootstrap` (a separate process) and the daemon itself for a project with the config value navigator.bootstrap set to auto (`maybeBootstrapNavigator` in `internal/executor/navigator_bootstrap.go`). Nothing on the row tells them apart. After a restart a row of the dead daemon stays running.
+- On a host with run_as_user, the clean-up of agent workspaces at a daemon start removes the workspace of a live bootstrap session. The row stays running and the session loses its work.
+- A row that the rule left alone is not checked again by that daemon.
+
+The real cause on a host that upgrades itself is the self-upgrade: it waits only for runs that the daemon knows in memory. The task checker of the upgrade (`runningOnlyTaskChecker` and `liveWorkerTaskChecker` in `cmd/pilot/upgrade.go`, chosen in `cmd/pilot/main.go`) does not see the row of a bootstrap command, because that row belongs to a different process. So a release restarts the daemon in the middle of a bootstrap session.
+
+## Scope
+
+1. `internal/executor/dispatcher.go`: remove `isLiveBootstrapRow`, the constant `bootstrapReconcileMargin`, the call in `reconcileOrphanedExecutions` and the sentences about it in the comment above that function. The function is again as before #7107. `internal/executor/dispatcher_test.go`: remove `TestReconcileOrphanedExecutions_LiveBootstrapRow`; add one row to the table of `TestDispatcher_ReconcileOrphanedExecutions`: a running row with the task id "bootstrap-2026-12-15" and a start of one minute ago is stalled.
+2. `internal/executor/navigator_bootstrap.go`: one exported helper `IsBootstrapTaskID(id string) bool` beside the code that builds the task id, and one exported function `NavigatorBootstrapTimeLimit() time.Duration` that returns `navigatorBootstrapTimeout`. The code that builds the id and the helper use one constant for the prefix.
+3. `cmd/pilot/upgrade.go`: a new type `bootstrapAwareTaskChecker` that wraps a task checker of the upgrade (the interface TaskChecker of the package upgrade). It has: the inner checker; a function that returns the running rows (the store method `GetActiveExecutions`); a clock function; a poll interval (5 seconds, a field so a test can set it).
+   - A row counts as a live bootstrap when its status is running, `executor.IsBootstrapTaskID` is true for its task id, and its age is 0 or more and less than `executor.NavigatorBootstrapTimeLimit()` plus 2 minutes. The age counts from the method StartReference of the row; `GetActiveExecutions` does not read started_at, so the value is created_at, which is correct for a bootstrap row. Give the margin a named constant.
+   - `GetRunningTaskIDs` returns the ids of the inner checker plus the task id of each live bootstrap row, with no id two times.
+   - `WaitForTasks` first calls the inner checker with the same context and time limit. When that returns no error, it polls until no live bootstrap row is left, or the context ends, or the time limit ends; for the last two cases it returns the same kind of error as the inner checkers return for a time limit.
+   - An error of the rows function counts as "no live bootstrap row" and writes one Warn line; the upgrade must not hang on a store error.
+4. `cmd/pilot/main.go`, the place that chooses `upgradeTaskChecker`: wrap the chosen checker with the new type when the store is not nil. All three choices are wrapped.
+5. Because a row older than the limit does not count, a row of a dead bootstrap process holds the upgrade for 12 minutes at most.
+6. `.agent/system/FEATURE-MATRIX.md`: in the row that describes the wait of the self-upgrade for active runs, one sentence: the upgrade also waits for a bootstrap run in progress, 12 minutes at most; a hand restart does not wait.
+7. Tests in `cmd/pilot/`, table-driven, named `TestBootstrapAwareTaskChecker`:
+   - ids: inner ids only; one live bootstrap row is added; a bootstrap row of 13 minutes is not added; a running row with a different task id is not added; a row with a start in the future is not added; the same id from both sources appears one time.
+   - wait: returns at once with no live row; returns when the row leaves the running status during the poll; returns the time limit error when the row stays; an error of the inner checker comes back with no poll; an error of the rows function ends the wait with no error.
+   - one test that builds the checker the way the start code does (a small function that the start code calls) and asserts that the result is the wrapper for each of the three choices.
+   `internal/executor/`: `TestIsBootstrapTaskID` (a real id, a different id, an empty text).
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/executor/ -run 'BootstrapAwareTaskChecker|IsBootstrapTaskID|ReconcileOrphanedExecutions|RunUpgradeRequest|UpgradeRequester'` passes; paste the output into the PR body.
+- [ ] Keep the bootstrap exemption in the reconcile -> the new row of TestDispatcher_ReconcileOrphanedExecutions fails
+- [ ] Return only the inner ids from GetRunningTaskIDs -> the row "one live bootstrap row is added" fails
+- [ ] Remove the age limit from the live test -> the row "a bootstrap row of 13 minutes" fails
+- [ ] Do not wrap the checker in the start code -> the test of the three choices fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A hand restart of the daemon during a bootstrap session: the operator chooses that moment. The clean-up of agent workspaces at a daemon start. An owner process id on a row. The orphan sweep of the autopilot. The end event of a bootstrap run. The hold of the upgrade for an operator pause and the function `runUpgradeRequest` (no change there).
+
+## Refs
+
+- Navigator TASK-687 in this repo
+- #7107 and its pull request 7115 (the change that this issue removes); #7120
+
 ---
 
 ## Refs
@@ -276,3 +336,4 @@ A new field of the outcome of `Finish` that says whether the write landed (a cha
 - A1 → https://github.com/qf-studio/pilot/issues/7103
 - B1 → https://github.com/qf-studio/pilot/issues/7107
 - A2 → https://github.com/qf-studio/pilot/issues/7108
+- B2 → https://github.com/qf-studio/pilot/issues/7121
