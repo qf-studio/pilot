@@ -1,6 +1,6 @@
 # TASK-691: The pre-PR review reads the repository on a host with run_as_user — the review checkout works for the agent user, and a review of the diff only says so
 
-**Status**: 🚀 **R1 DISPATCHED 12-16 21:21Z → [pilot#7157](https://github.com/qf-studio/pilot/issues/7157) (`pilot` + `no-decompose`): the review checkout works with run_as_user, and a review of the diff only says so. Nothing is held.** Before: 🚧 **12-16 21:25Z: planned with the founder's word of 12-16 ("yes, plan the ticket"). One ticket is ready for dispatch.**
+**Status**: 🚀 **R1 DISPATCHED 12-16 21:21Z → [pilot#7157](https://github.com/qf-studio/pilot/issues/7157) (`pilot` + `no-decompose`): the review checkout works with run_as_user, and a review of the diff only says so. Nothing is held.** Before: 🚧 **12-16 21:20Z: planned with the founder's word of 12-16 ("yes, plan the ticket"). One ticket is ready for dispatch.**
 **Created**: 2026-12-16
 **Assignee**: Pilot
 
