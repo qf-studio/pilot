@@ -112,7 +112,7 @@ exit 1
 	return out
 }
 
-// mutation pin: stageAndAmendCommit without the reset of the settings file after the stage -> this test fails
+// mutation pin: stageAndAmendCommit without the call of unstageHookSettings -> the "file tracked" cases of this test fail, and TestLintAmendLeavesOutStagedHookSettings in lint_amend_test.go fails
 //
 // TestLintAmendNeverCommitsTheHookSettings (GH-6668, GH-6676): through
 // executeWithOptions with hooks on and the pre-push lint on, a lint program
@@ -390,8 +390,9 @@ func TestLintAmendLeavesOutChangedHookSettings(t *testing.T) {
 		t.Errorf("staged leftover after the amend: %q", staged)
 	}
 
-	// The file is back: the settings file is still an excluded path of the
-	// commit step (GH-7136), so the amend stages nothing and HEAD stays.
+	// The file is back: the untracked settings file is a new path of an
+	// excluded folder (GH-7136, GH-7147), so the amend takes it out of the
+	// index, the index is HEAD and HEAD stays.
 	logs.Reset()
 	g.hookSettingsLeftChanged = func() bool { return false }
 	before := wsGit(t, ws, "rev-parse", "HEAD")

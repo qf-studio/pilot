@@ -220,40 +220,79 @@ func lintNotFoundLine(out string) bool {
 // hook entries for a session, relative to the workspace.
 const hookSettingsRelPath = ".claude/settings.json"
 
-// stageAndAmendCommit stages the paths of the commit step (stageablePaths) and
-// amends the last commit. With no stageable path (the lint fix changed only
-// excluded paths) it stages nothing and leaves the commit as it is. While the
-// settings file still holds the entries of the daemon (hookSettingsLeftChanged)
-// the file is taken out of the index again after the stage
-// (unstageHookSettings, GH-6676).
+// stageAndAmendCommit stages each change of the workspace (git add -A) and
+// amends the last commit. After the stage it takes the new files of the
+// excluded folders out of the index again (unstageNewExcludedPaths) and, while
+// the settings file still holds the entries of the daemon
+// (hookSettingsLeftChanged), the settings file (unstageHookSettings, GH-6676).
+// When the index is then equal to HEAD (the lint fix changed only new excluded
+// files) it leaves the commit as it is.
 //
-// Decision: the rule of Commit, not git add -A (GH-7136): git add -A put each
-// untracked file of the workspace, the excluded folders too, into the commit
-// of the pull request.
+// Decision: git add -A and a reset of the new excluded paths, not the path
+// list of Commit (GH-7136, GH-7147): git add -A alone put each untracked file
+// of the workspace, the excluded folders too, into the commit of the pull
+// request; the path list failed the amend on a deletion that was only in the
+// index and on a rename whose old path has a space as its third character,
+// and it left out a lint fix in a tracked file of an excluded folder.
 func (g *GitOperations) stageAndAmendCommit(ctx context.Context, message string) error {
-	stage, err := g.stageablePaths(ctx)
-	if err != nil {
-		return err
-	}
-	if len(stage) == 0 {
-		return nil
-	}
-
-	// -- disambiguates paths from flags.
-	stageCmd := g.gitCmd(ctx, append([]string{"add", "--"}, stage...)...)
+	stageCmd := g.gitCmd(ctx, "add", "-A")
 	if output, err := stageCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to stage changes: %w: %s", err, output)
+	}
+	if err := g.unstageNewExcludedPaths(ctx); err != nil {
+		return err
 	}
 	if err := g.unstageHookSettings(ctx); err != nil {
 		return err
 	}
 
-	// Amend commit
-	amendCmd := g.gitCmd(ctx, "commit", "--amend", "--no-edit")
-	if _, err := amendCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to amend commit: %w", err)
+	// Exit 0: the index is HEAD, nothing to amend; exit 1: it differs.
+	diffCmd := g.gitCmd(ctx, "diff", "--cached", "--quiet")
+	output, err := diffCmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		return fmt.Errorf("failed to compare the index with HEAD: %w: %s", err, output)
 	}
 
+	// Amend commit
+	amendCmd := g.gitCmd(ctx, "commit", "--amend", "--no-edit")
+	if output, err := amendCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to amend commit: %w: %s", err, output)
+	}
+
+	return nil
+}
+
+// unstageNewExcludedPaths takes the paths that the index adds against HEAD
+// and for which isExcluded is true out of the index again; the files stay on
+// the disk. A path that HEAD tracks is never in the list, so a change or a
+// deletion of a tracked file of an excluded folder stays staged.
+//
+// Decision: the paths go to git reset on standard input
+// (--pathspec-from-file), not as arguments: an untracked excluded folder can
+// hold more files than one command line takes.
+func (g *GitOperations) unstageNewExcludedPaths(ctx context.Context) error {
+	out, err := g.gitOutput(ctx, "diff", "--cached", "--name-only", "--diff-filter=A", "--no-renames", "-z")
+	if err != nil {
+		return fmt.Errorf("failed to list the new paths of the index: %w", err)
+	}
+	var unstage []string
+	for _, path := range strings.Split(out, "\x00") {
+		if path != "" && isExcluded(path) {
+			unstage = append(unstage, path)
+		}
+	}
+	if len(unstage) == 0 {
+		return nil
+	}
+	resetCmd := g.gitCmd(ctx, "--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul")
+	resetCmd.Stdin = strings.NewReader(strings.Join(unstage, "\x00") + "\x00")
+	if output, err := resetCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to take the new excluded paths out of the index: %w: %s", err, output)
+	}
 	return nil
 }
 
