@@ -4715,12 +4715,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 				},
 				// GH-7111: the wait for the runs can last hours; an operator
 				// pause set in that time holds the install and the restart.
-				BeforeInstall: func() error {
-					if upgradeHeldByOperatorPause(admissionOwners.Owners()) {
-						return upgrade.ErrUpgradeHeld
-					}
-					return nil
-				},
+				BeforeInstall: upgradeBeforeInstall(admissionOwners.Owners),
 				OnMaxWait: func(waited time.Duration, blockedBy []string) {
 					reportUpgradeMaxWait(alertsEngine, version, info.Latest, waited, blockedBy)
 				},
