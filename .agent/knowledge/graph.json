@@ -4114,7 +4114,9 @@
           "https://github.com/qf-studio/pilot/issues/7135",
           "https://github.com/qf-studio/pilot/issues/7136",
           "https://github.com/qf-studio/pilot/issues/7137",
-          "https://github.com/qf-studio/pilot/issues/7138"
+          "https://github.com/qf-studio/pilot/issues/7138",
+          "https://github.com/qf-studio/pilot/issues/7142",
+          "https://github.com/qf-studio/pilot/issues/7143"
         ]
       }
     },
@@ -10757,6 +10759,68 @@
         ],
         "created": "2026-12-16",
         "last_validated": "2026-12-16"
+      },
+      "task-main-commit-is-the-agents-own-commit": {
+        "type": "pitfall",
+        "summary": "GitOperations.Commit (the selective add with defaultExcludeDirs) has only two callers, git_freshness.go and review_hygiene.go. The agent session makes the main commit of a task with its own git commands, and the hand-over packs its commits with no path filter. A claim 'the commit path keeps X out' is false until each writer is checked; a guard for every writer sits at the git level of the workspace (info/exclude), not in one Go function.",
+        "path": "memories/pitfalls/task-main-commit-is-the-agents-own-commit.md",
+        "confidence": 0.9,
+        "concepts": [
+          "git",
+          "workflow",
+          "context"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "count-source-must-see-every-execute-caller": {
+        "type": "pitfall",
+        "summary": "The ticket for runs_in_progress (GH-7137) named the drain checker of the self-upgrade as the source and said 'count each id one time'. Both were wrong: a chat or Telegram task on a daemon with no dashboard is in no dispatcher worker, and a task id is not unique across projects. The repair (GH-7142) counts the rows with the status running in the store. For a hold, a number that is too low is the dangerous direction.",
+        "path": "memories/pitfalls/count-source-must-see-every-execute-caller.md",
+        "confidence": 0.9,
+        "concepts": [
+          "api",
+          "workflow",
+          "testing"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace": {
+        "type": "pitfall",
+        "summary": "With run_as_user, createAgentWorkspace makes a bundle of the base commit and fetches it into a new repository. For a project clone made with git clone --depth 1 the fetch fails: 'did not send all necessary objects'. git fetch --update-shallow and --depth from a bundle fail too; the base commit id in the shallow file of the workspace before the fetch makes it pass (scratch test, git 2.52). A ticket run fails the same way as the bootstrap command, and the bootstrap cost script under scripts/bench clones shallow.",
+        "path": "memories/pitfalls/bundle-of-a-shallow-clone-cannot-feed-a-full-workspace.md",
+        "confidence": 0.9,
+        "concepts": [
+          "git",
+          "deployment"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "two-run-test-without-worktrees-collides-on-index-lock-on-macos": {
+        "type": "pitfall",
+        "summary": "TestProcessQueue_TwoSlots_FreeRowBehindAConflictStarts failed 5 of 5 times on the laptop and blocked the pre-push gate of the tag v2.344.0, also on the code of v2.343.1; CI on Linux was green. Its helpers built the runner with UseWorktree false and a run limit of two, so two runs created a branch in one clone at the same moment. Repair GH-7131: the helpers use worktree isolation. The same collision is a known limit of production with use_worktree false and a run limit above one (founder 12-16: no ticket).",
+        "path": "memories/pitfalls/two-run-test-without-worktrees-collides-on-index-lock-on-macos.md",
+        "confidence": 0.9,
+        "concepts": [
+          "testing",
+          "git"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "record-times-from-the-clock-and-probes-from-a-fresh-checkout": {
+        "type": "learning",
+        "summary": "Three process faults of 12-16. (1) Time stamps written from memory were up to 30 minutes in the future (15:50Z at 15:20Z); read date -u or the GitHub time of the issue before each status line. (2) The dispatch script for task legs reads the probes from the checkout; a records worktree behind main gives a wrong present or absent, so run git merge --ff-only origin/main in the worktree first. (3) An automatic merge of a records pull request takes the head at the moment of the merge, so a commit pushed later needs a new branch from main.",
+        "path": "memories/learnings/record-times-from-the-clock-and-probes-from-a-fresh-checkout.md",
+        "confidence": 0.9,
+        "concepts": [
+          "workflow",
+          "context"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
       }
     }
   },
@@ -16165,6 +16229,66 @@
       "from": "TASK-690",
       "to": "workflow",
       "type": "implements"
+    },
+    {
+      "from": "task-main-commit-is-the-agents-own-commit",
+      "to": "git",
+      "type": "relates_to"
+    },
+    {
+      "from": "task-main-commit-is-the-agents-own-commit",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "task-main-commit-is-the-agents-own-commit",
+      "to": "context",
+      "type": "relates_to"
+    },
+    {
+      "from": "count-source-must-see-every-execute-caller",
+      "to": "api",
+      "type": "relates_to"
+    },
+    {
+      "from": "count-source-must-see-every-execute-caller",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "count-source-must-see-every-execute-caller",
+      "to": "testing",
+      "type": "relates_to"
+    },
+    {
+      "from": "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
+      "to": "git",
+      "type": "relates_to"
+    },
+    {
+      "from": "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
+      "to": "deployment",
+      "type": "relates_to"
+    },
+    {
+      "from": "two-run-test-without-worktrees-collides-on-index-lock-on-macos",
+      "to": "testing",
+      "type": "relates_to"
+    },
+    {
+      "from": "two-run-test-without-worktrees-collides-on-index-lock-on-macos",
+      "to": "git",
+      "type": "relates_to"
+    },
+    {
+      "from": "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
+      "to": "context",
+      "type": "relates_to"
     }
   ],
   "concept_index": {
@@ -16381,7 +16505,8 @@
       "TASK-686",
       "TASK-687",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "count-source-must-see-every-execute-caller"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16856,7 +16981,9 @@
       "TASK-686",
       "TASK-687",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "task-main-commit-is-the-agents-own-commit",
+      "record-times-from-the-clock-and-probes-from-a-fresh-checkout"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17215,7 +17342,8 @@
       "TASK-686",
       "TASK-687",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17511,7 +17639,10 @@
       "mem-308",
       "mem-314",
       "mem-324",
-      "mem-325"
+      "mem-325",
+      "task-main-commit-is-the-agents-own-commit",
+      "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
+      "two-run-test-without-worktrees-collides-on-index-lock-on-macos"
     ],
     "git-operations": [
       "mem-011",
@@ -18420,7 +18551,9 @@
       "TASK-686",
       "TASK-687",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "count-source-must-see-every-execute-caller",
+      "two-run-test-without-worktrees-collides-on-index-lock-on-macos"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18594,7 +18727,10 @@
       "TASK-683",
       "TASK-686",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "task-main-commit-is-the-agents-own-commit",
+      "count-source-must-see-every-execute-caller",
+      "record-times-from-the-clock-and-probes-from-a-fresh-checkout"
     ],
     "workflow-discipline": [
       "TASK-359",
