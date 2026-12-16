@@ -88,6 +88,9 @@ func TestAgentToolEnvDropsModelNames(t *testing.T) {
 	if err := os.Chmod(filepath.Join(ws, ".git", "hooks", "pre-commit"), 0o755); err != nil { //nolint:gosec // a hook must be executable
 		t.Fatal(err)
 	}
+	// The edit of the lint fix: with no stageable path the amend does not run
+	// (GH-7136), and the hook with it.
+	writeTestFile(t, filepath.Join(ws, "a.go"), "package lint\n")
 	if res := NewGitOperations(ws).autoFixLint(ctx, "main"); !res.FixedAll || !res.Clean {
 		t.Fatalf("autoFixLint = %+v, want the fix applied and amended", res)
 	}

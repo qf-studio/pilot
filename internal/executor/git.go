@@ -654,26 +654,9 @@ func (g *GitOperations) SwitchBranch(ctx context.Context, branchName string) err
 // or defaultExcludeGlobs are never auto-staged. Returns ErrNoStageableChanges
 // (wrapped) when all dirty paths are excluded.
 func (g *GitOperations) Commit(ctx context.Context, message string) (string, error) {
-	// Enumerate dirty paths via NUL-delimited porcelain output.
-	statusCmd := g.gitCmd(ctx, "status", "--porcelain", "-z")
-	statusOut, err := statusCmd.Output()
+	stage, skipped, err := g.statusPaths(ctx)
 	if err != nil {
-		return "", fmt.Errorf("failed to enumerate dirty paths: %w", err)
-	}
-
-	var stage []string
-	var skipped []string
-	// -z output: NUL-terminated entries, each "XY path" (3-char prefix + path).
-	for _, entry := range strings.Split(strings.TrimRight(string(statusOut), "\x00"), "\x00") {
-		if len(entry) < 4 {
-			continue
-		}
-		path := entry[3:]
-		if isExcluded(path) {
-			skipped = append(skipped, path)
-			continue
-		}
-		stage = append(stage, path)
+		return "", err
 	}
 
 	if len(stage) == 0 {
@@ -706,6 +689,40 @@ func (g *GitOperations) Commit(ctx context.Context, message string) (string, err
 	}
 
 	return strings.TrimSpace(string(output)), nil
+}
+
+// stageablePaths lists the dirty paths (staged, unstaged, untracked, deleted)
+// that the commit step stages: each path of `git status --porcelain -z` for
+// which isExcluded is false. Commit and the lint amend (stageAndAmendCommit)
+// stage this list and no other path.
+func (g *GitOperations) stageablePaths(ctx context.Context) ([]string, error) {
+	stage, _, err := g.statusPaths(ctx)
+	return stage, err
+}
+
+// statusPaths splits the dirty paths of `git status --porcelain -z` into the
+// paths to stage and the excluded paths (isExcluded).
+func (g *GitOperations) statusPaths(ctx context.Context) (stage, skipped []string, err error) {
+	out, err := g.gitOutput(ctx, "status", "--porcelain", "-z")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to enumerate dirty paths: %w", err)
+	}
+	// -z output: NUL-terminated entries, each "XY path" (3-char prefix + path).
+	for _, entry := range strings.Split(strings.TrimRight(out, "\x00"), "\x00") {
+		// GH-7136: a rename or copy is two entries, "XY new" and then the old
+		// path with no XY prefix; a cut of three characters from the old path
+		// gave git add a wrong path.
+		if len(entry) < 4 || entry[2] != ' ' {
+			continue
+		}
+		path := entry[3:]
+		if isExcluded(path) {
+			skipped = append(skipped, path)
+			continue
+		}
+		stage = append(stage, path)
+	}
+	return stage, skipped, nil
 }
 
 // memoryDocsRelDir and graphJSONRelPath are the Navigator knowledge-graph

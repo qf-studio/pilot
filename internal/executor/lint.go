@@ -220,15 +220,29 @@ func lintNotFoundLine(out string) bool {
 // hook entries for a session, relative to the workspace.
 const hookSettingsRelPath = ".claude/settings.json"
 
-// stageAndAmendCommit stages all changes and amends the last commit. While the
+// stageAndAmendCommit stages the paths of the commit step (stageablePaths) and
+// amends the last commit. With no stageable path (the lint fix changed only
+// excluded paths) it stages nothing and leaves the commit as it is. While the
 // settings file still holds the entries of the daemon (hookSettingsLeftChanged)
 // the file is taken out of the index again after the stage
 // (unstageHookSettings, GH-6676).
+//
+// Decision: the rule of Commit, not git add -A (GH-7136): git add -A put each
+// untracked file of the workspace, the excluded folders too, into the commit
+// of the pull request.
 func (g *GitOperations) stageAndAmendCommit(ctx context.Context, message string) error {
-	// Stage all changes
-	stageCmd := g.gitCmd(ctx, "add", "-A")
-	if _, err := stageCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to stage changes: %w", err)
+	stage, err := g.stageablePaths(ctx)
+	if err != nil {
+		return err
+	}
+	if len(stage) == 0 {
+		return nil
+	}
+
+	// -- disambiguates paths from flags.
+	stageCmd := g.gitCmd(ctx, append([]string{"add", "--"}, stage...)...)
+	if output, err := stageCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to stage changes: %w: %s", err, output)
 	}
 	if err := g.unstageHookSettings(ctx); err != nil {
 		return err
