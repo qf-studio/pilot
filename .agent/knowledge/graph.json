@@ -4101,6 +4101,21 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7131"
         ]
+      },
+      "TASK-690": {
+        "path": ".agent/tasks/TASK-690-hosted-documents-engine-gates.md",
+        "title": "Hosted documents, engine gates \u2014 the Navigator files stay out of a customer pull request, the status answer counts the runs in progress, and the bootstrap works on a shallow clone",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "workflow"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7135",
+          "https://github.com/qf-studio/pilot/issues/7136",
+          "https://github.com/qf-studio/pilot/issues/7137",
+          "https://github.com/qf-studio/pilot/issues/7138"
+        ]
       }
     },
     "memories": {
@@ -16105,6 +16120,51 @@
       "from": "TASK-689",
       "to": "workflow",
       "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "markers",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-690",
+      "to": "workflow",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16320,7 +16380,8 @@
       "TASK-685",
       "TASK-686",
       "TASK-687",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -16794,7 +16855,8 @@
       "TASK-685",
       "TASK-686",
       "TASK-687",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17152,7 +17214,8 @@
       "TASK-685",
       "TASK-686",
       "TASK-687",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17715,7 +17778,8 @@
       "TASK-682",
       "TASK-683",
       "TASK-687",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "labels": [
       "mem-100",
@@ -17795,7 +17859,8 @@
       "TASK-661",
       "TASK-666",
       "TASK-668",
-      "TASK-672"
+      "TASK-672",
+      "TASK-690"
     ],
     "memory": [
       "TASK-358",
@@ -18354,7 +18419,8 @@
       "TASK-685",
       "TASK-686",
       "TASK-687",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18527,7 +18593,8 @@
       "TASK-680",
       "TASK-683",
       "TASK-686",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -18637,7 +18704,8 @@
       "TASK-678",
       "TASK-683",
       "TASK-685",
-      "TASK-688"
+      "TASK-688",
+      "TASK-690"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19161,10 +19229,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-16T13:29:20.498820+00:00",
+  "last_updated": "2026-12-16T15:19:13.970243+00:00",
   "stats": {
-    "total_nodes": 906,
-    "total_edges": 1072,
+    "total_nodes": 907,
+    "total_edges": 1079,
     "memory_count": 494
   },
   "metadata": {
