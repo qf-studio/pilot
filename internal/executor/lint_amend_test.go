@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -163,6 +164,119 @@ func TestLintAmendStagesEachChange(t *testing.T) {
 				}
 				if st := amendStatus(t, ws, rel); st != "?? "+rel {
 					t.Errorf("status of %s = %q, want an untracked file", rel, st)
+				}
+			}
+		})
+	}
+}
+
+// mutation pin: --no-renames back in unstageNewExcludedPaths -> this test fails
+// mutation pin: no rename option in unstageNewExcludedPaths -> the cases with diff.renames=false fail
+//
+// TestLintAmendKeepsBothSidesOfAMove covers GH-7155: a move of a tracked file
+// inside an excluded folder, or from outside into one, enters the amended
+// commit on both sides — HEAD has the new path and not the old one — with git
+// mv or a plain rename in the working tree, and with diff.renames=false in the
+// config of the repository. A new file of an excluded folder with no rename
+// source, untracked or staged with git add -f, stays out of HEAD and on the
+// disk (GH-7147).
+func TestLintAmendKeepsBothSidesOfAMove(t *testing.T) {
+	const (
+		fixedGo = "package main\n\nfunc main() {}\n"
+		doc     = "# TASK-1\n\nThe task document of the Navigator folder.\n"
+		oldDoc  = ".agent/tasks/TASK-1.md"
+		newDoc  = ".agent/tasks/archive/TASK-1.md"
+		outside = "docs/notes.md"
+		inside  = ".agent/notes/notes.md"
+	)
+	gitMove := func(from, to string) func(t *testing.T, ws string) {
+		return func(t *testing.T, ws string) {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(ws, to)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			wsGit(t, ws, "mv", from, to)
+		}
+	}
+	plainMove := func(from, to string) func(t *testing.T, ws string) {
+		return func(t *testing.T, ws string) {
+			content := readTestFile(t, filepath.Join(ws, from))
+			if err := os.Remove(filepath.Join(ws, from)); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(ws, to), content)
+		}
+	}
+
+	tests := []struct {
+		name       string
+		noRenames  bool
+		tracked    string
+		move       func(t *testing.T, ws string)
+		movedTo    string
+		newFiles   []string
+		forceAdded bool
+	}{
+		{name: "git mv inside the Navigator folder", tracked: oldDoc, move: gitMove(oldDoc, newDoc), movedTo: newDoc},
+		{name: "a plain rename inside the Navigator folder", tracked: oldDoc, move: plainMove(oldDoc, newDoc), movedTo: newDoc},
+		{name: "git mv from outside into the Navigator folder", tracked: outside, move: gitMove(outside, inside), movedTo: inside},
+		{name: "git mv with diff.renames=false", noRenames: true, tracked: oldDoc, move: gitMove(oldDoc, newDoc), movedTo: newDoc},
+		{name: "a plain rename with diff.renames=false", noRenames: true, tracked: oldDoc, move: plainMove(oldDoc, newDoc), movedTo: newDoc},
+		{
+			name: "a move next to an untracked Navigator file", tracked: oldDoc,
+			move: gitMove(oldDoc, newDoc), movedTo: newDoc,
+			newFiles: []string{".agent/tasks/TASK-2.md"},
+		},
+		{
+			name: "a move next to a Navigator file staged with git add -f", noRenames: true, tracked: oldDoc,
+			move: gitMove(oldDoc, newDoc), movedTo: newDoc,
+			newFiles: []string{".agent/forced.md"}, forceAdded: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ws := lintWorkspace(t)
+			if tt.noRenames {
+				wsGit(t, ws, "config", "diff.renames", "false")
+			}
+			writeTestFile(t, filepath.Join(ws, "main.go"), "package main\n")
+			writeTestFile(t, filepath.Join(ws, tt.tracked), doc)
+			wsGit(t, ws, "add", "-f", "main.go", tt.tracked)
+			wsGit(t, ws, "commit", "-q", "-m", "feat: main")
+
+			tt.move(t, ws)
+			for i, rel := range tt.newFiles {
+				writeTestFile(t, filepath.Join(ws, rel), fmt.Sprintf("new file %d\n", i))
+				if tt.forceAdded {
+					wsGit(t, ws, "add", "-f", rel)
+				}
+			}
+			writeTestFile(t, filepath.Join(ws, "main.go"), fixedGo)
+
+			if err := NewGitOperations(ws).stageAndAmendCommit(context.Background(), "unused"); err != nil {
+				t.Fatalf("stageAndAmendCommit: %v", err)
+			}
+
+			files := amendTreeFiles(t, ws)
+			for _, rel := range []string{"main.go", tt.movedTo} {
+				if !slices.Contains(files, rel) {
+					t.Errorf("files of HEAD = %q, want %s", files, rel)
+				}
+				if st := amendStatus(t, ws, rel); st != "" {
+					t.Errorf("%s differs from HEAD after the amend: %q", rel, st)
+				}
+			}
+			if slices.Contains(files, tt.tracked) {
+				t.Errorf("files of HEAD = %q, still hold the old path %s", files, tt.tracked)
+			}
+			if got := wsGit(t, ws, "show", "HEAD:"+tt.movedTo); got+"\n" != doc {
+				t.Errorf("%s in HEAD = %q, want %q", tt.movedTo, got, doc)
+			}
+			for _, rel := range tt.newFiles {
+				if slices.Contains(files, rel) {
+					t.Errorf("files of HEAD = %q, hold %s", files, rel)
+				}
+				if st := amendStatus(t, ws, rel); st != "?? "+rel {
+					t.Errorf("status of %s = %q, want an untracked file on the disk", rel, st)
 				}
 			}
 		})
