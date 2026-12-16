@@ -143,7 +143,7 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 
 	// GH-6050: the scaffold needs no model, so it exists even when the key
 	// below fails closed. A scaffold error still returns before any spawn.
-	if err := ensureNavigatorScaffold(r, projectPath); err != nil {
+	if err := ensureNavigatorScaffold(ctx, r, projectPath); err != nil {
 		return nil, err
 	}
 	// GH-7096: the report compares the project before and after the run.
@@ -373,18 +373,19 @@ func (r *Runner) beginBootstrapExecution(lifecycle *ExecutionLifecycle, task *Ta
 }
 
 // ensureNavigatorScaffold creates the Navigator directory when missing so the
-// README sections the session fills exist.
-func ensureNavigatorScaffold(r *Runner, projectPath string) error {
+// README sections the session fills exist. TASK-690: a project that does not
+// track the directory gets it in the info/exclude file of its git directory.
+func ensureNavigatorScaffold(ctx context.Context, r *Runner, projectPath string) error {
 	initializer, err := NewNavigatorInitializer(r.log)
 	if err != nil {
 		return fmt.Errorf("navigator bootstrap: %w", err)
 	}
-	if initializer.IsInitialized(projectPath) {
-		return nil
+	if !initializer.IsInitialized(projectPath) {
+		if err := initializer.Initialize(projectPath); err != nil {
+			return fmt.Errorf("navigator bootstrap: scaffold: %w", err)
+		}
 	}
-	if err := initializer.Initialize(projectPath); err != nil {
-		return fmt.Errorf("navigator bootstrap: scaffold: %w", err)
-	}
+	excludeNavigatorFromGit(ctx, r.log, projectPath)
 	return nil
 }
 

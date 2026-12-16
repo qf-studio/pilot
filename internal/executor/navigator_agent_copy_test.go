@@ -157,14 +157,22 @@ func TestNavigatorCopyIn_RunAsUser(t *testing.T) {
 				}
 			}
 
-			calls := f.calls(t)
-			if len(calls) != tc.wantSudo {
-				t.Fatalf("sudo ran %d times (%q), want %d", len(calls), calls, tc.wantSudo)
-			}
-			for _, c := range calls {
-				if !strings.HasSuffix(c, "-- tar -C "+f.ws+" -x -f -") {
-					t.Errorf("sudo call %q, want tar into the workspace", c)
+			// TASK-690: after the copy the git exclude of the Navigator folder
+			// runs as the agent user too (ensureNavigatorGitExclude); the
+			// fixture workspace is no repository, so it stops at its first git
+			// command.
+			var tarCalls []string
+			for _, c := range f.calls(t) {
+				switch {
+				case strings.HasSuffix(c, "-- tar -C "+f.ws+" -x -f -"):
+					tarCalls = append(tarCalls, c)
+				case strings.Contains(c, " -- git "):
+				default:
+					t.Errorf("sudo call %q, want tar into the workspace or git of the exclude", c)
 				}
+			}
+			if len(tarCalls) != tc.wantSudo {
+				t.Fatalf("tar ran %d times (%q), want %d", len(tarCalls), tarCalls, tc.wantSudo)
 			}
 		})
 	}
