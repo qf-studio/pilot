@@ -1781,9 +1781,9 @@ Examples:
 				p.Gateway().SetAdmissionControlSource(gwDispatcher) // GH-7053
 				p.Gateway().SetBillingOverrideSource(gwDispatcher)  // GH-6052
 			}
-			// GH-7137: runs_in_progress on /api/v1/status. GH-7142: the running
-			// rows of the store and the workers of the dispatcher, no monitor.
-			p.Gateway().SetRunsInProgressSource(newRunsInProgressAdapter(gwStore, gwDispatcher))
+			// GH-7137: runs_in_progress on /api/v1/status. GH-7148: the runs in
+			// flight of this process and the workers of the dispatcher.
+			p.Gateway().SetRunsInProgressSource(newRunsInProgressAdapter(gwDispatcher))
 			// GH-7092: the sources of /api/v1/status are set; the answer
 			// drops "starting": true. Called with a nil dispatcher too, so the
 			// mark never stays false.
@@ -3902,10 +3902,10 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		gwServer.SetBillingOverrideSource(dispatcher)  // GH-6052
 	}
 	// GH-7137: runs_in_progress on /api/v1/status, set before MarkReady.
-	// GH-7142: the running rows of the store and the workers of the
+	// GH-7148: the runs in flight of this process and the workers of the
 	// dispatcher; the drain checker of the self-upgrade stays separate.
 	if gwServer != nil {
-		gwServer.SetRunsInProgressSource(newRunsInProgressAdapter(store, dispatcher))
+		gwServer.SetRunsInProgressSource(newRunsInProgressAdapter(dispatcher))
 	}
 	// GH-7092: the admission and billing sources are the last sources of
 	// /api/v1/status; from here the answer says "starting": false. Called with

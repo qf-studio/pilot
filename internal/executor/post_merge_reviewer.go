@@ -455,6 +455,11 @@ const postMergeMemoriesHeader = "## Known pitfalls from project memory (review c
 // error; output that breaks the contract returns a review with verdict
 // PostMergeUnknown and a nil error, which callers must not post.
 func (r *PostMergeReviewer) Review(ctx context.Context, in PostMergeReviewInput) (*PostMergeReview, error) {
+	// GH-7148: a review of a merged pull request is a run of its own. The
+	// pre-PR review (PreMerge) runs inside Runner.Execute, which counts it.
+	if !in.PreMerge {
+		defer beginRunInFlight()()
+	}
 	if strings.TrimSpace(in.Diff) == "" {
 		return nil, fmt.Errorf("empty diff")
 	}

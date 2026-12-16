@@ -2553,6 +2553,9 @@ func (r *Runner) EmitProgress(taskID, phase string, progress int, message string
 // split into subtasks that run sequentially (GH-218). Only the final subtask
 // creates a PR, accumulating all changes from previous subtasks.
 func (r *Runner) Execute(ctx context.Context, task *Task) (*ExecutionResult, error) {
+	// GH-7148: one run for the ticket with its nested sessions; not counted
+	// again in executeWithOptions or the bootstrap.
+	defer beginRunInFlight()()
 	ctx, release, err := r.prepareBilling(ctx, task)
 	if err != nil {
 		return nil, err
