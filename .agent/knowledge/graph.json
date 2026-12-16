@@ -4084,7 +4084,8 @@
           "https://github.com/qf-studio/pilot/issues/7105",
           "https://github.com/qf-studio/pilot/issues/7111",
           "https://github.com/qf-studio/pilot/issues/7112",
-          "https://github.com/qf-studio/pilot/issues/7120"
+          "https://github.com/qf-studio/pilot/issues/7120",
+          "https://github.com/qf-studio/pilot/issues/7125"
         ]
       }
     },
@@ -10686,6 +10687,33 @@
         ],
         "created": "2026-12-02",
         "last_validated": "2026-12-02"
+      },
+      "verification-and-ticket-facts-go-through-navigator-research": {
+        "type": "learning",
+        "summary": "Founder correction (two times, 12-15 and 12-16): verify review findings and collect the code names for a ticket with the navigator-research agent, not with hand greps; keep by hand only state reads and the dispatch script; label a finding 'not verified' until that pass is back.",
+        "path": "memories/learnings/verification-and-ticket-facts-go-through-navigator-research.md",
+        "confidence": 0.9,
+        "concepts": [
+          "workflow-discipline",
+          "workflow",
+          "context"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "ticket-rule-must-name-every-writer-and-every-entry-point": {
+        "type": "pitfall",
+        "summary": "Most 'important' review faults of 12-15/12-16 came from the ticket text: a rule keyed on a task id prefix that a second code path also writes, a hold that did not cover the upgrade call, a status text for owners a resume cannot end, a claim flag set by one of four request sources. Before a ticket states a rule, ask research who else writes the data and which entry points reach the behaviour; one acceptance line for each.",
+        "path": "memories/pitfalls/ticket-rule-must-name-every-writer-and-every-entry-point.md",
+        "confidence": 0.9,
+        "concepts": [
+          "workflow-discipline",
+          "workflow",
+          "self-upgrade",
+          "testing"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
       }
     }
   },
@@ -15974,6 +16002,41 @@
       "from": "TASK-688",
       "to": "api",
       "type": "implements"
+    },
+    {
+      "from": "verification-and-ticket-facts-go-through-navigator-research",
+      "to": "workflow-discipline",
+      "type": "relates_to"
+    },
+    {
+      "from": "verification-and-ticket-facts-go-through-navigator-research",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "verification-and-ticket-facts-go-through-navigator-research",
+      "to": "context",
+      "type": "relates_to"
+    },
+    {
+      "from": "ticket-rule-must-name-every-writer-and-every-entry-point",
+      "to": "workflow-discipline",
+      "type": "relates_to"
+    },
+    {
+      "from": "ticket-rule-must-name-every-writer-and-every-entry-point",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "ticket-rule-must-name-every-writer-and-every-entry-point",
+      "to": "self-upgrade",
+      "type": "relates_to"
+    },
+    {
+      "from": "ticket-rule-must-name-every-writer-and-every-entry-point",
+      "to": "testing",
+      "type": "relates_to"
     }
   ],
   "concept_index": {
@@ -19032,9 +19095,9 @@
   },
   "last_updated": "2026-12-15T19:42:33.364935+00:00",
   "stats": {
-    "total_nodes": 902,
-    "total_edges": 1057,
-    "memory_count": 491
+    "total_nodes": 904,
+    "total_edges": 1064,
+    "memory_count": 493
   },
   "metadata": {
     "last_updated": null
