@@ -49,7 +49,7 @@ The tests that start two runs of one project use the production default: each ru
 ## Route
 
 ### Phase 1: The tests use the production default
-- [ ] 1. The two helpers of the two-run tests build the runner with worktree isolation, and one assertion proves that the clone stays on `main`.
+- [ ] 1. The two helpers of the two-run tests build the runner with worktree isolation, and one assertion proves that the clone stays on `main`. (#7131)
 - [ ] 2. Run the two-run tests 20 times on the laptop at the review of the pull request. (operator, needs 1)
 
 ### Waits for you
