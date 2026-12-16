@@ -3642,9 +3642,9 @@
         ]
       },
       "TASK-664": {
-        "path": ".agent/tasks/TASK-664-parallel-runs-per-project.md",
+        "path": ".agent/tasks/archive/TASK-664-parallel-runs-per-project.md",
         "title": "Parallel runs \u2014 two tickets of one project run at the same time, behind a config value that defaults to one",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "knowledge",
           "deployment",
