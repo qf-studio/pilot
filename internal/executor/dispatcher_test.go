@@ -8519,7 +8519,11 @@ func parallelQueue(t *testing.T, limit int, backend Backend, rows ...*memory.Exe
 
 	runner := NewRunnerWithBackend(backend)
 	runner.skipPreflightChecks = true
-	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+	// GH-7131: worktree isolation on, as the production default: a run with
+	// a task branch gets its own worktree, so two runs never create a branch
+	// in the one clone at the same time. A row with no task branch runs in
+	// the clone as before.
+	runner.config = &BackendConfig{UseWorktree: boolPtr(true), SkipSelfReview: true}
 	worker := NewProjectWorker(projectPath, store, runner, slog.Default())
 	worker.maxRuns = clampRunLimit(limit)
 	return worker, store
@@ -8881,6 +8885,7 @@ func TestProcessQueue_TwoSlots_FreeRowBehindAConflictStarts(t *testing.T) {
 			for _, id := range ids {
 				assertExecStatus(t, store, "exec-"+id, "completed")
 			}
+			assertCloneOnMain(t, worker.projectPath)
 		})
 	}
 }
@@ -9087,7 +9092,11 @@ func startTwoRunDispatcher(t *testing.T, backend Backend, clock pauseClock) (*Di
 
 	runner := NewRunnerWithBackend(backend)
 	runner.skipPreflightChecks = true
-	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
+	// GH-7131: worktree isolation on, as the production default: a run with
+	// a task branch gets its own worktree, so two runs never create a branch
+	// in the one clone at the same time. A row with no task branch runs in
+	// the clone as before.
+	runner.config = &BackendConfig{UseWorktree: boolPtr(true), SkipSelfReview: true}
 
 	d := NewDispatcher(store, runner, nil)
 	d.SetMaxConcurrentRunsFn(func(string) int { return 2 })
@@ -9105,19 +9114,44 @@ func startTwoRunDispatcher(t *testing.T, backend Backend, clock pauseClock) (*Di
 	return d, projectPath
 }
 
-// initMainBranchRepo makes dir a git repository with one commit on main: the
-// runner creates the branch pilot/<task ID> of a row from it (GH-6843).
+// initMainBranchRepo makes dir a git repository with one commit on main and
+// a local bare remote origin, in a second temporary directory, with main
+// pushed: the runner creates the worktree and branch pilot/<task ID> of a row
+// from origin/main (GH-6843, GH-7131).
 func initMainBranchRepo(t *testing.T, dir string) {
 	t.Helper()
-	for _, args := range [][]string{
-		{"init", "-q", "-b", "main"},
-		{"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "initial"},
+	remote := t.TempDir()
+	for _, step := range []struct {
+		dir  string
+		args []string
+	}{
+		{remote, []string{"init", "-q", "--bare", "-b", "main"}},
+		{dir, []string{"init", "-q", "-b", "main"}},
+		{dir, []string{"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "initial"}},
+		{dir, []string{"remote", "add", "origin", remote}},
+		{dir, []string{"push", "-q", "-u", "origin", "main"}},
 	} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
+		cmd := exec.Command("git", step.args...)
+		cmd.Dir = step.dir
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+			t.Fatalf("git %v: %v\n%s", step.args, err, out)
 		}
+	}
+}
+
+// assertCloneOnMain fails the test when the clone at projectPath is not on
+// main: with worktree isolation a run works in its own worktree and never
+// moves the clone to its task branch (GH-7131).
+func assertCloneOnMain(t *testing.T, projectPath string) {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = projectPath
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git rev-parse --abbrev-ref HEAD: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "main" {
+		t.Errorf("clone %s is on %q, want main", projectPath, got)
 	}
 }
 
@@ -9213,6 +9247,7 @@ func TestDispatcher_TwoRuns_StopWaitsForBoth(t *testing.T) {
 	if ids := d.GetRunningTaskIDs(); len(ids) != 0 {
 		t.Errorf("GetRunningTaskIDs() = %v after Stop, want none", ids)
 	}
+	assertCloneOnMain(t, projectPath)
 }
 
 // TestDispatcher_TwoRuns_GetRunningTaskIDsGivesBothThenOneThenNone pins
