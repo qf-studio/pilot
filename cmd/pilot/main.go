@@ -1781,9 +1781,9 @@ Examples:
 				p.Gateway().SetAdmissionControlSource(gwDispatcher) // GH-7053
 				p.Gateway().SetBillingOverrideSource(gwDispatcher)  // GH-6052
 			}
-			// GH-7137: runs_in_progress on /api/v1/status, from the same drain
-			// checker as the self-upgrade of polling mode.
-			p.Gateway().SetRunsInProgressSource(&runsInProgressAdapter{checker: newUpgradeTaskChecker(gwMonitor, gwDispatcher, gwStore)})
+			// GH-7137: runs_in_progress on /api/v1/status. GH-7142: the running
+			// rows of the store and the workers of the dispatcher, no monitor.
+			p.Gateway().SetRunsInProgressSource(newRunsInProgressAdapter(gwStore, gwDispatcher))
 			// GH-7092: the sources of /api/v1/status are set; the answer
 			// drops "starting": true. Called with a nil dispatcher too, so the
 			// mark never stays false.
@@ -3901,11 +3901,11 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		gwServer.SetAdmissionControlSource(dispatcher) // GH-7053
 		gwServer.SetBillingOverrideSource(dispatcher)  // GH-6052
 	}
-	// GH-7137: the drain checker of the self-upgrade, built here so
-	// runs_in_progress on /api/v1/status counts the same ids before MarkReady.
-	upgradeTaskChecker := newUpgradeTaskChecker(monitor, dispatcher, store)
+	// GH-7137: runs_in_progress on /api/v1/status, set before MarkReady.
+	// GH-7142: the running rows of the store and the workers of the
+	// dispatcher; the drain checker of the self-upgrade stays separate.
 	if gwServer != nil {
-		gwServer.SetRunsInProgressSource(&runsInProgressAdapter{checker: upgradeTaskChecker})
+		gwServer.SetRunsInProgressSource(newRunsInProgressAdapter(store, dispatcher))
 	}
 	// GH-7092: the admission and billing sources are the last sources of
 	// /api/v1/status; from here the answer says "starting": false. Called with
@@ -4602,6 +4602,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			logging.WithComponent("start").Warn("Receipts digest scheduler requires memory store, skipping")
 		}
 	}
+
+	upgradeTaskChecker := newUpgradeTaskChecker(monitor, dispatcher, store)
 
 	// Start background version checker for hot reload (GH-369). GH-5651: moved
 	// above the dashboard gate — it only needs program for TUI notifications,

@@ -236,15 +236,30 @@ func TestMCPServerStatusRunsInProgress(t *testing.T) {
 		})
 	}
 
+	// GH-7142: the loop must find the tool; with no tool of that name it
+	// would check nothing and pass.
+	found := false
 	for _, spec := range tools {
 		if spec.name != "pilot_status" {
 			continue
 		}
-		for _, part := range []string{"runs_in_progress", "lower limit after a read error of the store", "runs_in_progress values are not final"} {
+		found = true
+		for _, part := range []string{
+			"runs_in_progress",
+			"the rows with the status running of each project",
+			"counts until the stale sweep ends it",
+			"an automatic bootstrap counts as a run of its own beside its ticket",
+			"a direct run with no dispatcher write no row and do not count",
+			"lower limit after a read error of the store",
+			"runs_in_progress values are not final",
+		} {
 			if !strings.Contains(spec.description, part) {
 				t.Errorf("pilot_status description lacks %q", part)
 			}
 		}
+	}
+	if !found {
+		t.Fatal("no tool pilot_status in the tool list")
 	}
 }
 
