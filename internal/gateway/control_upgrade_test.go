@@ -97,11 +97,21 @@ func TestControlUpgradeResults(t *testing.T) {
 			wantAudit:  []string{"action=upgrade_start", "target=v2.340.0", "by=alice", `outcome="409 operator_pause"`},
 		},
 		{
-			name:       "no update before the first version check",
-			source:     &fakeUpgradeRequest{want: UpgradeRequest{Result: UpgradeRequestNoUpdate, CurrentVersion: "v2.339.0"}},
-			wantStatus: http.StatusConflict,
-			wantBody:   controlUpgradeResponse{Result: "no_update", CurrentVersion: "v2.339.0", LatestVersion: ""},
-			wantAudit:  []string{"action=upgrade_start", `target=""`, `outcome="409 no_update"`},
+			// GH-7120: no result of a version check is not "no update".
+			name:       "no version check",
+			source:     &fakeUpgradeRequest{want: UpgradeRequest{Result: UpgradeRequestNoVersionCheck, CurrentVersion: "v2.339.0"}},
+			wantStatus: http.StatusServiceUnavailable,
+			wantBody:   controlUpgradeResponse{Result: "no_version_check", CurrentVersion: "v2.339.0", LatestVersion: ""},
+			wantAudit:  []string{"action=upgrade_start", `target=""`, "by=alice", `outcome="503 no_version_check"`},
+		},
+		{
+			// GH-7120: a Homebrew install has a source but no self-upgrade;
+			// the answer is the 501 of a daemon with no source.
+			name:       "not supported by the source",
+			source:     &fakeUpgradeRequest{want: UpgradeRequest{Result: UpgradeRequestNotSupported, CurrentVersion: "v2.339.0"}},
+			wantStatus: http.StatusNotImplemented,
+			wantBody:   controlUpgradeResponse{Result: "not_supported", CurrentVersion: "v2.339.0", LatestVersion: ""},
+			wantAudit:  []string{"action=upgrade_start", `target=""`, "by=alice", `outcome="501 not_supported"`},
 		},
 		{
 			name:       "no source",

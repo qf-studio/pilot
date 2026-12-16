@@ -27,8 +27,8 @@ var wantControlToolNames = []string{"pilot_admission_pause", "pilot_admission_re
 var wantDestructive = map[string]bool{"pilot_approval_decide": true}
 
 // wantNotIdempotent lists the control tools with no idempotent mark (GH-7060,
-// GH-7061); every other control tool has idempotent true.
-var wantNotIdempotent = map[string]bool{"pilot_approval_decide": true, "pilot_task_retry": true}
+// GH-7061, GH-7120); every other control tool has idempotent true.
+var wantNotIdempotent = map[string]bool{"pilot_approval_decide": true, "pilot_task_retry": true, "pilot_upgrade_start": true}
 
 // controlCall is one request that the fake control daemon got.
 type controlCall struct {
@@ -291,6 +291,36 @@ func TestMCPServerControlBody(t *testing.T) {
 //
 // mutation pin: drop statusErrors from the entry -> the case "501" fails.
 func TestMCPServerControlUpgrade(t *testing.T) {
+	// GH-7120: a second start after an ended attempt starts a new one, so
+	// the tool is not idempotent; the description names each answer and the
+	// age of the version check that the decision uses.
+	t.Run("marks and description", func(t *testing.T) {
+		d := newControlDaemon(t, http.StatusOK, "{}")
+		cs := connect(t, Options{BaseURL: d.srv.URL, Token: testToken, ControlToken: testControlToken})
+		res, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("ListTools: %v", err)
+		}
+		var found *mcp.Tool
+		for _, tool := range res.Tools {
+			if tool.Name == "pilot_upgrade_start" {
+				found = tool
+			}
+		}
+		if found == nil {
+			t.Fatal("pilot_upgrade_start is absent with a control token")
+		}
+		a := found.Annotations
+		if a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.IdempotentHint {
+			t.Errorf("marks = %+v, want read-only false, destructive false, idempotent false", a)
+		}
+		for _, part := range []string{"accepted", "busy", "no_update", "no_version_check", "operator_pause", "not supported", "last version check", "at most 5 minutes old", "pilot_status"} {
+			if !strings.Contains(found.Description, part) {
+				t.Errorf("description has no %q:\n%s", part, found.Description)
+			}
+		}
+	})
+
 	tests := []struct {
 		name    string
 		status  int
@@ -324,6 +354,14 @@ func TestMCPServerControlUpgrade(t *testing.T) {
 			body:    `{"result":"operator_pause","current_version":"v2.339.0","latest_version":"v2.340.0"}` + "\n",
 			wantErr: true,
 			want:    `daemon answered 409: {"result":"operator_pause","current_version":"v2.339.0","latest_version":"v2.340.0"}`,
+		},
+		{
+			// GH-7120: no result of a version check yet.
+			name:    "503 no version check",
+			status:  http.StatusServiceUnavailable,
+			body:    `{"result":"no_version_check","current_version":"v2.339.0","latest_version":""}` + "\n",
+			wantErr: true,
+			want:    `daemon answered 503: {"result":"no_version_check","current_version":"v2.339.0","latest_version":""}`,
 		},
 		{
 			name:    "501",
@@ -822,6 +860,10 @@ func TestMCPServerControlNoAnswer(t *testing.T) {
 		{name: "time-out of the task retry", daemon: "silent", tool: "pilot_task_retry",
 			args:     map[string]any{"task_id": "GH-1"},
 			want:     []string{noAnswerText, "(pilot_task)"},
+			wantNot:  []string{"daemon not reachable"},
+			wantSent: true},
+		{name: "time-out of the upgrade start", daemon: "silent", tool: "pilot_upgrade_start",
+			want:     []string{noAnswerText, "(pilot_status)"},
 			wantNot:  []string{"daemon not reachable"},
 			wantSent: true},
 		{name: "connection closed after the request", daemon: "hijack", tool: "pilot_approval_decide",

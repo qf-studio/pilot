@@ -164,13 +164,18 @@ const (
 	// UpgradeRequestBusy means an upgrade already waits or runs.
 	UpgradeRequestBusy UpgradeRequestResult = "busy"
 	// UpgradeRequestNoUpdate means the last version check sees no newer
-	// release, or has no answer yet.
+	// release.
 	UpgradeRequestNoUpdate UpgradeRequestResult = "no_update"
+	// UpgradeRequestNoVersionCheck means the daemon has no result of a
+	// version check (GH-7120): before the first check, or after failed checks
+	// only. The daemon cannot tell whether a newer release exists.
+	UpgradeRequestNoVersionCheck UpgradeRequestResult = "no_version_check"
 	// UpgradeRequestOperatorPause means an operator pause of admission is in
 	// force (GH-7105): the self-upgrade waits for the resume, because the
 	// restart would end the pause.
 	UpgradeRequestOperatorPause UpgradeRequestResult = "operator_pause"
-	// UpgradeRequestNotSupported means the daemon runs no self-upgrade.
+	// UpgradeRequestNotSupported means the daemon runs no self-upgrade: gateway
+	// mode, or a Homebrew install, where brew updates the binary (GH-7120).
 	UpgradeRequestNotSupported UpgradeRequestResult = "not_supported"
 )
 

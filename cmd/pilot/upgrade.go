@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,6 +60,17 @@ func (r *versionCheckerRef) LatestInfo() *upgrade.VersionInfo {
 		return nil
 	}
 	return c.GetLatestInfo()
+}
+
+// IsHomebrew reports whether the stored checker runs on a Homebrew install
+// (GH-7120), where it skips each version check and brew updates the binary.
+// False while no checker is stored, or for a checker with no IsHomebrew.
+func (r *versionCheckerRef) IsHomebrew() bool {
+	r.mu.RLock()
+	c := r.checker
+	r.mu.RUnlock()
+	h, ok := c.(interface{ IsHomebrew() bool })
+	return ok && h.IsHomebrew()
 }
 
 // upgradeStatusAdapter feeds /api/v1/status the self-upgrade state (GH-7035):
@@ -220,6 +232,9 @@ type upgradeRequestDeps struct {
 	// observeSuccess resets the drain alert gate after an attempt with no
 	// error (GH-4609).
 	observeSuccess func()
+	// release clears the claim of the control route (GH-7120):
+	// upgradeRequester.Release. nil skips it.
+	release func()
 	// logger writes the held lines; nil means slog.Default().
 	logger *slog.Logger
 }
@@ -265,6 +280,12 @@ func (d *upgradeRequestDeps) held(st *upgradeRequestState, info *upgrade.Version
 // runUpgradeRequest is one pass of the upgrader goroutine (GH-7111): one
 // request from upgradeRequestCh, or the ticker pass of a pending request.
 func runUpgradeRequest(st *upgradeRequestState, d upgradeRequestDeps) {
+	// GH-7120: the pass ends the claim of an accepted control call on each
+	// way out, so a new way out cannot miss it. A request of the version
+	// checker, the ticker or the dashboard has no claim: the clear is a no-op.
+	if d.release != nil {
+		defer d.release()
+	}
 	info, decision := d.decide()
 	switch decision {
 	case selfUpgradeNoUpdate:
@@ -388,12 +409,33 @@ type upgradeRequester struct {
 	state       *upgrade.HotUpgradeStateHolder // the holder the status source reads
 	latest      func() *upgrade.VersionInfo    // versionCheckerRef.LatestInfo; nil info before the first check
 	pauseOwners func() []string                // admissionOwnersRef.Owners (GH-7105); nil = never held
+	homebrew    func() bool                    // versionCheckerRef.IsHomebrew (GH-7120); nil = false
 	current     string
 	requests    chan<- struct{} // upgradeRequestCh of the upgrader goroutine
+
+	// claimed is set from an accepted call until the end of the pass of the
+	// upgrader goroutine that took its request (GH-7120). Between the take
+	// from the channel and the first phase that is not idle, the channel is
+	// empty and the phase idle: with no claim a second call is accepted, and
+	// after a failed first attempt its request starts a second one.
+	claimed atomic.Bool
+}
+
+// Release clears the claim of an accepted call (GH-7120). runUpgradeRequest
+// calls it at the end of each pass; with no claim it does nothing.
+func (r *upgradeRequester) Release() {
+	r.claimed.Store(false)
 }
 
 func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 	req := gateway.UpgradeRequest{CurrentVersion: r.current}
+	// GH-7120: the version checker skips each check on a Homebrew install
+	// and brew updates the binary: the body of a daemon with no upgrade
+	// source.
+	if r.homebrew != nil && r.homebrew() {
+		req.Result = gateway.UpgradeRequestNotSupported
+		return req
+	}
 	var info *upgrade.VersionInfo
 	if r.latest != nil {
 		info = r.latest()
@@ -404,9 +446,15 @@ func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 		}
 		req.LatestVersion = info.Latest
 	}
-	// The same three conditions as the consumer of upgradeRequestCh, which
-	// drops such a request with only a notice.
-	if info == nil || !info.UpdateAvail || info.LatestRelease == nil {
+	// GH-7120: no result of a version check (before the first check, or
+	// after failed checks only) is not "no update": the daemon cannot tell.
+	if info == nil {
+		req.Result = gateway.UpgradeRequestNoVersionCheck
+		return req
+	}
+	// The same conditions as the consumer of upgradeRequestCh, which drops
+	// such a request with only a notice.
+	if !info.UpdateAvail || info.LatestRelease == nil {
 		req.Result = gateway.UpgradeRequestNoUpdate
 		return req
 	}
@@ -414,7 +462,9 @@ func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 	// does not wait for pilot_admission_resume: it drains, and BeforeInstall
 	// decides at the end of the drain whether it installs. operator_pause
 	// would promise a start after the resume that this attempt does not need.
-	if phase := r.state.Snapshot().Phase; phase != upgrade.HotUpgradePhaseIdle {
+	// GH-7120: an accepted call is busy until the end of its pass, also in
+	// the window where the channel is empty and the phase still idle.
+	if r.claimed.Load() || r.state.Snapshot().Phase != upgrade.HotUpgradePhaseIdle {
 		req.Result = gateway.UpgradeRequestBusy
 		return req
 	}
@@ -424,12 +474,21 @@ func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 		req.Result = gateway.UpgradeRequestOperatorPause
 		return req
 	}
+	// Decision (GH-7120): take the claim before the send and give it back
+	// when the send fails, so the claim stands only for a sent request. A
+	// claim set after the send could come after the whole pass of that
+	// request and its Release, and would then answer busy for good.
+	if !r.claimed.CompareAndSwap(false, true) {
+		req.Result = gateway.UpgradeRequestBusy
+		return req
+	}
 	// Decision: never block on the channel. A full channel means a request
 	// already waits for the upgrader; an HTTP handler must not wait for it.
 	select {
 	case r.requests <- struct{}{}:
 		req.Result = gateway.UpgradeRequestAccepted
 	default:
+		r.claimed.Store(false)
 		req.Result = gateway.UpgradeRequestBusy
 	}
 	return req

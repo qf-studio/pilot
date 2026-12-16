@@ -225,9 +225,11 @@ var tools = []toolSpec{
 // Decision: the control tools set destructive false and idempotent true
 // on purpose (the default of the destructive mark of a tool that is not
 // read-only is true): a pause adds the owner operator and a second pause
-// changes nothing; a resume ends that owner only; a second upgrade start
-// while one waits or runs answers busy and changes nothing (GH-7059). The
-// one exception is pilot_approval_decide (GH-7060): destructive true and
+// changes nothing; a resume ends that owner only. pilot_upgrade_start
+// (GH-7059) is destructive false and idempotent false since GH-7120: a second
+// start after the first attempt ended (for example with a failure) starts a
+// new attempt, and a call with no answer may have queued one. The other
+// exception is pilot_approval_decide (GH-7060): destructive true and
 // idempotent false, as an approve can merge a pull request, a decision is
 // final and a second decision answers 409. pilot_task_retry (GH-7061) is
 // destructive false and idempotent false: a second retry relabels the issue
@@ -255,9 +257,10 @@ var controlTools = []toolSpec{
 		route:        "/api/v1/control/upgrade",
 		control:      true,
 		destructive:  false,
-		idempotent:   true,
+		idempotent:   false,
+		stateTool:    "pilot_status",
 		statusErrors: map[int]string{http.StatusNotImplemented: errNoSelfUpgrade},
-		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs), no_update (no new version) or operator_pause (an operator pause of admission is in force; the upgrade starts by itself within one check interval (5 minutes) after the resume with pilot_admission_resume), with result, current_version and latest_version; busy, no_update and operator_pause come back as a tool error with that body. Read the progress with pilot_status (the key upgrade). JSON object.",
+		description:  "Start the self-upgrade of the daemon: it installs the newest release after its active runs end. It does not stop a run. The decision uses the last version check of the daemon, at most 5 minutes old; the call starts no new check. The answer says accepted (the upgrade is queued), busy (an upgrade already waits or runs), no_update (the last version check sees no new version), no_version_check (the daemon has no result of a version check yet; try again after the next check), or operator_pause (an operator pause of admission is in force; the upgrade starts by itself within one check interval (5 minutes) after the resume with pilot_admission_resume), with result, current_version and latest_version; busy, no_update, no_version_check and operator_pause come back as a tool error with that body. A daemon with no self-upgrade (not supported: the gateway mode or a Homebrew install) gives the tool error this daemon has no self-upgrade. Read the progress with pilot_status (the key upgrade). JSON object.",
 	},
 	{
 		name:    "pilot_approval_decide",

@@ -3364,6 +3364,17 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	// GH-7105: the owners of the admission pause, for the upgrade requester
 	// and the upgrader goroutine; stored once the dispatcher has started.
 	admissionOwners := &admissionOwnersRef{}
+	// GH-7059: POST /api/v1/control/upgrade sends to the same channel as the
+	// version checker and the dashboard key u. GH-7120: the upgrader
+	// goroutine further down ends its claim at the end of each pass.
+	upgradeRequests := &upgradeRequester{
+		state:       hotUpgradeState,
+		latest:      latestVersionCheck.LatestInfo,
+		pauseOwners: admissionOwners.Owners,        // GH-7105: answer operator_pause
+		homebrew:    latestVersionCheck.IsHomebrew, // GH-7120: answer not_supported
+		current:     version,
+		requests:    upgradeRequestCh,
+	}
 	if !noGateway && cfg.Gateway != nil {
 		// GH-4784: enforce bearer auth on /api/v1 when an api-token is
 		// configured (cfg.Auth); empty/default token keeps today's open
@@ -3523,15 +3534,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			latest:  latestVersionCheck.LatestInfo,
 			current: version,
 		})
-		// GH-7059: POST /api/v1/control/upgrade sends to the same channel
-		// as the version checker and the dashboard key u.
-		gwServer.SetUpgradeRequestSource(&upgradeRequester{
-			state:       hotUpgradeState,
-			latest:      latestVersionCheck.LatestInfo,
-			pauseOwners: admissionOwners.Owners, // GH-7105: answer operator_pause
-			current:     version,
-			requests:    upgradeRequestCh,
-		})
+		gwServer.SetUpgradeRequestSource(upgradeRequests)
 		go func() {
 			addr := fmt.Sprintf("%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
 			logging.WithComponent("gateway").Info("gateway started in background", "addr", addr)
@@ -4677,6 +4680,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			}
 		},
 		observeSuccess: func() { drainAlertGate.observe(nil) },
+		release:        upgradeRequests.Release, // GH-7120
 		upgrade: func(info *upgrade.VersionInfo) error {
 			// GH-4683: PerformHotUpgrade pauses admission before draining
 			// (via the hooks below) — the dispatcher stops starting any
