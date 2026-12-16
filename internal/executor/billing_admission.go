@@ -134,6 +134,13 @@ func (d *Dispatcher) failBillingKeyUnavailable(task *Task, keyErr error) (string
 // armBillingKeyPause holds admission for the billing-key owner and schedules
 // the resolver retry. It returns true only for the call that started the
 // outage; that call also logs and alerts once. Later calls just record keyErr.
+//
+// Decision: the pause call is made before billingMu is released (GH-7125), so
+// the held flag and the owner entry change together. Made after the unlock, a
+// release in the gap resumed an owner not yet in the set, and the late pause
+// then left the owner with no retry timer and no release until a restart. The
+// lock order is safe: PauseAdmissionFor takes only admissionPauseMu, and no
+// code takes billingMu while it holds admissionPauseMu.
 func (d *Dispatcher) armBillingKeyPause(taskID, projectPath string, keyErr error) bool {
 	d.billingMu.Lock()
 	d.billingLastErr = keyErr
@@ -145,9 +152,9 @@ func (d *Dispatcher) armBillingKeyPause(taskID, projectPath string, keyErr error
 	d.billingGen++
 	gen := d.billingGen
 	d.billingTimer = d.pauseClockOrReal().AfterFunc(BillingKeyRetryInterval, func() { d.retryBillingKey(gen) })
+	d.PauseAdmissionFor(AdmissionPauseOwnerBillingKey)
 	d.billingMu.Unlock()
 
-	d.PauseAdmissionFor(AdmissionPauseOwnerBillingKey)
 	d.log.Warn("billing api_key unavailable, task admission paused",
 		slog.String("owner", AdmissionPauseOwnerBillingKey),
 		slog.String("task_id", taskID),
@@ -201,8 +208,9 @@ func (d *Dispatcher) retryBillingKey(gen uint64) {
 	cred.Zero()
 
 	d.ResumeAdmissionFor(AdmissionPauseOwnerBillingKey)
-	d.log.Info("billing api_key resolved, task admission resumed",
-		slog.String("owner", AdmissionPauseOwnerBillingKey))
+	d.logOwnerResume(AdmissionPauseOwnerBillingKey,
+		"billing api_key resolved, task admission resumed",
+		"billing api_key resolved, admission stays paused")
 }
 
 // releaseBillingKeyHold lifts the billing-key pause when the mode in force no
@@ -224,8 +232,9 @@ func (d *Dispatcher) releaseBillingKeyHold() {
 	d.billingMu.Unlock()
 
 	d.ResumeAdmissionFor(AdmissionPauseOwnerBillingKey)
-	d.log.Info("billing mode no longer api_key, task admission resumed",
-		slog.String("owner", AdmissionPauseOwnerBillingKey))
+	d.logOwnerResume(AdmissionPauseOwnerBillingKey,
+		"billing mode no longer api_key, task admission resumed",
+		"billing mode no longer api_key, admission stays paused")
 }
 
 // stashBillingCredential keeps cred for the worker that will run execID.

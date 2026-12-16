@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -342,10 +343,13 @@ func linesWith(log, text string) []string {
 }
 
 // gatedAdmissionControl holds each pause call until every expected call has
-// arrived, so all of them run at the same moment (GH-7112).
+// arrived, so all of them run at the same moment (GH-7112). A wait that ends
+// by the time limit is recorded in timedOut (GH-7125): the calls then did not
+// overlap and the test must fail.
 type gatedAdmissionControl struct {
 	fakeAdmissionControl
-	gate sync.WaitGroup
+	gate     sync.WaitGroup
+	timedOut atomic.Bool
 }
 
 func (g *gatedAdmissionControl) PauseAdmissionFor(owner string) bool {
@@ -358,6 +362,7 @@ func (g *gatedAdmissionControl) PauseAdmissionFor(owner string) bool {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
+		g.timedOut.Store(true)
 	}
 	return g.fakeAdmissionControl.PauseAdmissionFor(owner)
 }
@@ -368,19 +373,21 @@ func TestControlAdmissionOneWarnForParallelPause(t *testing.T) {
 	const calls = 20
 	const warn = "admission paused by the operator: the pause stays until a resume call, a crash or a hand restart of the daemon; the self-upgrade waits while it is in force"
 
+	var gated *gatedAdmissionControl
 	cases := []struct {
 		name string
 		src  func() admissionSources
 	}{
 		{name: "dispatcher", src: func() admissionSources { return executor.NewDispatcher(nil, nil, nil) }},
 		{name: "source that holds each pause until all calls arrive", src: func() admissionSources {
-			g := &gatedAdmissionControl{}
-			g.gate.Add(calls)
-			return g
+			gated = &gatedAdmissionControl{}
+			gated.gate.Add(calls)
+			return gated
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			gated = nil
 			readLog := captureControlLog(t)
 			srv := newControlAdmissionGateway(t, tc.src())
 
@@ -416,6 +423,9 @@ func TestControlAdmissionOneWarnForParallelPause(t *testing.T) {
 			close(errs)
 			for err := range errs {
 				t.Fatal(err)
+			}
+			if gated != nil && gated.timedOut.Load() {
+				t.Fatalf("a pause call waited out the time limit: the %d calls did not overlap", calls)
 			}
 
 			log := readLog()

@@ -2429,6 +2429,54 @@ func TestDispatcher_PauseAdmission_BlocksNewPickupButNotRunningTask(t *testing.T
 // distinct owner keys. One owner's resume must never undo the other's
 // still-active pause — admission only actually resumes once every owner that
 // paused it has also resumed it, regardless of interleaving order.
+// TestDispatcher_PauseAdmissionFor_OwnerAddedLine: a new owner beside a pause
+// in force writes one Info line "owner added"; the same owner again writes no
+// Info line (GH-7125).
+func TestDispatcher_PauseAdmissionFor_OwnerAddedLine(t *testing.T) {
+	const added = "dispatcher admission pause: owner added"
+	tests := []struct {
+		name      string
+		second    string
+		wantAdded int
+		wantDebug int
+	}{
+		{name: "second owner", second: "platform-breaker", wantAdded: 1, wantDebug: 0},
+		{name: "same owner again", second: "self-upgrade", wantAdded: 0, wantDebug: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf syncBuffer
+			d := NewDispatcher(nil, nil, nil)
+			d.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			d.PauseAdmissionFor("self-upgrade")
+			mark := len(buf.String())
+			d.PauseAdmissionFor(tt.second)
+			log := buf.String()[mark:]
+
+			var addedLines, infoLines, debugLines int
+			for _, l := range strings.Split(log, "\n") {
+				if strings.Contains(l, added) {
+					addedLines++
+					if !strings.Contains(l, "owner="+tt.second) || !strings.Contains(l, "owners=\"[platform-breaker self-upgrade]\"") {
+						t.Fatalf("owner added line lacks the owner or owners:\n%s", l)
+					}
+				}
+				if strings.Contains(l, "level=INFO") {
+					infoLines++
+				}
+				if strings.Contains(l, "level=DEBUG") && strings.Contains(l, "re-asserted") {
+					debugLines++
+				}
+			}
+			if addedLines != tt.wantAdded || infoLines != tt.wantAdded || debugLines != tt.wantDebug {
+				t.Fatalf("added=%d info=%d debug=%d, want added=%d info=%d debug=%d:\n%s",
+					addedLines, infoLines, debugLines, tt.wantAdded, tt.wantAdded, tt.wantDebug, log)
+			}
+		})
+	}
+}
+
 func TestDispatcher_PauseAdmissionFor_OwnerInterleaving_SelfUpgradeAndPlatformBreaker(t *testing.T) {
 	store, cleanup := setupTestStore(t)
 	defer cleanup()

@@ -314,29 +314,57 @@ func printStatusDaemonLines(w io.Writer, st admissionStatusBody) {
 // A resume time is shown as "resumes at" only when the usage-limit owner is
 // the sole owner; with another owner beside it the window end does not end
 // the pause.
+//
+// GH-7125: the resume route ends only the operator pause, so the line asks
+// for a resume call only when the operator is one of the owners. The other
+// owners (usage limit, billing key, platform breaker, self-upgrade) end their
+// pause by themselves.
 func admissionPauseLine(st admissionStatusBody) string {
 	if !st.AdmissionPaused || len(st.AdmissionPauseOwners) == 0 {
 		return ""
 	}
-	usageLimit := false
+	usageLimit, operator := false, false
 	var others []string
 	for _, o := range st.AdmissionPauseOwners {
-		if o == executor.AdmissionPauseOwnerUsageLimit {
+		switch o {
+		case executor.AdmissionPauseOwnerUsageLimit:
 			usageLimit = true
 			continue
+		case executor.AdmissionPauseOwnerOperator:
+			operator = true
 		}
-		others = append(others, o)
+		others = append(others, admissionOwnerLabel(o))
+	}
+	hint := ""
+	if operator {
+		hint = "; a resume call is necessary for the operator pause"
 	}
 	switch {
-	case !usageLimit && len(others) == 1 && others[0] == executor.AdmissionPauseOwnerOperator:
+	case !usageLimit && operator && len(others) == 1:
 		return "admission paused: operator, until a resume call"
 	case usageLimit && st.AdmissionResumesAt != nil && len(others) == 0:
 		return fmt.Sprintf("admission paused: usage limit, resumes at %s", st.AdmissionResumesAt.Local().Format(time.RFC1123))
 	case usageLimit && st.AdmissionResumesAt != nil:
-		return fmt.Sprintf("admission paused: usage limit (window ends at %s) and %s; a resume call is necessary",
-			st.AdmissionResumesAt.Local().Format(time.RFC1123), strings.Join(others, ", "))
+		return fmt.Sprintf("admission paused: usage limit (window ends at %s) and %s%s",
+			st.AdmissionResumesAt.Local().Format(time.RFC1123), strings.Join(others, ", "), hint)
 	}
-	return "admission paused: " + strings.Join(st.AdmissionPauseOwners, ", ")
+	labels := make([]string, 0, len(st.AdmissionPauseOwners))
+	for _, o := range st.AdmissionPauseOwners {
+		labels = append(labels, admissionOwnerLabel(o))
+	}
+	return "admission paused: " + strings.Join(labels, ", ") + hint
+}
+
+// admissionOwnerLabel is the text of an admission pause owner on the status
+// line; an owner with no label is shown by its key.
+func admissionOwnerLabel(owner string) string {
+	switch owner {
+	case executor.AdmissionPauseOwnerUsageLimit:
+		return "usage limit"
+	case executor.AdmissionPauseOwnerOperator:
+		return "operator"
+	}
+	return owner
 }
 
 // fetchStatusBody asks the running daemon for GET /api/v1/status; ok is false

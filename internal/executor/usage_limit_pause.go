@@ -47,14 +47,7 @@ type AdmissionStatus struct {
 // AdmissionStatus reports which owners hold admission paused and, for the
 // usage-limit owner, when it resumes.
 func (d *Dispatcher) AdmissionStatus() AdmissionStatus {
-	d.admissionPauseMu.Lock()
-	owners := make([]string, 0, len(d.admissionPauseOwners))
-	for o := range d.admissionPauseOwners {
-		owners = append(owners, o)
-	}
-	d.admissionPauseMu.Unlock()
-	sort.Strings(owners)
-
+	owners := d.admissionPauseOwnerList()
 	st := AdmissionStatus{Paused: len(owners) > 0, Owners: owners}
 	for _, o := range owners {
 		if o == AdmissionPauseOwnerUsageLimit {
@@ -65,6 +58,31 @@ func (d *Dispatcher) AdmissionStatus() AdmissionStatus {
 		}
 	}
 	return st
+}
+
+// admissionPauseOwnerList returns the owners holding admission paused, sorted.
+// It takes only admissionPauseMu, so a caller may hold usageLimitMu or
+// billingMu.
+func (d *Dispatcher) admissionPauseOwnerList() []string {
+	d.admissionPauseMu.Lock()
+	owners := make([]string, 0, len(d.admissionPauseOwners))
+	for o := range d.admissionPauseOwners {
+		owners = append(owners, o)
+	}
+	d.admissionPauseMu.Unlock()
+	sort.Strings(owners)
+	return owners
+}
+
+// logOwnerResume writes the line after owner gave up its admission pause
+// (GH-7125): resumedMsg only when no owner holds admission any more, else
+// heldMsg with the owners still in force, as admission is not open then.
+func (d *Dispatcher) logOwnerResume(owner, resumedMsg, heldMsg string) {
+	if left := d.admissionPauseOwnerList(); len(left) > 0 {
+		d.log.Info(heldMsg, slog.String("owner", owner), slog.Any("owners", left))
+		return
+	}
+	d.log.Info(resumedMsg, slog.String("owner", owner))
 }
 
 func (d *Dispatcher) pauseClockOrReal() pauseClock {
@@ -240,8 +258,9 @@ func (d *Dispatcher) releaseUsageLimitPause(gen uint64) {
 	d.usageLimitResumeAt = time.Time{}
 	d.usageLimitTimer = nil
 	d.ResumeAdmissionFor(AdmissionPauseOwnerUsageLimit)
-	d.log.Info("usage-limit admission pause elapsed, task admission resumed",
-		slog.String("owner", AdmissionPauseOwnerUsageLimit))
+	d.logOwnerResume(AdmissionPauseOwnerUsageLimit,
+		"usage-limit admission pause elapsed, task admission resumed",
+		"usage-limit admission pause elapsed, admission stays paused")
 }
 
 // stopUsageLimitPauseTimer cancels the pending resume on Stop. The pause is
