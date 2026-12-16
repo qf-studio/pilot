@@ -463,8 +463,9 @@ func resolveCommitSHA(ctx context.Context, repoPath, ref string) (string, error)
 // daemon's repository into a new workspace. The daemon names sha with a
 // temporary ref, runs git bundle create with the output on standard output
 // and pipes it into a process of the agent user that stores it as the bundle
-// file next to wsPath. Then, as the agent user: git init wsPath, one fetch
-// from the bundle file, the task branch at sha, refs/remotes/origin/BASE at
+// file next to wsPath. Then, as the agent user: git init wsPath, for a
+// shallow daemon's repository its shallow boundary as the shallow file of the
+// workspace (shallowBoundary), one fetch from the bundle file, the task branch at sha, refs/remotes/origin/BASE at
 // sha (base is the base branch of the run), the origin URL of the daemon's
 // repository without a user or password part, and the removal of the bundle
 // file. The temporary ref and the bundle file are removed in every outcome.
@@ -515,6 +516,11 @@ func transportWorkspaceBase(ctx context.Context, repoPath, wsPath, sha, branch, 
 				slog.String("path", bundlePath), slog.Any("error", err))
 		}
 	}()
+
+	shallow, err := shallowBoundary(ctx, repoPath)
+	if err != nil {
+		return err
+	}
 
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -567,9 +573,14 @@ func transportWorkspaceBase(ctx context.Context, repoPath, wsPath, sha, branch, 
 		{what: "task branch", dir: wsPath, args: []string{"checkout", "-q", "-B", branch, sha}},
 		{what: "origin/" + base, dir: wsPath, args: []string{"update-ref", "refs/remotes/origin/" + base, sha}},
 	}
-	for _, st := range steps {
+	for i, st := range steps {
 		if out, err := gitCommandIn(ctx, st.dir, st.args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("agent workspace: %s: %w: %s", st.what, err, strings.TrimSpace(string(out)))
+		}
+		if i == 0 && shallow != "" {
+			if err := storeWorkspaceShallow(ctx, wsPath, shallow); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -583,6 +594,69 @@ func transportWorkspaceBase(ctx context.Context, repoPath, wsPath, sha, branch, 
 		if out, err := gitCommandIn(ctx, wsPath, "remote", "add", "origin", originURL).CombinedOutput(); err != nil {
 			return fmt.Errorf("agent workspace: origin URL: %w: %s", err, strings.TrimSpace(string(out)))
 		}
+	}
+	return nil
+}
+
+// shallowBoundary returns the shallow file of the daemon's repository (the
+// commit ids of its shallow boundary, one for each line) when the repository
+// is shallow, "" when it is not.
+//
+// GH-7138: the bundle of a shallow clone holds the base commit, which names a
+// parent the clone does not have. A workspace that is not shallow walks to that
+// parent in the fetch from the bundle and fails ("did not send all necessary
+// objects"). Decision: the workspace gets the boundary of the daemon's
+// repository before the fetch (storeWorkspaceShallow); git fetch
+// --update-shallow and --depth=1 from a bundle fail with the same error.
+func shallowBoundary(ctx context.Context, repoPath string) (string, error) {
+	out, err := gitCommandIn(ctx, repoPath, "rev-parse", "--is-shallow-repository").Output()
+	if err != nil {
+		return "", fmt.Errorf("agent workspace: read whether %s is shallow: %w", repoPath, err)
+	}
+	if strings.TrimSpace(string(out)) != "true" {
+		return "", nil
+	}
+	out, err = gitCommandIn(ctx, repoPath, "rev-parse", "--git-path", "shallow").Output()
+	if err != nil {
+		return "", fmt.Errorf("agent workspace: find the shallow file of %s: %w", repoPath, err)
+	}
+	path := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repoPath, path)
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // the shallow file of the daemon's own repository
+	if err != nil {
+		return "", fmt.Errorf("agent workspace: read the shallow file of %s: %w", repoPath, err)
+	}
+	var ids strings.Builder
+	for _, line := range strings.Split(string(raw), "\n") {
+		id := strings.TrimSpace(line)
+		if id == "" {
+			continue
+		}
+		if !isLowerHex(id) {
+			return "", fmt.Errorf("agent workspace: the shallow file of %s holds %q, not a commit id", repoPath, id)
+		}
+		ids.WriteString(id + "\n")
+	}
+	if ids.Len() == 0 {
+		return "", fmt.Errorf("agent workspace: %s is shallow and its shallow file %s holds no commit id", repoPath, path)
+	}
+	return ids.String(), nil
+}
+
+// storeWorkspaceShallow writes ids as the shallow file of the git directory of
+// the new workspace wsPath, as the agent user (agentWorkspaceStoreScript), so
+// the fetch from the bundle stops at the boundary of the daemon's repository.
+func storeWorkspaceShallow(ctx context.Context, wsPath, ids string) error {
+	cmd, err := agentCommand(ctx, "sh", "-c", agentWorkspaceStoreScript, "sh", filepath.Join(wsPath, ".git", "shallow"))
+	if err != nil {
+		return fmt.Errorf("agent workspace: shallow boundary: %w", err)
+	}
+	setAgentToolEnv(cmd, gitAgentBaseEnv())
+	cmd.Stdin = strings.NewReader(ids)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("agent workspace: shallow boundary: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
