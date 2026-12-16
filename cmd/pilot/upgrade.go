@@ -173,6 +173,21 @@ func decideSelfUpgrade(info *upgrade.VersionInfo, owners func() []string) selfUp
 	return selfUpgradeProceed
 }
 
+// upgradeBeforeInstall is the BeforeInstall hook of the self-upgrade (GH-7111,
+// GH-7114). decideSelfUpgrade reads the operator pause once, before the
+// upgrade pauses admission for its own owner; the wait for the runs can last
+// hours, and an operator pause set in that time must still hold the install
+// and the restart, which would end that pause with no resume call. owners nil
+// (no dispatcher) never holds.
+func upgradeBeforeInstall(owners func() []string) func() error {
+	return func() error {
+		if owners != nil && upgradeHeldByOperatorPause(owners()) {
+			return upgrade.ErrUpgradeHeld
+		}
+		return nil
+	}
+}
+
 // selfUpgradeHeldText is the Warn line of a self-upgrade that an operator
 // pause holds (GH-7105).
 const selfUpgradeHeldText = "self-upgrade waits: an operator pause of admission is in force"
@@ -395,14 +410,18 @@ func (r *upgradeRequester) RequestUpgrade() gateway.UpgradeRequest {
 		req.Result = gateway.UpgradeRequestNoUpdate
 		return req
 	}
-	// GH-7105: the consumer drops the request while the operator pause is in
+	// GH-7114: busy comes before the operator check. An attempt in progress
+	// does not wait for pilot_admission_resume: it drains, and BeforeInstall
+	// decides at the end of the drain whether it installs. operator_pause
+	// would promise a start after the resume that this attempt does not need.
+	if phase := r.state.Snapshot().Phase; phase != upgrade.HotUpgradePhaseIdle {
+		req.Result = gateway.UpgradeRequestBusy
+		return req
+	}
+	// GH-7105: the consumer holds the request while the operator pause is in
 	// force; say so, and queue nothing.
 	if r.pauseOwners != nil && upgradeHeldByOperatorPause(r.pauseOwners()) {
 		req.Result = gateway.UpgradeRequestOperatorPause
-		return req
-	}
-	if phase := r.state.Snapshot().Phase; phase != upgrade.HotUpgradePhaseIdle {
-		req.Result = gateway.UpgradeRequestBusy
 		return req
 	}
 	// Decision: never block on the channel. A full channel means a request
