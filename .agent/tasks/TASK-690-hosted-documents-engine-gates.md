@@ -1,6 +1,6 @@
 # TASK-690: Hosted documents, engine gates — the Navigator files stay out of a customer pull request, the status answer counts the runs in progress, and the bootstrap works on a shallow clone
 
-**Status**: 🚀 **L2 and S3 DISPATCHED 12-16 17:02Z (`pilot` + `no-decompose`), each with the founder's word of 12-16: the lint amend stages each change and takes only the new files of the excluded folders out of the index → [pilot#7147](https://github.com/qf-studio/pilot/issues/7147); the count is the runs that the daemon process has in flight → [pilot#7148](https://github.com/qf-studio/pilot/issues/7148). Merged since the last line: #7142 (PR 7145, 17:00Z) and #7136 (PR 7146, 16:57Z). PR 7146 was merged by the AUTOPILOT while the verification pass of its review still ran; the founder had chosen to close it, and that was no longer possible, so #7147 is a repair on main. Verified regressions of PR 7146 on main until #7147 merges: a staged deletion (`git rm`) makes the lint amend fail; a lint fix in a tracked file under the build, dist or coverage folder is left out of the commit while the result says fixed; the origin path of a rename with a space as its third character is cut. Do NOT release before #7147 is merged. Verified faults of PR 7145 (the count from the store rows): a web chat turn, a chat question, research or plan run and a task of a canary project count as 0; a row of a dead process can hold the count until the next start; repair #7148. In the queue: #7143, #7138, #7147, #7148. Held: the block LEG N4 behind #7143.** Before: 🚀 **S2 and N3 DISPATCHED 12-16 16:20Z and 16:20Z (`pilot` + `no-decompose`), with the founder's word of 12-16 for three repair tickets: the count reads the running rows of the store → [pilot#7142](https://github.com/qf-studio/pilot/issues/7142); the exclude decides from the base branch of the project → [pilot#7143](https://github.com/qf-studio/pilot/issues/7143). HELD: the third repair (the exclude with plain worktrees, the block LEG N4): it changes the same file and needs the function of pilot#7143 on main. Merged: #7137 (PR 7140, 16:01Z) and #7135 (PR 7141). Each had a session review (level high) and one research pass. Verified faults of PR 7140: the count is 0 for a Telegram, Slack or chat task on a daemon with no dashboard; two runs with one task id count as one; a status read with the dashboard can set a monitor entry to failed; the fault came from the ticket text of this session. Verified faults of PR 7141: a second run on a branch that already has Navigator files gets no line; the bootstrap workspace has no call; no test of the whole path in an agent workspace; with plain worktrees the line is never removed and a pooled worktree keeps the folder of the last task. In the queue: #7136, #7138.** Before: 🚀 **N1, N2, S1, W1 DISPATCHED 12-16 15:19Z (`pilot` + `no-decompose`): the workspace ignores the Navigator folder → [pilot#7135](https://github.com/qf-studio/pilot/issues/7135); the lint amend stages the paths of the commit path → [pilot#7136](https://github.com/qf-studio/pilot/issues/7136); the status answer has the key `runs_in_progress` → [pilot#7137](https://github.com/qf-studio/pilot/issues/7137); the agent workspace works on a shallow clone → [pilot#7138](https://github.com/qf-studio/pilot/issues/7138). Founder word 12-16 for the three points and for the cost of the proof run of the automatic bootstrap. Nothing is held.** Before: 🚧 **12-16 15:05Z: planned with the founder's word for three points (the lint gap, the count in the status answer, the shallow clone). The research pass of 12-16 showed a second path for the first point (the agent's own commit), so it has two tickets. Four tickets are ready for dispatch.**
+**Status**: 🚀 **L3 and N5 DISPATCHED 12-16 21:18Z (`pilot` + `no-decompose`), each with the founder's word of 12-16: the lint amend keeps both sides of a move → [pilot#7155](https://github.com/qf-studio/pilot/issues/7155); the exclude decides from the base branch of the task → [pilot#7156](https://github.com/qf-studio/pilot/issues/7156), which replaces #7143. Since the last line: #7138 merged (PR 7150, 17:38Z, reviewed before the merge, no blocking fault; known limits: a hand-made empty shallow file of a full clone stops the workspace, and a failed probe shows no git text). #7148 merged (PR 7154, 20:31Z) with NO session review before the merge: the draft watch of the session had ended; the review after the merge found no blocking fault (three small points: the number can be too low by one when a chat turn and a ticket before its Execute call run at the same moment, never 0; two weak tests). #7147 merged (PR 7153, 21:17Z, reviewed as a draft): it repairs the two regressions of PR 7146; verified points that are the behaviour of before 12-16 and stay as KNOWN LIMITS: the amend stages a change or a deletion of a tracked file of an excluded folder after the memory guards ran; an error between the stage and the amend leaves the index staged; `git add -A` reads each untracked file of the excluded folders; its one new fault (a move inside an excluded folder becomes a deletion) is #7155. #7143: the draft PR 7152 was CLOSED with no merge by the founder's decision; its check read the default branch of the remote, not the base branch of the task. Admission was paused by the operator 17:15Z to 18:43Z (founder word); no release was published in that time, so it is no proof of the hold of TASK-688. Review rule from now (founder 12-16): the session reads the review of Pilot first and does its own review only for product code that a console gate or a release depends on; such a pull request is held as a draft. Finding: the pre-PR review of Pilot has no repository on a host with run_as_user → [TASK-691](TASK-691-pre-pr-review-reads-the-repository-with-run-as-user.md). In the queue: #7155, #7156. Held: the block LEG N4 behind #7156.** Before: 🚀 **L2 and S3 DISPATCHED 12-16 17:02Z (`pilot` + `no-decompose`), each with the founder's word of 12-16: the lint amend stages each change and takes only the new files of the excluded folders out of the index → [pilot#7147](https://github.com/qf-studio/pilot/issues/7147); the count is the runs that the daemon process has in flight → [pilot#7148](https://github.com/qf-studio/pilot/issues/7148). Merged since the last line: #7142 (PR 7145, 17:00Z) and #7136 (PR 7146, 16:57Z). PR 7146 was merged by the AUTOPILOT while the verification pass of its review still ran; the founder had chosen to close it, and that was no longer possible, so #7147 is a repair on main. Verified regressions of PR 7146 on main until #7147 merges: a staged deletion (`git rm`) makes the lint amend fail; a lint fix in a tracked file under the build, dist or coverage folder is left out of the commit while the result says fixed; the origin path of a rename with a space as its third character is cut. Do NOT release before #7147 is merged. Verified faults of PR 7145 (the count from the store rows): a web chat turn, a chat question, research or plan run and a task of a canary project count as 0; a row of a dead process can hold the count until the next start; repair #7148. In the queue: #7143, #7138, #7147, #7148. Held: the block LEG N4 behind #7143.** Before: 🚀 **S2 and N3 DISPATCHED 12-16 16:20Z and 16:20Z (`pilot` + `no-decompose`), with the founder's word of 12-16 for three repair tickets: the count reads the running rows of the store → [pilot#7142](https://github.com/qf-studio/pilot/issues/7142); the exclude decides from the base branch of the project → [pilot#7143](https://github.com/qf-studio/pilot/issues/7143). HELD: the third repair (the exclude with plain worktrees, the block LEG N4): it changes the same file and needs the function of pilot#7143 on main. Merged: #7137 (PR 7140, 16:01Z) and #7135 (PR 7141). Each had a session review (level high) and one research pass. Verified faults of PR 7140: the count is 0 for a Telegram, Slack or chat task on a daemon with no dashboard; two runs with one task id count as one; a status read with the dashboard can set a monitor entry to failed; the fault came from the ticket text of this session. Verified faults of PR 7141: a second run on a branch that already has Navigator files gets no line; the bootstrap workspace has no call; no test of the whole path in an agent workspace; with plain worktrees the line is never removed and a pooled worktree keeps the folder of the last task. In the queue: #7136, #7138.** Before: 🚀 **N1, N2, S1, W1 DISPATCHED 12-16 15:19Z (`pilot` + `no-decompose`): the workspace ignores the Navigator folder → [pilot#7135](https://github.com/qf-studio/pilot/issues/7135); the lint amend stages the paths of the commit path → [pilot#7136](https://github.com/qf-studio/pilot/issues/7136); the status answer has the key `runs_in_progress` → [pilot#7137](https://github.com/qf-studio/pilot/issues/7137); the agent workspace works on a shallow clone → [pilot#7138](https://github.com/qf-studio/pilot/issues/7138). Founder word 12-16 for the three points and for the cost of the proof run of the automatic bootstrap. Nothing is held.** Before: 🚧 **12-16 15:05Z: planned with the founder's word for three points (the lint gap, the count in the status answer, the shallow clone). The research pass of 12-16 showed a second path for the first point (the agent's own commit), so it has two tickets. Four tickets are ready for dispatch.**
 **Created**: 2026-12-16
 **Assignee**: Pilot
 
@@ -49,6 +49,8 @@ A customer repository that does not track `.agent/` gets no file of that folder 
 - [ ] 3. The status answer has a count of the runs in progress of the whole daemon. (#7137)
 - [ ] 7. The count reads the running rows of the store, so a run outside a dispatcher worker counts and a status read changes no state. (#7142, needs 3)
 - [ ] 11. The lint amend stages each change and takes only the new files of the excluded folders out of the index. (#7147, needs 2)
+- [ ] 12. The lint amend keeps both sides of a move of a tracked file. (#7155, needs 11)
+- [ ] 13. The exclude decides from the base branch of the task, also for a project with its own base branch. (#7156, needs 1)
 - [ ] 10. The count is the runs that the daemon process has in flight, so a web chat turn and a chat question count. (#7148, needs 7)
 - [ ] 8. The exclude decides from the base branch of the project, so a second run on a branch with Navigator files still gets the line. (#7143, needs 1)
 
@@ -457,9 +459,93 @@ The session review of the pull request of GH-7135, verified by one research pass
 
 The removal of a line that the helper wrote before. A pooled worktree. The order of the scaffold and the helper. A project in a subdirectory of its repository. The write of the exclude file (truncate and write). The error text of a failed git command. These are a later issue of TASK-690.
 
+### LEG L3 — repo: qf-studio/pilot — title: fix(executor): the lint amend keeps both sides of a move — a tracked file that a task moves inside an excluded folder is not committed as a deletion
+
+probe: present qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]unstageNewExcludedPaths\(
+probe: present qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]stageablePaths\(
+probe: absent  qf-studio/pilot func[[:space:]]TestLintAmendKeepsBothSidesOfAMov[e]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. Since GH-7147 `stageAndAmendCommit` in `internal/executor/lint.go` runs `git add -A` and then `unstageNewExcludedPaths`, which takes the paths that the index ADDS against `HEAD` and that `isExcluded` matches out of the index. It lists them with `git diff --cached --name-only --diff-filter=A --no-renames -z`.
+
+The option `--no-renames` came from the text of GH-7147 and is wrong. With it a move of a tracked file shows as one deleted path and one added path. When a task moves a tracked file inside an excluded folder (a task document of the Navigator folder into its archive folder, for example), the new path is taken out of the index and the deletion of the old path stays. The amended commit then deletes the document and adds nothing. Proved by one verification pass with a git experiment on 12-16: after the amend, `git ls-tree` of `HEAD` has neither path. Before GH-7136 the amend committed both sides of the move.
+
+## Scope
+
+1. `unstageNewExcludedPaths`: list the added paths WITH rename detection: replace `--no-renames` by `-M` (pass it in the command, so the rename setting of the host does not matter). A path that git reports as the target of a rename is then not in the list of added paths, and both sides of the move stay staged.
+2. A move of a tracked file from OUTSIDE an excluded folder into one stays staged on both sides too; say so in the comment of the method. Only a path that is new in the index and has no rename source is taken out.
+3. Correct the comment of `stageablePaths` in `internal/executor/git.go`: it still says that the lint amend stages its list. The lint amend no longer calls it.
+4. Tests in `internal/executor/lint_amend_test.go`, on a temporary repository with `cmd.Dir` set; read the result with `git ls-tree -r --name-only HEAD`:
+   - `TestLintAmendKeepsBothSidesOfAMove`: a repository that tracks one file in the Navigator folder; the test moves it into a sub-folder of that folder with `git mv`, changes one Go file, and calls `stageAndAmendCommit`; `HEAD` has the new path and not the old one.
+   - The same with a plain rename in the working tree (remove and create with the same content, no `git mv`).
+   - The cases of GH-7147 still pass: an untracked file of the Navigator folder stays out of `HEAD` and on the disk; a file staged with `git add -f` stays out.
+   - A repository with the git config value `diff.renames` set to false: the move case still passes.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'LintAmend|AutoFixLint|HookSettings'` passes; paste the output into the PR body.
+- [ ] Put the option for no renames back -> TestLintAmendKeepsBothSidesOfAMove fails
+- [ ] Remove the rename option and pass none -> the case with diff.renames false fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The order of the memory guards and the lint step in the runner. The stage of each change by the amend. An error between the stage and the amend. `Commit` and its rename parse. The exclude lists.
+
+### LEG N5 — repo: qf-studio/pilot — title: fix(executor): the Navigator exclude decides from the base branch of the task — a second run on a branch that already has Navigator files still gets the line, with the base branch that the config names
+
+probe: present qf-studio/pilot func[[:space:]]ensureNavigatorGitExclude\(
+probe: present qf-studio/pilot func[[:space:]]detectOriginDefaultBranch\(
+probe: present qf-studio/pilot func[[:space:]]fetchOriginBranchForWorktree\(
+probe: absent  qf-studio/pilot func[[:space:]]navigatorTrackedOnBaseBranc[h]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. `ensureNavigatorGitExclude` in `internal/executor/navigator_git_exclude.go` adds one line for the Navigator folder (the folder with the name .agent at the root) to the info/exclude file of the git directory of a workspace, when the repository does not track the folder. It asks git whether the commit `HEAD` of the WORKSPACE has the folder.
+
+Fault 1, verified in the review of the pull request of GH-7135: for a continuation or a fix run, `HEAD` of the workspace is the tip of the task branch. A task branch that already has Navigator files (from a `git add -A` of an older run) reads as "the repository tracks the folder", no line is written, and the next `git add -A` puts more Navigator files into the same pull request.
+
+A first repair (GH-7143) was closed with no merge. Its ticket text named the wrong source: `GetDefaultBranch` of the project clone. The verification pass of 12-16 showed three faults of that form: (a) it reads the default branch of the remote and not the base branch of the task, which `default_branch` and `branch_from` of the project config set (`task.BaseBranch`; `resolveBaseBranch` in `internal/executor/worktree.go` prefers the configured branch); (b) `GetDefaultBranch` keeps only the last part of a branch name with a slash, where `detectOriginDefaultBranch` in `internal/executor/worktree.go` keeps the whole name; (c) a continuation or a fix run does not fetch the base branch, so the remote ref of the clone can be old.
+
+The callers: `EnsureNavigatorInWorktree` in `internal/executor/worktree.go` (called from `internal/executor/runner.go` with `task.ProjectPath`; the task is in scope there), `maybeInitNavigator` in `internal/executor/runner_git.go` (called from the runner with the task in scope), and the scaffold step of the bootstrap, `ensureNavigatorScaffold` in `internal/executor/navigator_bootstrap.go` (no task for the bootstrap command of the command line). `prepareNavigatorBootstrapWorkspace` in the same file copies the folder into an agent workspace and calls no helper.
+
+## Scope
+
+1. A new function `navigatorTrackedOnBaseBranch(ctx context.Context, projectPath, baseBranch string) (bool, error)` in `internal/executor/navigator_git_exclude.go`. It answers from the PROJECT CLONE, never from the workspace. The branch is `baseBranch`; when that is empty, the result of `detectOriginDefaultBranch` for the clone. It reads `git ls-tree --name-only` for the Navigator folder on the remote-tracking ref of that branch; when that ref is absent, on the local branch; when no branch resolves, on `HEAD` of the clone. A repository with no commit gives false and no error.
+2. Before the read, bring the remote ref up to date with `fetchOriginBranchForWorktree` for that branch in the project clone. An error of the fetch (no network, no remote) is not an error of the function: read the ref as it is.
+3. `ensureNavigatorGitExclude` takes the answer as an argument and no longer reads `HEAD` of the workspace. `excludeNavigatorFromGit` gets the project path and the base branch and passes the answer on.
+4. The callers pass the base branch of the task: `EnsureNavigatorInWorktree` and `maybeInitNavigator` get one more argument, and the runner passes `task.BaseBranch` (it is set before both calls; check that at the two call places and say so in the pull request body). The scaffold step of the bootstrap passes an empty branch name.
+5. The automatic bootstrap of a task (`maybeBootstrapNavigator` calls `executeNavigatorBootstrap` with the path of the workspace) must ask with the real project path and the base branch of the task, not with the workspace path. When that needs more than one added argument in that call chain, leave the call as it is and say why in the pull request body.
+6. `prepareNavigatorBootstrapWorkspace` calls `excludeNavigatorFromGit` for its workspace after the copy.
+7. An error of `navigatorTrackedOnBaseBranch` is one Warn line with the project path, and the helper then writes NO line.
+8. Tests, table-driven, temporary repositories only (`cmd.Dir` set), each with a local bare remote:
+   - `TestNavigatorTrackedOnBaseBranch`: the base branch has the folder; it has no folder; a configured base branch with the name dev has the folder while the default branch of the remote has none (answer true), and the reverse (answer false); a base branch with a slash in its name; an empty branch name takes the default branch of the remote; only a local branch exists; a repository with no commit; the remote ref of the clone is old and the remote has a new commit that adds the folder (answer true after the fetch); a remote that cannot be reached (the answer comes from the ref as it is, no error).
+   - The continuation case: the base branch has no folder, a task branch has one committed Navigator file, the workspace is on that task branch; after the helper the exclude file has the line, and `git add -A` stages no NEW path of the folder.
+   - `TestNavigatorExcludeInAgentWorkspace` with the fixture of the agent user that `internal/executor/navigator_agent_copy_test.go` uses: a project clone with no tracked folder and a scaffold in it; `EnsureNavigatorInWorktree` on an agent workspace; `git add -A` in the workspace stages no path of the folder and stages a file outside it.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'NavigatorTrackedOnBaseBranch|NavigatorGitExclude|NavigatorExcludeInAgentWorkspace|EnsureNavigatorInWorktree|NavigatorBootstrap'` passes; paste the output into the PR body.
+- [ ] Read HEAD of the workspace in the helper again -> the continuation case fails
+- [ ] Take the branch from GetDefaultBranch and ignore the argument -> the case of the configured base branch dev fails
+- [ ] Remove the fetch before the read -> the case of the old remote ref fails
+- [ ] The PR body names the two call places of the runner and the value of the base branch at each.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The removal of a line that the helper wrote before. A pooled worktree. The order of the scaffold and the helper. A project in a subdirectory of its repository. The write of the exclude file. A change to a tracked Navigator file of a task branch (the exclude line has no effect on a tracked path). These are a later issue of TASK-690 or a known limit.
+
 ### LEG N4 — repo: qf-studio/pilot — title: fix(executor): the Navigator exclude is safe with plain worktrees — the line of Pilot is removed when the repository tracks the folder, a pooled worktree starts clean, and a failed scaffold or git command leaves no gap
 
-probe: present qf-studio/pilot func[[:space:]]navigatorTrackedOnBase\(
+probe: present qf-studio/pilot func[[:space:]]navigatorTrackedOnBaseBranch\(
 probe: present qf-studio/pilot func[[:space:]]\(m[[:space:]]\*WorktreeManager\)[[:space:]]preparePooledWorktree\(
 probe: present qf-studio/pilot func[[:space:]]agentReplaceFile\(
 probe: absent  qf-studio/pilot func[[:space:]]removeNavigatorGitExclud[e]\(
@@ -468,7 +554,7 @@ probe: absent  qf-studio/pilot func[[:space:]]removeNavigatorGitExclud[e]\(
 
 This issue is for this repository (qf-studio/pilot); the code is in the working tree.
 
-Navigator TASK-690. `ensureNavigatorGitExclude` in `internal/executor/navigator_git_exclude.go` adds one line for the Navigator folder (the folder with the name .agent at the root) to the info/exclude file of the git directory of a workspace, when the base branch of the project does not track the folder (`navigatorTrackedOnBase`).
+Navigator TASK-690. `ensureNavigatorGitExclude` in `internal/executor/navigator_git_exclude.go` adds one line for the Navigator folder (the folder with the name .agent at the root) to the info/exclude file of the git directory of a workspace, when the base branch of the project does not track the folder (`navigatorTrackedOnBaseBranch`).
 
 With no agent user, a workspace is a git worktree of the project clone, and `git rev-parse --git-path info/exclude` names the file of the COMMON git directory: the clone and each worktree share it. The session review of the pull request of GH-7135, verified by one research pass with git experiments on 12-16, left these faults for that mode:
 
@@ -482,12 +568,12 @@ With no agent user, a workspace is a git worktree of the project clone, and `git
 ## Scope
 
 1. The line of Pilot gets a mark: the helper writes a comment line "# pilot: Navigator folder, not tracked on the base branch" directly before the folder line. A new function `removeNavigatorGitExclude(ctx context.Context, workspacePath string) error` removes that comment line and the folder line after it, and no other line. A folder line with no mark before it is the user's own line: leave it.
-2. When `navigatorTrackedOnBase` is true, the helper calls the removal (it did nothing before). A file from GH-7135 that has the folder line with no mark keeps it; say so in the pull request body.
+2. When `navigatorTrackedOnBaseBranch` is true, the helper calls the removal (it did nothing before). A file from GH-7135 that has the folder line with no mark keeps it; say so in the pull request body.
 3. The write: replace the whole-file write by `agentReplaceFile` in `internal/executor/agent_files.go` (a new file and a rename), for the add and for the removal, and guard the read and the write of one exclude file with a mutex for each file path inside the process.
 4. `preparePooledWorktree`: after `git clean -fd`, remove the Navigator folder of the pooled worktree when the base branch does not track it (when it is tracked, the reset of the function restores it). Use the file route of the worktree (`agentFileRoute`), as the other writes of this file do.
 5. `maybeInitNavigator` and `ensureNavigatorScaffold`: call `excludeNavigatorFromGit` also when the scaffold returns an error (before the return).
 6. An error of a git command in this file carries the error text of git: read stderr of the command (for example with a combined output for the message) and add its trimmed text to the wrapped error.
-7. A project in a subdirectory: read `git rev-parse --show-prefix` in the workspace path. With a prefix that is not empty, the folder line is the prefix and the folder name with a slash before and after, and `navigatorTrackedOnBase` reads the folder under that prefix. With an empty prefix nothing changes.
+7. A project in a subdirectory: read `git rev-parse --show-prefix` in the workspace path. With a prefix that is not empty, the folder line is the prefix and the folder name with a slash before and after, and `navigatorTrackedOnBaseBranch` reads the folder under that prefix. With an empty prefix nothing changes.
 8. Tests, table-driven, temporary repositories only:
    - The line with its mark is written one time; the removal takes both lines and keeps each other line; a folder line with no mark stays.
    - A repository with the marked line whose base branch now tracks the folder: after the helper, a new file of the folder IS staged by `git add -A`.
@@ -576,3 +662,5 @@ A change of the bundle transport. A deeper fetch from the remote of the project 
 - N3 → https://github.com/qf-studio/pilot/issues/7143
 - L2 → https://github.com/qf-studio/pilot/issues/7147
 - S3 → https://github.com/qf-studio/pilot/issues/7148
+- L3 → https://github.com/qf-studio/pilot/issues/7155
+- N5 → https://github.com/qf-studio/pilot/issues/7156
