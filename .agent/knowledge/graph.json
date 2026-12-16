@@ -10837,6 +10837,55 @@
         ],
         "created": "2026-12-16",
         "last_validated": "2026-12-16"
+      },
+      "autopilot-merges-on-green-checks-a-draft-holds-the-review": {
+        "type": "learning",
+        "summary": "On 12-16 PR 7146 and PR 7154 merged before or without the session review; the checks take about 20 minutes and a review with its verification pass takes longer. The autopilot never merges a draft and treats it as a normal state (the rule of GH-5263 in the merge stage of the autopilot controller). Hold: gh pr ready <PR> --undo at once after the pull request opens; gh pr ready <PR> and a merge after the review. A watch that sets drafts must stay active until each ticket has its pull request: a watch that ends at its first event left a gap while the session waited two hours in a question dialog.",
+        "path": "memories/learnings/autopilot-merges-on-green-checks-a-draft-holds-the-review.md",
+        "confidence": 0.9,
+        "concepts": [
+          "workflow",
+          "testing"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "pre-pr-review-falls-back-to-the-diff-with-run-as-user": {
+        "type": "pitfall",
+        "summary": "The pre-PR review is the post-merge reviewer with the pre-merge flag; it has a read-only checkout mode (Read, Grep, Glob, 40 turns). On a host with run_as_user the agent user owns the review worktree and the daemon user cannot write its settings file ('permission denied'), so each review reads the diff only. The only sign is the Warn line 'post-merge review: checkout unavailable, reviewing the diff only' in the daemon log; the pull request body shows a normal verdict. On 12-16 seven reviews approved changes of which five had a real fault in a caller outside the diff.",
+        "path": "memories/pitfalls/pre-pr-review-falls-back-to-the-diff-with-run-as-user.md",
+        "confidence": 0.9,
+        "concepts": [
+          "testing",
+          "deployment",
+          "workflow"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "research-agent-experiments-need-a-cd-guard": {
+        "type": "pitfall",
+        "summary": "On 12-16 a navigator-research pass ran 'rm -rf web .agent build/new.go' in the home folder of the founder, because the cd into its scratch directory failed and the next command ran in the old directory. No proof exists of what was there before. Each later brief had this rule and no fault occurred: an experiment is ONE command of the form d=$(mktemp -d) && cd \"$d\" && pwd && <commands joined with &&>; no rm -rf on a relative path; remove the scratch directory only after a check that its path starts with the temporary root.",
+        "path": "memories/pitfalls/research-agent-experiments-need-a-cd-guard.md",
+        "confidence": 0.9,
+        "concepts": [
+          "workflow",
+          "context"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
+      },
+      "git-staging-rules-three-traps-of-the-lint-amend": {
+        "type": "pitfall",
+        "summary": "(1) git add -- <path> exits 128 for a path that is only deleted in the index (git rm): a path list from git status cannot replace git add -A. (2) git diff --cached --diff-filter=A --no-renames lists the target of a move as an added path; a reset of that path leaves a bare deletion in the commit; use -M so a move is not an added path. (3) GetDefaultBranch gives the default branch of the remote and keeps only the last part of a name with a slash; the base branch of a task comes from default_branch or branch_from of the project config (task.BaseBranch), and detectOriginDefaultBranch keeps slashes. Each trap came from a ticket text of the planning session, not from the executor.",
+        "path": "memories/pitfalls/git-staging-rules-three-traps-of-the-lint-amend.md",
+        "confidence": 0.9,
+        "concepts": [
+          "git",
+          "testing"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
       }
     }
   },
@@ -16340,6 +16389,51 @@
       "from": "TASK-691",
       "to": "workflow",
       "type": "implements"
+    },
+    {
+      "from": "autopilot-merges-on-green-checks-a-draft-holds-the-review",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "autopilot-merges-on-green-checks-a-draft-holds-the-review",
+      "to": "testing",
+      "type": "relates_to"
+    },
+    {
+      "from": "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
+      "to": "testing",
+      "type": "relates_to"
+    },
+    {
+      "from": "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
+      "to": "deployment",
+      "type": "relates_to"
+    },
+    {
+      "from": "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "research-agent-experiments-need-a-cd-guard",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "research-agent-experiments-need-a-cd-guard",
+      "to": "context",
+      "type": "relates_to"
+    },
+    {
+      "from": "git-staging-rules-three-traps-of-the-lint-amend",
+      "to": "git",
+      "type": "relates_to"
+    },
+    {
+      "from": "git-staging-rules-three-traps-of-the-lint-amend",
+      "to": "testing",
+      "type": "relates_to"
     }
   ],
   "concept_index": {
@@ -17035,7 +17129,8 @@
       "TASK-690",
       "task-main-commit-is-the-agents-own-commit",
       "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
-      "TASK-691"
+      "TASK-691",
+      "research-agent-experiments-need-a-cd-guard"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17396,7 +17491,8 @@
       "TASK-688",
       "TASK-690",
       "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
-      "TASK-691"
+      "TASK-691",
+      "pre-pr-review-falls-back-to-the-diff-with-run-as-user"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17696,7 +17792,8 @@
       "mem-325",
       "task-main-commit-is-the-agents-own-commit",
       "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
-      "two-run-test-without-worktrees-collides-on-index-lock-on-macos"
+      "two-run-test-without-worktrees-collides-on-index-lock-on-macos",
+      "git-staging-rules-three-traps-of-the-lint-amend"
     ],
     "git-operations": [
       "mem-011",
@@ -18608,7 +18705,10 @@
       "TASK-690",
       "count-source-must-see-every-execute-caller",
       "two-run-test-without-worktrees-collides-on-index-lock-on-macos",
-      "TASK-691"
+      "TASK-691",
+      "autopilot-merges-on-green-checks-a-draft-holds-the-review",
+      "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
+      "git-staging-rules-three-traps-of-the-lint-amend"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18786,7 +18886,10 @@
       "task-main-commit-is-the-agents-own-commit",
       "count-source-must-see-every-execute-caller",
       "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
-      "TASK-691"
+      "TASK-691",
+      "autopilot-merges-on-green-checks-a-draft-holds-the-review",
+      "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
+      "research-agent-experiments-need-a-cd-guard"
     ],
     "workflow-discipline": [
       "TASK-359",
