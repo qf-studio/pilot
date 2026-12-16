@@ -4051,7 +4051,7 @@
       "TASK-687": {
         "path": ".agent/tasks/TASK-687-a-run-that-just-started-keeps-its-real-status.md",
         "title": "A run that just started keeps its real status \u2014 the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event",
-        "status": "dispatched",
+        "status": "merged",
         "concepts": [
           "deployment",
           "api",
@@ -4070,7 +4070,7 @@
       "TASK-688": {
         "path": ".agent/tasks/TASK-688-control-tools-review-repairs.md",
         "title": "Control tools, review repairs \u2014 an operator pause holds the self-upgrade, the upgrade call gives a true answer, and the admission tools say what they did",
-        "status": "dispatched",
+        "status": "merged",
         "concepts": [
           "theory of mind",
           "knowledge",
