@@ -310,7 +310,7 @@ func TestNavigatorBootstrap_AutoDoesNotRunTwice(t *testing.T) {
 	b := &bootstrapFakeBackend{script: fillingScript(t, dir)}
 	r := newBootstrapRunner(b, "auto")
 
-	if err := r.maybeInitNavigator(context.Background(), dir, dir); err != nil {
+	if err := r.maybeInitNavigator(context.Background(), dir, dir, ""); err != nil {
 		t.Fatalf("first maybeInitNavigator: %v", err)
 	}
 	if n := b.callCount(); n != 1 {
@@ -318,7 +318,7 @@ func TestNavigatorBootstrap_AutoDoesNotRunTwice(t *testing.T) {
 	}
 	// Even with a fresh runner (daemon restart) the filled README is the guard.
 	r2 := newBootstrapRunner(b, "auto")
-	if err := r2.maybeInitNavigator(context.Background(), dir, dir); err != nil {
+	if err := r2.maybeInitNavigator(context.Background(), dir, dir, ""); err != nil {
 		t.Fatalf("second maybeInitNavigator: %v", err)
 	}
 	if n := b.callCount(); n != 1 {
@@ -332,7 +332,7 @@ func TestNavigatorBootstrap_AutoSkipsFilledReadme(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &bootstrapFakeBackend{}
-	if err := newBootstrapRunner(b, "auto").maybeInitNavigator(context.Background(), dir, dir); err != nil {
+	if err := newBootstrapRunner(b, "auto").maybeInitNavigator(context.Background(), dir, dir, ""); err != nil {
 		t.Fatalf("maybeInitNavigator: %v", err)
 	}
 	if n := b.callCount(); n != 0 {
@@ -394,7 +394,7 @@ func TestNavigatorBootstrap_InitSkippedWhenCloneNavigatorDisabled(t *testing.T) 
 		return false
 	})
 
-	if err := r.maybeInitNavigator(context.Background(), execDir, cloneDir); err != nil {
+	if err := r.maybeInitNavigator(context.Background(), execDir, cloneDir, ""); err != nil {
 		t.Fatalf("maybeInitNavigator: %v", err)
 	}
 
@@ -411,7 +411,7 @@ func TestNavigatorBootstrap_AutoRetriesOnlyOncePerProcess(t *testing.T) {
 	b := &bootstrapFakeBackend{} // never fills the README
 	r := newBootstrapRunner(b, "auto")
 	for i := 0; i < 3; i++ {
-		if err := r.maybeInitNavigator(context.Background(), dir, dir); err != nil {
+		if err := r.maybeInitNavigator(context.Background(), dir, dir, ""); err != nil {
 			t.Fatalf("maybeInitNavigator: %v", err)
 		}
 	}
@@ -444,7 +444,7 @@ func TestNavigatorBootstrap_ManualAndOffDoNothingAutomatically(t *testing.T) {
 	for _, mode := range []string{"", "manual", "off", "bogus"} {
 		dir := fixtureClone(t)
 		b := &bootstrapFakeBackend{}
-		if err := newBootstrapRunner(b, mode).maybeInitNavigator(context.Background(), dir, dir); err != nil {
+		if err := newBootstrapRunner(b, mode).maybeInitNavigator(context.Background(), dir, dir, ""); err != nil {
 			t.Fatalf("mode %q: %v", mode, err)
 		}
 		if n := b.callCount(); n != 0 {

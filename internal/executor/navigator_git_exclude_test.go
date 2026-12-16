@@ -77,6 +77,17 @@ func porcelainNavigatorPaths(t *testing.T, dir string) []string {
 	return paths
 }
 
+// excludeFromProjectForTest is ensureNavigatorGitExclude for ws with the
+// answer of navigatorTrackedOnBaseBranch for project and the default branch.
+func excludeFromProjectForTest(ws, project string) error {
+	ctx := context.Background()
+	tracked, err := navigatorTrackedOnBaseBranch(ctx, project, "")
+	if err != nil {
+		return err
+	}
+	return ensureNavigatorGitExclude(ctx, ws, tracked)
+}
+
 func trackNavigatorFolder(t *testing.T, repo string) {
 	t.Helper()
 	writeExcludeTestFile(t, repo, ".agent/DEVELOPMENT-README.md", "# Nav\n")
@@ -121,7 +132,7 @@ func TestEnsureNavigatorGitExclude(t *testing.T) {
 				}
 			}
 			for i := 0; i < tt.calls; i++ {
-				if err := ensureNavigatorGitExclude(context.Background(), repo); err != nil {
+				if err := excludeFromProjectForTest(repo, repo); err != nil {
 					t.Fatalf("call %d: %v", i+1, err)
 				}
 			}
@@ -147,7 +158,7 @@ func TestEnsureNavigatorGitExclude(t *testing.T) {
 
 func TestEnsureNavigatorGitExclude_AddAllStagesOnlyOutside(t *testing.T) {
 	repo := setupIsolatedTestRepo(t)
-	if err := ensureNavigatorGitExclude(context.Background(), repo); err != nil {
+	if err := excludeFromProjectForTest(repo, repo); err != nil {
 		t.Fatal(err)
 	}
 	writeExcludeTestFile(t, repo, ".agent/DEVELOPMENT-README.md", "# Nav\n")
@@ -164,7 +175,7 @@ func TestEnsureNavigatorGitExclude_AddAllStagesOnlyOutside(t *testing.T) {
 func TestEnsureNavigatorGitExclude_TrackedFolderStagesMemory(t *testing.T) {
 	repo := setupIsolatedTestRepo(t)
 	trackNavigatorFolder(t, repo)
-	if err := ensureNavigatorGitExclude(context.Background(), repo); err != nil {
+	if err := excludeFromProjectForTest(repo, repo); err != nil {
 		t.Fatal(err)
 	}
 	const memory = ".agent/knowledge/memories/learnings/new.md"
@@ -183,7 +194,7 @@ func TestEnsureNavigatorGitExclude_Worktree(t *testing.T) {
 	excludeTestGit(t, repo, "worktree", "add", "-b", "pilot/GH-1", wt, "main")
 	writeExcludeTestFile(t, wt, ".agent/DEVELOPMENT-README.md", "# Nav\n")
 
-	if err := ensureNavigatorGitExclude(context.Background(), wt); err != nil {
+	if err := excludeFromProjectForTest(wt, repo); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,7 +217,7 @@ func TestEnsureNavigatorInWorktree_UntrackedFolderStaysOutOfGitStatus(t *testing
 	wt := filepath.Join(t.TempDir(), "wt")
 	excludeTestGit(t, repo, "worktree", "add", "-b", "pilot/GH-2", wt, "main")
 
-	if err := EnsureNavigatorInWorktree(repo, wt); err != nil {
+	if err := EnsureNavigatorInWorktree(repo, wt, ""); err != nil {
 		t.Fatalf("EnsureNavigatorInWorktree: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(wt, ".agent", "DEVELOPMENT-README.md")); err != nil {
@@ -232,7 +243,7 @@ func TestEnsureNavigatorGitExclude_RunAsUser(t *testing.T) {
 	writeExcludeTestFile(t, f.ws, ".git/info/exclude", "# custom\n")
 	f.lock(t)
 
-	if err := ensureNavigatorGitExclude(context.Background(), f.ws); err != nil {
+	if err := excludeFromProjectForTest(f.ws, f.ws); err != nil {
 		t.Fatalf("ensureNavigatorGitExclude: %v", err)
 	}
 	got := readTestFile(t, filepath.Join(f.ws, ".git", "info", "exclude"))
@@ -260,4 +271,279 @@ func TestEnsureNavigatorGitExclude_RunAsUser(t *testing.T) {
 	if writes == 0 {
 		t.Errorf("info/exclude was not read or written as the agent user: %q", calls)
 	}
+}
+
+// baseBranchFixture is a bare remote and a seed repository that pushes to it.
+// The project clone is made by clone, after the setup of a case.
+type baseBranchFixture struct {
+	remote string
+	seed   string
+}
+
+// newBaseBranchFixture makes a bare remote whose default branch is
+// defaultBranch, with one commit (README.md) pushed from the seed.
+func newBaseBranchFixture(t *testing.T, defaultBranch string) *baseBranchFixture {
+	t.Helper()
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+	}
+	f := &baseBranchFixture{remote: t.TempDir(), seed: t.TempDir()}
+	excludeTestGit(t, f.remote, "init", "--bare", "-b", defaultBranch)
+	excludeTestGit(t, f.seed, "init", "-b", defaultBranch)
+	excludeTestGit(t, f.seed, "config", "user.email", "test@example.com")
+	excludeTestGit(t, f.seed, "config", "user.name", "Test User")
+	excludeTestGit(t, f.seed, "remote", "add", "origin", f.remote)
+	f.commit(t, "README.md", "initial")
+	f.push(t, defaultBranch)
+	return f
+}
+
+// commit writes rel in the seed on its current branch and commits it.
+func (f *baseBranchFixture) commit(t *testing.T, rel, msg string) {
+	t.Helper()
+	writeExcludeTestFile(t, f.seed, rel, msg+"\n")
+	excludeTestGit(t, f.seed, "add", "--", rel)
+	excludeTestGit(t, f.seed, "commit", "-m", msg)
+}
+
+// branch makes branch in the seed from the commit from and checks it out.
+func (f *baseBranchFixture) branch(t *testing.T, branch, from string) {
+	t.Helper()
+	excludeTestGit(t, f.seed, "checkout", "-b", branch, from)
+}
+
+func (f *baseBranchFixture) push(t *testing.T, branch string) {
+	t.Helper()
+	excludeTestGit(t, f.seed, "push", "origin", branch+":"+branch)
+}
+
+// clone is a project clone of the remote, with origin/HEAD set.
+func (f *baseBranchFixture) clone(t *testing.T) string {
+	t.Helper()
+	project := filepath.Join(t.TempDir(), "project")
+	excludeTestGit(t, filepath.Dir(project), "clone", f.remote, project)
+	excludeTestGit(t, project, "config", "user.email", "test@example.com")
+	excludeTestGit(t, project, "config", "user.name", "Test User")
+	return project
+}
+
+func TestNavigatorTrackedOnBaseBranch(t *testing.T) {
+	const navFile = ".agent/DEVELOPMENT-README.md"
+	tests := []struct {
+		name          string
+		defaultBranch string
+		// setup returns the project clone.
+		setup   func(t *testing.T, f *baseBranchFixture) string
+		base    string
+		want    bool
+		wantErr bool
+	}{
+		{
+			name: "the base branch has the folder",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				f.commit(t, navFile, "nav")
+				f.push(t, "main")
+				return f.clone(t)
+			},
+			base: "main", want: true,
+		},
+		{
+			name:  "the base branch has no folder",
+			setup: func(t *testing.T, f *baseBranchFixture) string { return f.clone(t) },
+			base:  "main", want: false,
+		},
+		{
+			name: "a configured base branch dev has the folder, the default branch has none",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				f.branch(t, "dev", "main")
+				f.commit(t, navFile, "nav on dev")
+				f.push(t, "dev")
+				return f.clone(t)
+			},
+			base: "dev", want: true,
+		},
+		{
+			name: "the default branch has the folder, a configured base branch dev has none",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				f.branch(t, "dev", "main")
+				f.push(t, "dev")
+				excludeTestGit(t, f.seed, "checkout", "main")
+				f.commit(t, navFile, "nav on main")
+				f.push(t, "main")
+				return f.clone(t)
+			},
+			base: "dev", want: false,
+		},
+		{
+			name: "a base branch with a slash in its name",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				f.branch(t, "release/1.x", "main")
+				f.commit(t, navFile, "nav on release")
+				f.push(t, "release/1.x")
+				return f.clone(t)
+			},
+			base: "release/1.x", want: true,
+		},
+		{
+			name:          "an empty name takes a default branch with a slash in its name",
+			defaultBranch: "release/1.x",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				f.commit(t, navFile, "nav")
+				f.push(t, "release/1.x")
+				return f.clone(t)
+			},
+			base: "", want: true,
+		},
+		{
+			name: "an empty name takes the default branch of the remote, not HEAD of the clone",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				f.commit(t, navFile, "nav")
+				f.push(t, "main")
+				project := f.clone(t)
+				excludeTestGit(t, project, "checkout", "-b", "other", "HEAD~1")
+				return project
+			},
+			base: "", want: true,
+		},
+		{
+			name: "only a local branch exists",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				project := setupIsolatedTestRepo(t)
+				excludeTestGit(t, project, "checkout", "-b", "dev")
+				trackNavigatorFolder(t, project)
+				excludeTestGit(t, project, "checkout", "main")
+				return project
+			},
+			base: "dev", want: true,
+		},
+		{
+			name: "a repository with no commit",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				project := t.TempDir()
+				excludeTestGit(t, project, "init", "-b", "main")
+				return project
+			},
+			base: "main", want: false,
+		},
+		{
+			name: "the remote ref of the clone is old and the remote has a new commit with the folder",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				project := f.clone(t)
+				f.commit(t, navFile, "nav")
+				f.push(t, "main")
+				return project
+			},
+			base: "main", want: true,
+		},
+		{
+			name: "a remote that cannot be reached: the ref as it is",
+			setup: func(t *testing.T, f *baseBranchFixture) string {
+				project := f.clone(t)
+				f.commit(t, navFile, "nav")
+				f.push(t, "main")
+				// origin/main has the folder, the local main has none.
+				excludeTestGit(t, project, "fetch", "origin")
+				excludeTestGit(t, project, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+				return project
+			},
+			base: "main", want: true,
+		},
+		{
+			name:    "a path that is no repository",
+			setup:   func(t *testing.T, f *baseBranchFixture) string { return t.TempDir() },
+			base:    "main",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			def := tt.defaultBranch
+			if def == "" {
+				def = "main"
+			}
+			f := newBaseBranchFixture(t, def)
+			project := tt.setup(t, f)
+			got, err := navigatorTrackedOnBaseBranch(context.Background(), project, tt.base)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("navigatorTrackedOnBaseBranch(%q) error = %v, want error %v", tt.base, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("navigatorTrackedOnBaseBranch(%q) = %v, want %v", tt.base, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestNavigatorGitExclude_ContinuationOnTaskBranch: the base branch has no
+// Navigator folder, the task branch of an older run has one committed
+// Navigator file, the workspace is on that task branch. The line is written
+// and `git add -A` stages no new path of the folder.
+func TestNavigatorGitExclude_ContinuationOnTaskBranch(t *testing.T) {
+	f := newBaseBranchFixture(t, "main")
+	project := f.clone(t)
+	ws := filepath.Join(t.TempDir(), "ws")
+	excludeTestGit(t, project, "worktree", "add", "-b", "pilot/GH-1", ws, "origin/main")
+	writeExcludeTestFile(t, ws, ".agent/DEVELOPMENT-README.md", "# Nav\n")
+	excludeTestGit(t, ws, "add", "-A")
+	excludeTestGit(t, ws, "commit", "-m", "older run committed the Navigator folder")
+
+	// The copy of this run brings new Navigator files.
+	writeExcludeTestFile(t, ws, ".agent/knowledge/memories/learnings/new.md", "learning\n")
+	writeExcludeTestFile(t, ws, ".agent/tasks/TASK-1.md", "task\n")
+	writeExcludeTestFile(t, ws, "main.go", "package main\n")
+
+	excludeNavigatorFromGit(context.Background(), nil, ws, project, "main")
+
+	if n, content := excludeLineCount(t, ws); n != 1 {
+		t.Fatalf("info/exclude has %d Navigator lines, want 1:\n%s", n, content)
+	}
+	excludeTestGit(t, ws, "add", "-A")
+	added := excludeTestGit(t, ws, "diff", "--cached", "--name-only", "--diff-filter=A")
+	for _, p := range strings.Split(added, "\n") {
+		if strings.HasPrefix(p, ".agent/") {
+			t.Errorf("git add -A staged the new Navigator path %s (staged: %q)", p, added)
+		}
+	}
+	if added != "main.go" {
+		t.Errorf("git add -A staged %q, want main.go", added)
+	}
+}
+
+// TestNavigatorExcludeInAgentWorkspace: with run_as_user set, a project clone
+// that does not track the folder and has a scaffold in it, and an agent
+// workspace: after EnsureNavigatorInWorktree `git add -A` in the workspace
+// stages no path of the folder and stages a file outside it.
+func TestNavigatorExcludeInAgentWorkspace(t *testing.T) {
+	fx := newAgentFilesFixture(t, "")
+	f := newBaseBranchFixture(t, "main")
+	project := f.clone(t)
+	writeExcludeTestFile(t, project, ".agent/DEVELOPMENT-README.md", "# Nav\n")
+	writeExcludeTestFile(t, project, ".agent/knowledge/graph.json", "{}\n")
+
+	excludeTestGit(t, filepath.Dir(fx.ws), "clone", project, fx.ws)
+	excludeTestGit(t, fx.ws, "config", "user.email", "test@example.com")
+	excludeTestGit(t, fx.ws, "config", "user.name", "Test User")
+	fx.lock(t)
+
+	if err := EnsureNavigatorInWorktree(project, fx.ws, "main"); err != nil {
+		t.Fatalf("EnsureNavigatorInWorktree: %v", err)
+	}
+
+	fx.asAgent(t, func() {
+		if _, err := os.Stat(filepath.Join(fx.ws, ".agent", "DEVELOPMENT-README.md")); err != nil {
+			t.Fatalf("Navigator not copied into the workspace: %v", err)
+		}
+		writeExcludeTestFile(t, fx.ws, "main.go", "package main\n")
+		excludeTestGit(t, fx.ws, "add", "-A")
+		staged := excludeTestGit(t, fx.ws, "diff", "--cached", "--name-only")
+		if strings.Contains(staged, ".agent") {
+			t.Errorf("git add -A staged Navigator paths: %q", staged)
+		}
+		if staged != "main.go" {
+			t.Errorf("git add -A staged %q, want main.go", staged)
+		}
+	})
 }

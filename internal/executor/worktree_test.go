@@ -765,7 +765,7 @@ func TestEnsureNavigatorInWorktree(t *testing.T) {
 	}
 
 	// Ensure Navigator in worktree
-	if err := EnsureNavigatorInWorktree(sourceRepo, worktreePath); err != nil {
+	if err := EnsureNavigatorInWorktree(sourceRepo, worktreePath, ""); err != nil {
 		t.Fatalf("EnsureNavigatorInWorktree failed: %v", err)
 	}
 
@@ -782,7 +782,7 @@ func TestEnsureNavigatorInWorktree_NoSource(t *testing.T) {
 	worktreePath := t.TempDir()
 
 	// Should succeed - will defer to maybeInitNavigator in runner
-	if err := EnsureNavigatorInWorktree(sourceRepo, worktreePath); err != nil {
+	if err := EnsureNavigatorInWorktree(sourceRepo, worktreePath, ""); err != nil {
 		t.Errorf("expected no error, got: %v", err)
 	}
 }

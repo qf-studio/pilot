@@ -266,8 +266,10 @@ func (r *Runner) updateNavigatorDocsAfterTask(log *slog.Logger, task *Task, resu
 //
 // executionPath is where the scaffold lives (a worktree when isolation is
 // active); projectPath is the registered clone path the config knows, used for
-// the per-project `navigator: false` lookup (GH-5739).
-func (r *Runner) maybeInitNavigator(ctx context.Context, executionPath, projectPath string) error {
+// the per-project `navigator: false` lookup (GH-5739) and the clone the git
+// exclude asks whether baseBranch (task.BaseBranch) tracks the folder
+// (TASK-690).
+func (r *Runner) maybeInitNavigator(ctx context.Context, executionPath, projectPath, baseBranch string) error {
 	initializer, err := NewNavigatorInitializer(r.log)
 	if err != nil {
 		return fmt.Errorf("failed to create navigator initializer: %w", err)
@@ -282,8 +284,8 @@ func (r *Runner) maybeInitNavigator(ctx context.Context, executionPath, projectP
 		}
 	}
 	// TASK-690: the scaffold (or a folder already there) stays out of git
-	// when the repository does not track it.
-	excludeNavigatorFromGit(ctx, r.log, executionPath)
+	// when the base branch of the task does not track it.
+	excludeNavigatorFromGit(ctx, r.log, executionPath, projectPath, baseBranch)
 
 	r.maybeBootstrapNavigator(ctx, executionPath, projectPath)
 	return nil

@@ -118,7 +118,7 @@ func TestNavigatorCopyIn_RunAsUser(t *testing.T) {
 				tc.seed(t, f.ws)
 			}
 			f.lock(t)
-			if err := EnsureNavigatorInWorktree(src, f.ws); err != nil {
+			if err := EnsureNavigatorInWorktree(src, f.ws, ""); err != nil {
 				t.Fatalf("EnsureNavigatorInWorktree: %v", err)
 			}
 
@@ -411,7 +411,7 @@ func TestNavigatorCopy_OptionEmpty_NoAgentCommand(t *testing.T) {
 	setRunAsStateForTest(t, nil, "")
 	src := newNavigatorSource(t)
 	wt := t.TempDir()
-	if err := EnsureNavigatorInWorktree(src, wt); err != nil {
+	if err := EnsureNavigatorInWorktree(src, wt, ""); err != nil {
 		t.Fatal(err)
 	}
 	var got []string

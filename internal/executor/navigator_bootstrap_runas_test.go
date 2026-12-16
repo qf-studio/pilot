@@ -296,7 +296,7 @@ func TestNavigatorBootstrap_AutoRunsInTheTaskWorkspace(t *testing.T) {
 	b := &runAsBootstrapBackend{script: func(s *bootstrapSession) { s.write(bootstrapArchRel, "# Architecture\n") }}
 	r := newBootstrapRunner(b, "auto")
 
-	if err := r.maybeInitNavigator(context.Background(), ws, e.repo); err != nil {
+	if err := r.maybeInitNavigator(context.Background(), ws, e.repo, ""); err != nil {
 		t.Fatalf("maybeInitNavigator: %v", err)
 	}
 	if dirs := b.sessionDirs(); len(dirs) != 1 || dirs[0] != ws {
