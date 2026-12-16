@@ -1137,6 +1137,33 @@ func TestCommitScopedStaging(t *testing.T) {
 			t.Error("node_modules/some-pkg/bin.js should remain untracked after commit")
 		}
 	})
+
+	// GH-7136: a rename is two -z entries; the old path has no status prefix
+	// and must not reach git add with its first three characters cut.
+	t.Run("rename commits the new path", func(t *testing.T) {
+		write("internal/oldname.go", "package oldname")
+		if _, err := git.Commit(ctx, "feat: add oldname"); err != nil {
+			t.Fatalf("Commit failed: %v", err)
+		}
+		mv := exec.Command("git", "mv", "internal/oldname.go", "internal/newname.go")
+		mv.Dir = dir
+		if out, err := mv.CombinedOutput(); err != nil {
+			t.Fatalf("git mv: %v: %s", err, out)
+		}
+		if _, err := git.Commit(ctx, "refactor: rename oldname"); err != nil {
+			t.Fatalf("Commit failed: %v", err)
+		}
+		cmd := exec.Command("git", "show", "--name-status", "--format=", "HEAD")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git show: %v", err)
+		}
+		if got := strings.Fields(string(out)); len(got) != 3 || !strings.HasPrefix(got[0], "R") ||
+			got[1] != "internal/oldname.go" || got[2] != "internal/newname.go" {
+			t.Errorf("HEAD = %q, want the rename of internal/oldname.go to internal/newname.go", out)
+		}
+	})
 }
 
 // TestStripUnindexedMemoryDocs covers GH-4286: a task whose session commits a

@@ -390,14 +390,19 @@ func TestLintAmendLeavesOutChangedHookSettings(t *testing.T) {
 		t.Errorf("staged leftover after the amend: %q", staged)
 	}
 
-	// The file is back: the amend stages every change as before.
+	// The file is back: the settings file is still an excluded path of the
+	// commit step (GH-7136), so the amend stages nothing and HEAD stays.
 	logs.Reset()
 	g.hookSettingsLeftChanged = func() bool { return false }
+	before := wsGit(t, ws, "rev-parse", "HEAD")
 	if err := g.stageAndAmendCommit(context.Background(), "lint fix"); err != nil {
 		t.Fatalf("stageAndAmendCommit: %v", err)
 	}
-	if files := wsGit(t, ws, "show", "--name-only", "--format=", "HEAD"); !strings.Contains(files, "settings.json") {
-		t.Errorf("the amend without the guard left out a file of the project: %q", files)
+	if files := wsGit(t, ws, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "settings.json") {
+		t.Errorf("the amend holds the excluded settings file: %q", files)
+	}
+	if after := wsGit(t, ws, "rev-parse", "HEAD"); after != before {
+		t.Errorf("HEAD = %s, want %s: no stageable path, no amend", after, before)
 	}
 	if strings.Contains(logs.String(), "level=DEBUG") {
 		t.Errorf("a Debug line with the file back:\n%s", logs.String())

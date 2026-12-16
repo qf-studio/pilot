@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 )
 
@@ -131,21 +130,8 @@ func discardReviewEdits(ctx context.Context, log *slog.Logger, git *GitOperation
 }
 
 // dirtyProjectPaths lists dirty paths (staged, unstaged, untracked) that are
-// not part of the excluded Navigator/scaffold set.
+// not part of the excluded Navigator/scaffold set: the paths the commit step
+// stages (stageablePaths).
 func (g *GitOperations) dirtyProjectPaths(ctx context.Context) ([]string, error) {
-	out, err := g.gitOutput(ctx, "status", "--porcelain", "-z")
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, entry := range strings.Split(strings.TrimRight(out, "\x00"), "\x00") {
-		// "XY path"; the bare origin-path entry that follows a rename has no XY prefix.
-		if len(entry) < 4 || entry[2] != ' ' {
-			continue
-		}
-		if p := entry[3:]; !isExcluded(p) {
-			paths = append(paths, p)
-		}
-	}
-	return paths, nil
+	return g.stageablePaths(ctx)
 }
