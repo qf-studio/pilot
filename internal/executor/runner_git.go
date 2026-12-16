@@ -281,6 +281,9 @@ func (r *Runner) maybeInitNavigator(ctx context.Context, executionPath, projectP
 			return err
 		}
 	}
+	// TASK-690: the scaffold (or a folder already there) stays out of git
+	// when the repository does not track it.
+	excludeNavigatorFromGit(ctx, r.log, executionPath)
 
 	r.maybeBootstrapNavigator(ctx, executionPath, projectPath)
 	return nil
