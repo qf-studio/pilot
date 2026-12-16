@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"sync"
 	"testing"
@@ -119,4 +120,35 @@ func TestUpgradeStatusAdapterBeforeChecker(t *testing.T) {
 			t.Errorf("after both goroutines: LatestVersion = %q, want v2.340.0", got)
 		}
 	})
+}
+
+// fakeIDsTaskChecker is an upgrade.TaskChecker that gives fixed ids.
+type fakeIDsTaskChecker struct{ ids []string }
+
+func (f *fakeIDsTaskChecker) GetRunningTaskIDs() []string { return f.ids }
+
+func (f *fakeIDsTaskChecker) WaitForTasks(context.Context, time.Duration) error { return nil }
+
+// TestRunsInProgressAdapter covers GH-7137: the source of runs_in_progress
+// counts the ids of the drain checker of the self-upgrade, each id one time;
+// a nil checker gives 0.
+func TestRunsInProgressAdapter(t *testing.T) {
+	tests := []struct {
+		name    string
+		checker upgrade.TaskChecker
+		want    int
+	}{
+		{"no ids", &fakeIDsTaskChecker{}, 0},
+		{"two ids", &fakeIDsTaskChecker{ids: []string{"GH-1", "bootstrap-pilot-1"}}, 2},
+		{"one id two times", &fakeIDsTaskChecker{ids: []string{"GH-1", "GH-1"}}, 1},
+		{"a nil checker", nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &runsInProgressAdapter{checker: tt.checker}
+			if got := a.RunsInProgress(); got != tt.want {
+				t.Fatalf("RunsInProgress() = %d, want %d", got, tt.want)
+			}
+		})
+	}
 }

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"go/parser"
 	"go/token"
@@ -201,6 +202,49 @@ func TestMCPServerCallsRoutes(t *testing.T) {
 				t.Errorf("call = %s?%s, want %s?%s", calls[0].path, calls[0].query, tt.wantPath, tt.wantQuery)
 			}
 		})
+	}
+}
+
+// TestMCPServerStatusRunsInProgress covers GH-7137: pilot_status gives the
+// key runs_in_progress of the status answer to the caller, and its
+// description names the count.
+func TestMCPServerStatusRunsInProgress(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want float64
+	}{
+		{"no run", `{"starting":false,"runs_in_progress":0}`, 0},
+		{"two runs", `{"starting":false,"runs_in_progress":2}`, 2},
+		{"two runs while starting", `{"starting":true,"runs_in_progress":2}`, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newFakeDaemon(t, http.StatusOK, tt.body)
+			cs := connect(t, Options{BaseURL: d.srv.URL})
+			text, isErr := callTool(t, cs, "pilot_status", nil)
+			if isErr {
+				t.Fatalf("tool error %q", text)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(text), &got); err != nil {
+				t.Fatalf("decode %q: %v", text, err)
+			}
+			if v, ok := got["runs_in_progress"]; !ok || v != tt.want {
+				t.Fatalf("runs_in_progress = %v (present %v), want %v", v, ok, tt.want)
+			}
+		})
+	}
+
+	for _, spec := range tools {
+		if spec.name != "pilot_status" {
+			continue
+		}
+		for _, part := range []string{"runs_in_progress", "lower limit after a read error of the store", "runs_in_progress values are not final"} {
+			if !strings.Contains(spec.description, part) {
+				t.Errorf("pilot_status description lacks %q", part)
+			}
+		}
 	}
 }
 

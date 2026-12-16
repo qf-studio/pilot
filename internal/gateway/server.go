@@ -154,6 +154,16 @@ type UpgradeStatusSource interface {
 	UpgradeStatus() UpgradeStatus
 }
 
+// RunsInProgressSource exposes the count of the runs in progress of the whole
+// daemon to /api/v1/status (GH-7137): the runs in the workers of the
+// dispatcher plus each live bootstrap run, of each project. A hosted console
+// with the read token reads it before a config push, which starts the daemon
+// again. The start code counts the ids of the drain checker of the
+// self-upgrade.
+type RunsInProgressSource interface {
+	RunsInProgress() int
+}
+
 // UpgradeRequestResult is the result word of a request to start the
 // self-upgrade (GH-7059): the answer of POST /api/v1/control/upgrade.
 type UpgradeRequestResult string
@@ -327,6 +337,7 @@ type Server struct {
 	admissionControl         AdmissionControlSource // GH-7053: control routes admission/pause and admission/resume
 	billingOverrideSource    BillingOverrideSource  // GH-6052: runtime billing-mode override
 	upgradeSource            UpgradeStatusSource    // GH-7035: self-upgrade state on /api/v1/status
+	runsInProgressSource     RunsInProgressSource   // GH-7137: runs_in_progress on /api/v1/status; nil = 0
 	upgradeRequestSource     UpgradeRequestSource   // GH-7059: control route upgrade; nil = no self-upgrade (501)
 	taskRetrySource          TaskRetrySource        // GH-7061: control route tasks/{taskId}/retry; nil = no retry (501)
 	budgetStatusSource       BudgetStatusSource     // GH-7037: cost budget on /api/v1/budget; nil = budget off
@@ -817,6 +828,15 @@ func (s *Server) SetUpgradeStatusSource(source UpgradeStatusSource) {
 	s.upgradeSource = source
 }
 
+// SetRunsInProgressSource wires the count of the runs in progress of the
+// whole daemon into /api/v1/status (GH-7137). Call it at both daemon
+// construction sites, before MarkReady.
+func (s *Server) SetRunsInProgressSource(source RunsInProgressSource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runsInProgressSource = source
+}
+
 // SetUpgradeRequestSource wires the start of the self-upgrade into the
 // control route upgrade (GH-7059). Polling mode calls it next to
 // SetUpgradeStatusSource; gateway mode never does.
@@ -1075,6 +1095,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	admSource := s.admissionSource
 	billingSource := s.billingOverrideSource
 	upgSource := s.upgradeSource
+	runsSource := s.runsInProgressSource
 	s.mu.RUnlock()
 
 	resp := map[string]interface{}{
@@ -1110,6 +1131,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp["upgrade"] = upgradeStatusBody(upgSource)
+
+	// GH-7137: the runs in progress of the whole daemon, in each answer and
+	// with no dashboard scope rule; 0 when no source is set.
+	runsInProgress := 0
+	if runsSource != nil {
+		runsInProgress = runsSource.RunsInProgress()
+	}
+	resp["runs_in_progress"] = runsInProgress
 
 	_ = json.NewEncoder(w).Encode(resp)
 }
