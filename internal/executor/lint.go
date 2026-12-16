@@ -269,13 +269,24 @@ func (g *GitOperations) stageAndAmendCommit(ctx context.Context, message string)
 // unstageNewExcludedPaths takes the paths that the index adds against HEAD
 // and for which isExcluded is true out of the index again; the files stay on
 // the disk. A path that HEAD tracks is never in the list, so a change or a
-// deletion of a tracked file of an excluded folder stays staged.
+// deletion of a tracked file of an excluded folder stays staged. The list is
+// read with rename detection: the target of a move of a tracked file is not an
+// added path, so both sides of the move stay staged — a move inside an
+// excluded folder (a task document into its archive folder) and a move from
+// outside into an excluded folder alike. Only a path that is new in the index
+// and has no rename source is taken out.
+//
+// Decision: -M in the command, not --no-renames (GH-7155): with --no-renames
+// the target of a move inside an excluded folder was taken out and the
+// deletion of the old path stayed, so the amend deleted the file and added
+// nothing. -M and not the default, so diff.renames=false on the host does not
+// bring that back.
 //
 // Decision: the paths go to git reset on standard input
 // (--pathspec-from-file), not as arguments: an untracked excluded folder can
 // hold more files than one command line takes.
 func (g *GitOperations) unstageNewExcludedPaths(ctx context.Context) error {
-	out, err := g.gitOutput(ctx, "diff", "--cached", "--name-only", "--diff-filter=A", "--no-renames", "-z")
+	out, err := g.gitOutput(ctx, "diff", "--cached", "--name-only", "--diff-filter=A", "-M", "-z")
 	if err != nil {
 		return fmt.Errorf("failed to list the new paths of the index: %w", err)
 	}

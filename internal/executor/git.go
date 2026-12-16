@@ -693,8 +693,9 @@ func (g *GitOperations) Commit(ctx context.Context, message string) (string, err
 
 // stageablePaths lists the dirty paths (staged, unstaged, untracked, deleted)
 // that the commit step stages: each path of `git status --porcelain -z` for
-// which isExcluded is false. Commit and the lint amend (stageAndAmendCommit)
-// stage this list and no other path.
+// which isExcluded is false. Commit stages the same list (statusPaths); the
+// lint amend (stageAndAmendCommit) does not use it since GH-7147 (git add -A,
+// then unstageNewExcludedPaths).
 func (g *GitOperations) stageablePaths(ctx context.Context) ([]string, error) {
 	stage, _, err := g.statusPaths(ctx)
 	return stage, err
