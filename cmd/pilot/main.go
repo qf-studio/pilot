@@ -4594,18 +4594,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		}
 	}
 
-	// GH-5651: pick the drain adapter by what exists. Dashboard mode has the
-	// Monitor (running-only view, GH-4683); headless mode has none, so poll the
-	// Dispatcher's live workers directly.
-	var upgradeTaskChecker upgrade.TaskChecker
-	switch {
-	case monitor != nil:
-		upgradeTaskChecker = &runningOnlyTaskChecker{monitor: monitor}
-	case dispatcher != nil:
-		upgradeTaskChecker = &liveWorkerTaskChecker{workers: dispatcher}
-	default:
-		upgradeTaskChecker = &upgrade.NoOpTaskChecker{}
-	}
+	upgradeTaskChecker := newUpgradeTaskChecker(monitor, dispatcher, store)
 
 	// Start background version checker for hot reload (GH-369). GH-5651: moved
 	// above the dashboard gate — it only needs program for TUI notifications,
@@ -4964,6 +4953,28 @@ func cleanStartupHooks(cfg *config.Config, projectPath string) {
 			slog.Warn("failed to clean stale hooks", "path", p.Path, "error", err)
 		}
 	}
+}
+
+// newUpgradeTaskChecker picks the drain adapter of the self-upgrade by what
+// exists (GH-5651). Dashboard mode has the Monitor (running-only view,
+// GH-4683); headless mode has none, so poll the Dispatcher's live workers
+// directly. With a store, each choice is wrapped in bootstrapAwareTaskChecker
+// so the upgrade also waits for a bootstrap session of another process
+// (GH-7121).
+func newUpgradeTaskChecker(monitor *executor.Monitor, dispatcher *executor.Dispatcher, store *memory.Store) upgrade.TaskChecker {
+	var checker upgrade.TaskChecker
+	switch {
+	case monitor != nil:
+		checker = &runningOnlyTaskChecker{monitor: monitor}
+	case dispatcher != nil:
+		checker = &liveWorkerTaskChecker{workers: dispatcher}
+	default:
+		checker = &upgrade.NoOpTaskChecker{}
+	}
+	if store != nil {
+		checker = newBootstrapAwareTaskChecker(checker, store)
+	}
+	return checker
 }
 
 // storeTaskChecker adapts memory.Store to the github.TaskChecker interface.

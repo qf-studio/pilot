@@ -23,6 +23,7 @@ import (
 	"github.com/qf-studio/pilot/internal/dashboard"
 	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/gateway"
+	"github.com/qf-studio/pilot/internal/memory"
 	"github.com/qf-studio/pilot/internal/upgrade"
 )
 
@@ -612,6 +613,115 @@ func (c *liveWorkerTaskChecker) WaitForTasks(ctx context.Context, timeout time.D
 			return ctx.Err()
 		case <-deadline:
 			return fmt.Errorf("%w: %d running task(s) still in flight: %v", executor.ErrDrainTimeout, len(ids), ids)
+		case <-ticker.C:
+		}
+	}
+}
+
+// bootstrapUpgradeMargin is added to executor.NavigatorBootstrapTimeLimit()
+// before the self-upgrade stops counting a running bootstrap row as live: the
+// session time limit starts after the row is written, and the bootstrap writes
+// its end event and finishes the row after the session returns. With the
+// 10-minute limit, a row of a dead bootstrap process holds an upgrade for 12
+// minutes at most (GH-7121).
+const bootstrapUpgradeMargin = 2 * time.Minute
+
+// bootstrapUpgradePollInterval is how often bootstrapAwareTaskChecker re-reads
+// the running rows while it waits for a bootstrap session.
+const bootstrapUpgradePollInterval = 5 * time.Second
+
+// bootstrapAwareTaskChecker wraps the drain adapter of the self-upgrade so it
+// also waits for a Navigator bootstrap session in progress (GH-7121). The
+// inner checker sees only runs this daemon holds in memory; the row of
+// `pilot navigator bootstrap` belongs to a different process, so without this
+// wrapper a release restarted the daemon in the middle of a bootstrap session.
+type bootstrapAwareTaskChecker struct {
+	inner upgrade.TaskChecker
+	// rows returns the running executions rows (memory.Store.GetActiveExecutions).
+	rows func() ([]*memory.Execution, error)
+	now  func() time.Time
+	// pollInterval is bootstrapUpgradePollInterval; a field so a test can set it.
+	pollInterval time.Duration
+}
+
+func newBootstrapAwareTaskChecker(inner upgrade.TaskChecker, store *memory.Store) *bootstrapAwareTaskChecker {
+	return &bootstrapAwareTaskChecker{
+		inner:        inner,
+		rows:         store.GetActiveExecutions,
+		now:          time.Now,
+		pollInterval: bootstrapUpgradePollInterval,
+	}
+}
+
+// liveBootstrapIDs returns the task ids of the running bootstrap rows younger
+// than the session time limit plus bootstrapUpgradeMargin. The age counts from
+// StartReference; GetActiveExecutions does not read started_at, so that is
+// created_at, which a bootstrap row writes at its start. A rows error counts
+// as no live bootstrap row (one Warn line), so a store error cannot hang the
+// upgrade.
+func (c *bootstrapAwareTaskChecker) liveBootstrapIDs() []string {
+	rows, err := c.rows()
+	if err != nil {
+		slog.Warn("self-upgrade: cannot read running rows for a bootstrap session; not waiting for one",
+			slog.String("component", "self-upgrade"), slog.Any("error", err))
+		return nil
+	}
+	limit := executor.NavigatorBootstrapTimeLimit() + bootstrapUpgradeMargin
+	now := c.now()
+	var ids []string
+	for _, row := range rows {
+		if row == nil || row.Status != string(executor.ExecStatusRunning) || !executor.IsBootstrapTaskID(row.TaskID) {
+			continue
+		}
+		if age := now.Sub(row.StartReference()); age < 0 || age >= limit {
+			continue
+		}
+		ids = append(ids, row.TaskID)
+	}
+	return ids
+}
+
+// GetRunningTaskIDs returns the ids of the inner checker plus the task id of
+// each live bootstrap row, each id once.
+func (c *bootstrapAwareTaskChecker) GetRunningTaskIDs() []string {
+	ids := c.inner.GetRunningTaskIDs()
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range append(ids, c.liveBootstrapIDs()...) {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// WaitForTasks waits for the inner checker first, then polls until no live
+// bootstrap row is left. timeout bounds both waits together. On the deadline
+// it returns an error wrapping executor.ErrDrainTimeout, so
+// drainTimeoutAlertGate (GH-4609) classifies it as the inner checkers do.
+func (c *bootstrapAwareTaskChecker) WaitForTasks(ctx context.Context, timeout time.Duration) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	if err := c.inner.WaitForTasks(ctx, timeout); err != nil {
+		return err
+	}
+
+	ticker := time.NewTicker(c.pollInterval)
+	defer ticker.Stop()
+	for {
+		ids := c.liveBootstrapIDs()
+		if len(ids) == 0 {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("%w: bootstrap session(s) still in progress: %v", executor.ErrDrainTimeout, ids)
 		case <-ticker.C:
 		}
 	}
