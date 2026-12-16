@@ -4118,7 +4118,21 @@
           "https://github.com/qf-studio/pilot/issues/7142",
           "https://github.com/qf-studio/pilot/issues/7143",
           "https://github.com/qf-studio/pilot/issues/7147",
-          "https://github.com/qf-studio/pilot/issues/7148"
+          "https://github.com/qf-studio/pilot/issues/7148",
+          "https://github.com/qf-studio/pilot/issues/7155",
+          "https://github.com/qf-studio/pilot/issues/7156"
+        ]
+      },
+      "TASK-691": {
+        "path": ".agent/tasks/TASK-691-pre-pr-review-reads-the-repository-with-run-as-user.md",
+        "title": "The pre-PR review reads the repository on a host with run_as_user \u2014 the review checkout works for the agent user, and a review of the diff only says so",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "workflow"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7157"
         ]
       }
     },
@@ -16291,6 +16305,41 @@
       "from": "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
       "to": "context",
       "type": "relates_to"
+    },
+    {
+      "from": "TASK-691",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-691",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-691",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-691",
+      "to": "frontend",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-691",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-691",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-691",
+      "to": "workflow",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16985,7 +17034,8 @@
       "TASK-688",
       "TASK-690",
       "task-main-commit-is-the-agents-own-commit",
-      "record-times-from-the-clock-and-probes-from-a-fresh-checkout"
+      "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
+      "TASK-691"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17345,7 +17395,8 @@
       "TASK-687",
       "TASK-688",
       "TASK-690",
-      "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace"
+      "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
+      "TASK-691"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -17617,7 +17668,8 @@
       "TASK-676",
       "TASK-680",
       "TASK-682",
-      "TASK-683"
+      "TASK-683",
+      "TASK-691"
     ],
     "gateway": [
       "TASK-01",
@@ -18555,7 +18607,8 @@
       "TASK-688",
       "TASK-690",
       "count-source-must-see-every-execute-caller",
-      "two-run-test-without-worktrees-collides-on-index-lock-on-macos"
+      "two-run-test-without-worktrees-collides-on-index-lock-on-macos",
+      "TASK-691"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18732,7 +18785,8 @@
       "TASK-690",
       "task-main-commit-is-the-agents-own-commit",
       "count-source-must-see-every-execute-caller",
-      "record-times-from-the-clock-and-probes-from-a-fresh-checkout"
+      "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
+      "TASK-691"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -19367,11 +19421,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-16T15:19:13.970243+00:00",
+  "last_updated": "2026-12-16T21:20:24.110520+00:00",
   "stats": {
-    "total_nodes": 907,
-    "total_edges": 1079,
-    "memory_count": 494
+    "total_nodes": 913,
+    "total_edges": 1098,
+    "memory_count": 499
   },
   "metadata": {
     "last_updated": null
