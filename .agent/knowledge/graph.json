@@ -10714,6 +10714,20 @@
         ],
         "created": "2026-12-16",
         "last_validated": "2026-12-16"
+      },
+      "box-state-through-the-pilot-mcp-tools-first": {
+        "type": "learning",
+        "summary": "Founder request 12-16: read the state of the hosted daemon through the Pilot MCP read tools first (pilot_status, pilot_task, pilot_queue, pilot_autopilot); the board script and SSM only for what MCP does not give. An MCP process from before the token change answers 'the daemon refused the token' until a reconnect.",
+        "path": "memories/learnings/box-state-through-the-pilot-mcp-tools-first.md",
+        "confidence": 0.95,
+        "concepts": [
+          "workflow",
+          "deployment",
+          "context",
+          "founder-box"
+        ],
+        "created": "2026-12-16",
+        "last_validated": "2026-12-16"
       }
     }
   },
@@ -16037,6 +16051,26 @@
       "from": "ticket-rule-must-name-every-writer-and-every-entry-point",
       "to": "testing",
       "type": "relates_to"
+    },
+    {
+      "from": "box-state-through-the-pilot-mcp-tools-first",
+      "to": "workflow",
+      "type": "relates_to"
+    },
+    {
+      "from": "box-state-through-the-pilot-mcp-tools-first",
+      "to": "deployment",
+      "type": "relates_to"
+    },
+    {
+      "from": "box-state-through-the-pilot-mcp-tools-first",
+      "to": "context",
+      "type": "relates_to"
+    },
+    {
+      "from": "box-state-through-the-pilot-mcp-tools-first",
+      "to": "founder-box",
+      "type": "relates_to"
     }
   ],
   "concept_index": {
@@ -19095,9 +19129,9 @@
   },
   "last_updated": "2026-12-15T19:42:33.364935+00:00",
   "stats": {
-    "total_nodes": 904,
-    "total_edges": 1064,
-    "memory_count": 493
+    "total_nodes": 905,
+    "total_edges": 1068,
+    "memory_count": 494
   },
   "metadata": {
     "last_updated": null

@@ -18,6 +18,8 @@ PROFILE    quantflow                   # export AWS_PROFILE=quantflow for every 
 REGION     eu-central-1
 RUNNER     i-0147f5c24d234cdbb         # mgmt runner (AdministratorAccess) — IAM/privileged ops only
 DAEMON     tmux session "pilot" as ec2-user, wrapper /home/ec2-user/start-pilot.sh
+API AUTH   auth.type api-token since 2026-12-15 (TASK-683): read token, write token, control token; each is an `export` line in the wrapper
+           (PILOT_GATEWAY_TOKEN, PILOT_WRITE_TOKEN, PILOT_CONTROL_TOKEN) and a `${NAME}` key of the config. /metrics and /health need no token.
 SLACK      alerts → #pilot-reports · merge asks → founder bot DM · chat → #pointer (3 config keys; restart to apply) — see .agent/system/references/reference_slack_notifications_routing.md
 BINARY     /var/lib/pilot/bin/pilot    # ec2-user-owned (self-upgrade works, #4470); /usr/local/bin/pilot is a SYMLINK to it — never `sudo install` over the symlink; rollback at pilot.prev
 STATE      /home/ec2-user/.pilot → /var/lib/pilot/pilot-home (200GB data volume)
@@ -46,7 +48,22 @@ with `\n` escapes DO NOT survive SSM JSON (verified failure mode).
 
 ## Operations
 
-### Status (first move, zero GitHub quota)
+### Status through MCP (first move since 2026-12-16, zero GitHub quota, no SSM)
+Claude Code has two user-scope MCP entries on the laptop: `pilot` (read token, 18 read
+tools) and `pilot-control` (read and control token; adds the tools that change state).
+- State: `pilot_status` (version, running, admission pause and its owners, upgrade state).
+- One ticket: `pilot_task` with the task id (for example GH-123). The list: `pilot_queue`.
+- Pull requests of the autopilot: `pilot_autopilot`. Alerts: `pilot_alerts`. Log: `pilot_daemon_log`.
+- Name the source in a report: "the box, through MCP".
+- "the daemon refused the token": the MCP process of this session started before the
+  entry had its token. Reconnect with `/mcp`, or start a new session.
+- Enable `pilot-control` only in a session that must change state. After
+  `pilot_admission_pause`, read `pilot_status` again after each release until the
+  release with GH-7105 and GH-7111 is on the box (before it, a self-upgrade ends the pause).
+- Call `pilot_upgrade_start` one time, then read `pilot_status`; do not repeat it after a timeout.
+Fall back to the board script below when the entry is not connected.
+
+### Status by the board script (zero GitHub quota)
 ```bash
 ~/bin/pilot-board            # daemon health, queue, autopilot, log tail
 ~/bin/pilot-board --gh       # + GitHub issues/PRs (costs shared user quota — sparingly)
@@ -136,6 +153,15 @@ every grant minimally; never print policy docs containing secrets.
    session, and the daemon. Prefer sqlite/metrics over `gh` for status. If the
    daemon logs "rate limit exceeded for user ID …" — it self-recovers on the
    rolling window; do not thrash retries. (#4391 tracks the durable fix.)
+4a. **A config key with a new `${NAME}` and the wrapper restart go together** (mem-209,
+   proved again 2026-12-15): the self-upgrade keeps the old process environment, so a
+   config that names a variable the process does not have fails to load at the next
+   upgrade. Order: the `export` line in the wrapper first (no effect until a start),
+   then the config edit and a full stop and start in one window. Run
+   `pilot config validate --config <candidate>` with the wrapper environment and with
+   `umask 0022` first (`umask 077` gives a false `run_as_user preflight failed` line).
+   To move a secret from the box, encrypt it on the box with a one-time public key, so
+   the SSM command history holds only ciphertext.
 4. Secrets: never echo tokens/keys; never `ps` full args of processes holding
    tokens; the wrapper script pattern exists precisely to keep tokens out of
    argv. Config on the box is verbatim-from-laptop; changes = operator consent
