@@ -330,6 +330,106 @@ func gitBranchExists(t *testing.T, repo, branch string) bool {
 	return exec.Command("git", "-C", repo, "rev-parse", "--verify", "-q", "refs/heads/"+branch).Run() == nil
 }
 
+// GH-7138: a daemon repository made with git clone --depth 1 gets a workspace
+// whose fetch from the bundle stops at the shallow boundary; the steps after
+// the fetch and the hand-over work on it. A full clone gives a workspace with
+// no shallow file.
+func TestCreateAgentWorkspaceShallowSource(t *testing.T) {
+	tests := []struct {
+		name    string
+		shallow bool
+	}{
+		{"a shallow clone gives a working workspace", true},
+		{"a full clone has no shallow file", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stubRunAsGOOS(t)
+			// A remote with three commits on main.
+			src, remote := setupTestRepoWithRemote(t)
+			gitTestCommit(t, src, "second")
+			gitTestCommit(t, src, "third")
+			wsGit(t, src, "push", "-q", "origin", "HEAD:main")
+			if got := wsGit(t, remote, "rev-list", "--count", "main"); got != "3" {
+				t.Fatalf("remote has %s commits on main, want 3", got)
+			}
+
+			repo := filepath.Join(t.TempDir(), "daemon")
+			args := []string{"clone", "-q", "--branch", "main"}
+			if tc.shallow {
+				args = append(args, "--depth", "1")
+			}
+			args = append(args, "file://"+remote, repo)
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+			if got := wsGit(t, repo, "rev-parse", "--is-shallow-repository"); got != strconv.FormatBool(tc.shallow) {
+				t.Fatalf("daemon repository shallow = %s, want %v", got, tc.shallow)
+			}
+			base := wsGit(t, repo, "rev-parse", "HEAD")
+
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sudoLog := mockSudoAgent(t, repo, "")
+			setRunAsStateForTest(t, gitRouteSettings(t, root), "")
+
+			m := NewWorktreeManager(repo)
+			m.SetBaseBranch("main")
+			branch := "pilot/GH-1"
+			ws, cleanup, err := m.createAgentWorkspace(context.Background(), handOverTestTask, branch, "")
+			if err != nil {
+				t.Fatalf("createAgentWorkspace: %v", err)
+			}
+			t.Cleanup(cleanup)
+
+			if got := wsGit(t, ws, "rev-parse", "HEAD"); got != base {
+				t.Errorf("HEAD of the workspace = %s, want the base commit %s", got, base)
+			}
+			if got := wsGit(t, ws, "status", "--porcelain"); got != "" {
+				t.Errorf("git status of the workspace is not clean: %q", got)
+			}
+			_, statErr := os.Lstat(filepath.Join(ws, ".git", "shallow"))
+			if tc.shallow && statErr != nil {
+				t.Errorf("the workspace of a shallow clone has no shallow file: %v", statErr)
+			}
+			if !tc.shallow && !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("the workspace of a full clone has a shallow file: %v", statErr)
+			}
+
+			// One new commit reaches the daemon's repository by the hand-over.
+			wsGit(t, ws, "config", "user.name", "Agent")
+			wsGit(t, ws, "config", "user.email", "agent@example.com")
+			tip := commitFile(t, ws, "a.txt", "one")
+			sha, err := handOverBranch(context.Background(), ws, repo, handOverTestTask, branch, base)
+			if err != nil {
+				t.Fatalf("handOverBranch: %v", err)
+			}
+			if sha != tip {
+				t.Errorf("handOverBranch = %s, want the workspace head %s", sha, tip)
+			}
+			if got := wsGit(t, repo, "rev-parse", handOverRef(handOverTestTask)); got != tip {
+				t.Errorf("%s = %s, want %s", handOverRef(handOverTestTask), got, tip)
+			}
+			if got := wsGit(t, repo, "show", tip+":a.txt"); got != "one" {
+				t.Errorf("a.txt in the daemon repository = %q, want %q", got, "one")
+			}
+			if calls := sudoCalls(t, sudoLog); len(calls) == 0 {
+				t.Error("no command ran as the agent user")
+			}
+
+			// The finish of the workspace counts the commit above the base: no
+			// push and no recovery ref, so it keeps the workspace.
+			logs := captureLog(t)
+			cleanup()
+			if !strings.Contains(logs.String(), "1 commit(s) above the base "+base) {
+				t.Errorf("finish of the workspace: log %q, want the kept line with 1 commit above the base", logs.String())
+			}
+		})
+	}
+}
+
 func TestCreateAgentWorkspaceOriginWithoutCredential(t *testing.T) {
 	tests := []struct{ origin, want string }{
 		{"https://x-access-token:fake-secret@example.invalid/org/repo.git", "https://example.invalid/org/repo.git"},
