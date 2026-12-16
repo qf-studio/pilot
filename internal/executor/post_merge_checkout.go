@@ -73,18 +73,67 @@ b) For every wire field the diff reads or emits, open the producer or consumer f
 c) For every requirement of the issue, cite the checkout file:line that satisfies it. A requirement may be marked "met" only with a citation of the form path:line from the checkout; the diff alone does not count. Without one, put it in NOT-VERIFIED with the reason "not traced". A "met" also needs one sentence naming the input or state under which the cited line would fail and why it does not; quoting the hunk line is not evidence.
 d) A claim about code outside the diff must quote the line it rests on.`
 
+// GH-7157: on a host with claude_code.run_as_user the reviewer runs as the
+// agent user. The files it needs (the hook scripts, the deny log, the review
+// HOME and, for an agent workspace, the checkout itself) are then made by the
+// agent route in one review directory below the workspace root, a direct
+// child named pilot-ws-review-SHORT-NANOSECONDS, the place createAgentWorkspace
+// puts a workspace. The daemon's temp directory is not that place: the agent
+// user owns the worktree git makes there for an agent workspace, and the
+// daemon user then cannot write the settings file into it.
+//
+// Decision: the directory starts with pilot-ws- so the sweep at the daemon
+// start can remove one a crashed daemon left through removeAgentWorkspace (a
+// direct child of the root with that prefix; SweepStalePostMergeCheckouts);
+// "review-" is no 8-hex PROJECT, so parseAgentWorkspaceName never takes it for
+// the workspace of a run and the workspace sweep leaves it alone.
+
+// postMergeAgentReviewPrefix names the review directory below the workspace
+// root.
+const postMergeAgentReviewPrefix = agentWorkspacePrefix + "review-"
+
+// postMergeAgentCheckoutName and postMergeAgentEnvName are the checkout and
+// the confine files inside the review directory.
+const (
+	postMergeAgentCheckoutName = "checkout"
+	postMergeAgentEnvName      = "env"
+)
+
 // postMergeCheckout is a detached worktree of one commit.
 type postMergeCheckout struct {
-	path    string
+	path string
+	// dir is the review directory below the workspace root when the reviewer
+	// runs as the agent user (GH-7157), "" otherwise. The confine files go
+	// into it; the checkout too when the repository is an agent workspace.
+	dir     string
 	cleanup func()
 }
 
+// postMergeReviewRunsAsAgent reports whether the reviewer command runs as the
+// agent user: agentCommand builds the sudo form.
+func postMergeReviewRunsAsAgent() bool {
+	return runAsSettingsNow() != nil && runAsGOOS == "linux"
+}
+
 // createPostMergeCheckout adds a detached worktree of commit sha to the repo
-// at repoPath, under the daemon's temp root like the executor's task
-// worktrees. The commit must already be in the repo. cleanup is idempotent.
+// at repoPath. The commit must already be in the repo. cleanup is idempotent
+// and runs with its own time limit, so it also works after the review context
+// expired.
+//
+// With no agent user the worktree goes under the daemon's temp root like the
+// executor's task worktrees. When the reviewer runs as the agent user, the
+// review directory is made below the workspace root by the agent route; the
+// worktree of a repository on the agent route (agentFileRoute, the agent
+// workspace of a pre-PR review) goes into it, made by git as the agent user,
+// and the worktree of a daemon repository stays in the temp root, made by git
+// as the daemon user. The cleanup removes each by the route that made it.
 func createPostMergeCheckout(ctx context.Context, repoPath, sha string) (*postMergeCheckout, error) {
 	if repoPath == "" || sha == "" {
 		return nil, fmt.Errorf("checkout needs a project path and a commit")
+	}
+	agentRepo, err := agentFileRoute(filepath.Join(repoPath, ".git"))
+	if err != nil {
+		return nil, err
 	}
 	if out, err := gitInDir(ctx, repoPath, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); err != nil {
 		return nil, fmt.Errorf("commit %s not in %s: %w: %s", sha, repoPath, err, strings.TrimSpace(out))
@@ -94,21 +143,52 @@ func createPostMergeCheckout(ctx context.Context, repoPath, sha string) (*postMe
 	if len(short) > 12 {
 		short = short[:12]
 	}
-	path := filepath.Join(os.TempDir(), fmt.Sprintf("%s%s-%d", postMergeCheckoutPrefix, sanitizeBranchName(short), time.Now().UnixNano()))
+	suffix := fmt.Sprintf("%s-%d", sanitizeBranchName(short), time.Now().UnixNano())
+	path := filepath.Join(os.TempDir(), postMergeCheckoutPrefix+suffix)
+	dir := ""
+	if postMergeReviewRunsAsAgent() {
+		root, err := agentWorkspaceRoot(runAsSettingsNow())
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(root, postMergeAgentReviewPrefix+suffix)
+		if err := agentMkdirAll(ctx, dir, 0o755); err != nil {
+			return nil, fmt.Errorf("review directory: %w", err)
+		}
+		if agentRepo {
+			path = filepath.Join(dir, postMergeAgentCheckoutName)
+		}
+	}
+	removeDir := func() {
+		if dir == "" {
+			return
+		}
+		cctx, cancel := context.WithTimeout(context.Background(), postMergeCheckoutCleanupTimeout)
+		defer cancel()
+		_ = agentRemoveAll(cctx, dir)
+	}
+
 	if out, err := gitInDir(ctx, repoPath, "worktree", "add", "--detach", path, sha); err != nil {
-		_ = os.RemoveAll(path)
+		if !agentRepo {
+			_ = os.RemoveAll(path)
+		}
+		removeDir()
 		return nil, fmt.Errorf("git worktree add %s: %w: %s", sha, err, strings.TrimSpace(out))
 	}
 
 	var once sync.Once
 	return &postMergeCheckout{
 		path: path,
+		dir:  dir,
 		cleanup: func() {
 			once.Do(func() {
 				cctx, cancel := context.WithTimeout(context.Background(), postMergeCheckoutCleanupTimeout)
 				defer cancel()
 				_, _ = gitInDir(cctx, repoPath, "worktree", "remove", "--force", path)
-				_ = os.RemoveAll(path)
+				if !agentRepo {
+					_ = os.RemoveAll(path)
+				}
+				removeDir()
 				_, _ = gitInDir(cctx, repoPath, "worktree", "prune")
 			})
 		},

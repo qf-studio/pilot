@@ -172,6 +172,17 @@ func (j *IntentJudge) runCmdIn(ctx context.Context, dir string, args ...string) 
 
 // runCmdInHome is runCmdIn with a review HOME: a non-empty home replaces the
 // subprocess HOME and config dir and drops the GitHub tokens (GH-5920).
+//
+// GH-7157: as the agent user (run_as_user) the environment of the agent route
+// always carries the agent's own HOME and CLAUDE_CONFIG_DIR (envBase,
+// agentEnvFor): no value of the caller passes for them. The review HOME is
+// therefore set on the command line of the agent user, `env HOME=<home>
+// CLAUDE_CONFIG_DIR=<home>/.claude <claude> ARGS`, so the reviewer process
+// runs with it. Decision: the two values are paths of the review directory,
+// no secret; the allowlist and the --preserve-env names stay as they are. The
+// review HOME is made by the agent route (preparePostMergeReviewEnv), which
+// also copies the agent user's own login file into it; the daemon's login
+// file never goes there.
 func (j *IntentJudge) runCmdInHome(ctx context.Context, dir, home string, args ...string) ([]byte, error) {
 	args, prompt, hasPrompt := extractStdinPrompt(args)
 
@@ -181,15 +192,27 @@ func (j *IntentJudge) runCmdInHome(ctx context.Context, dir, home string, args .
 	}
 	defer guardCleanup()
 
-	cmd, err := agentCommand(ctx, j.claudeCmd, args...)
+	name, cmdArgs := j.claudeCmd, args
+	asAgent := home != "" && postMergeReviewRunsAsAgent()
+	if asAgent {
+		name, cmdArgs = postMergeAgentHomeCommand(home, j.claudeCmd, args)
+	}
+	cmd, err := agentCommand(ctx, name, cmdArgs...)
 	if err != nil {
 		return nil, err
+	}
+	if _, sudo := agentCmdUser(cmd); home != "" && sudo != asAgent {
+		runAsSnapshots.Delete(cmd)
+		return nil, fmt.Errorf("post-merge review: the run_as_user setting changed while the review command was built")
 	}
 	cmd.Dir = dir
 	// GH-5278: scrub the ambient environment before this model-controlled
 	// subprocess inherits it.
 	env := modelSubprocessEnvFor(ctx, os.Environ())
-	if home != "" {
+	switch {
+	case asAgent:
+		env, _, _ = postMergeReviewScrub(ctx, env)
+	case home != "":
 		env = postMergeReviewEnviron(ctx, env, home)
 	}
 	setAgentEnv(cmd, env)
