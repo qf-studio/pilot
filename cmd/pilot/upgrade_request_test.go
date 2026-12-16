@@ -30,6 +30,9 @@ import (
 //
 // mutation pin: send to the channel with a block -> the case "full channel"
 // fails on the time limit.
+//
+// mutation pin (GH-7120): decide busy from the phase and the channel only ->
+// the case "the second call is busy" of the subtest claim fails.
 func TestUpgradeRequester(t *testing.T) {
 	newer := &upgrade.VersionInfo{
 		Current:       "v2.339.0",
@@ -43,13 +46,29 @@ func TestUpgradeRequester(t *testing.T) {
 		info        *upgrade.VersionInfo
 		phase       upgrade.HotUpgradePhase // "" leaves the holder idle
 		owners      []string                // owners of the admission pause (GH-7105)
+		homebrew    bool                    // GH-7120
+		claimed     bool                    // GH-7120: an accepted call whose pass has not ended
 		fullChannel bool
 		want        gateway.UpgradeRequest
 		wantQueued  int
+		wantClaimed bool
 	}{
 		{
 			name: "no version check answer",
-			want: gateway.UpgradeRequest{Result: gateway.UpgradeRequestNoUpdate, CurrentVersion: "v2.339.0-dev"},
+			want: gateway.UpgradeRequest{Result: gateway.UpgradeRequestNoVersionCheck, CurrentVersion: "v2.339.0-dev"},
+		},
+		{
+			name:     "homebrew install",
+			info:     newer,
+			homebrew: true,
+			want:     gateway.UpgradeRequest{Result: gateway.UpgradeRequestNotSupported, CurrentVersion: "v2.339.0-dev"},
+		},
+		{
+			name:        "claimed, channel empty, phase idle",
+			info:        newer,
+			claimed:     true,
+			want:        gateway.UpgradeRequest{Result: gateway.UpgradeRequestBusy, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"},
+			wantClaimed: true,
 		},
 		{
 			name: "no new version",
@@ -100,17 +119,19 @@ func TestUpgradeRequester(t *testing.T) {
 			want:   gateway.UpgradeRequest{Result: gateway.UpgradeRequestNoUpdate, CurrentVersion: "v2.340.0", LatestVersion: "v2.340.0"},
 		},
 		{
-			name:       "pause of another owner",
-			info:       newer,
-			owners:     []string{"usage-limit"},
-			want:       gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"},
-			wantQueued: 1,
+			name:        "pause of another owner",
+			info:        newer,
+			owners:      []string{"usage-limit"},
+			want:        gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"},
+			wantQueued:  1,
+			wantClaimed: true,
 		},
 		{
-			name:       "free channel",
-			info:       newer,
-			want:       gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"},
-			wantQueued: 1,
+			name:        "free channel",
+			info:        newer,
+			want:        gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"},
+			wantQueued:  1,
+			wantClaimed: true,
 		},
 	}
 	for _, tt := range tests {
@@ -127,9 +148,11 @@ func TestUpgradeRequester(t *testing.T) {
 				state:       holder,
 				latest:      func() *upgrade.VersionInfo { return tt.info },
 				pauseOwners: func() []string { return tt.owners },
+				homebrew:    func() bool { return tt.homebrew },
 				current:     "v2.339.0-dev",
 				requests:    ch,
 			}
+			r.claimed.Store(tt.claimed)
 
 			done := make(chan gateway.UpgradeRequest, 1)
 			go func() { done <- r.RequestUpgrade() }()
@@ -146,16 +169,145 @@ func TestUpgradeRequester(t *testing.T) {
 			if n := len(ch); n != tt.wantQueued {
 				t.Errorf("channel holds %d value(s), want %d", n, tt.wantQueued)
 			}
+			if got := r.claimed.Load(); got != tt.wantClaimed {
+				t.Errorf("claimed = %v, want %v", got, tt.wantClaimed)
+			}
 		})
 	}
+
+	t.Run("claim", testUpgradeRequesterClaim)
 }
 
-// TestUpgradeRequesterBeforeChecker covers GH-7070: the control route source
-// is set before the version checker exists. With no checker stored (or no
-// function at all) the result is no_update and nothing is queued; once the
-// checker is stored, the same requester accepts the request.
+// testUpgradeRequesterClaim covers GH-7120: the claim of an accepted call
+// keeps a second call busy in the window after the upgrader took the request
+// from the channel and before the first phase that is not idle; Release ends
+// it; a failed send leaves no claim.
+//
+// mutation pin: decide busy from the phase and the channel only -> the case
+// "accepted, then the channel is read, the phase is idle: the second call is
+// busy" fails.
+func testUpgradeRequesterClaim(t *testing.T) {
+	newer := &upgrade.VersionInfo{
+		Current:       "v2.339.0",
+		Latest:        "v2.340.0",
+		LatestRelease: &upgrade.Release{TagName: "v2.340.0"},
+		UpdateAvail:   true,
+	}
+	accepted, busy := gateway.UpgradeRequestAccepted, gateway.UpgradeRequestBusy
+
+	// step is one action on the requester: a call with its expected result,
+	// a read of the channel (the upgrader takes the request) or a Release
+	// (the end of the pass).
+	type step struct {
+		call    gateway.UpgradeRequestResult // "" = no call
+		read    bool
+		release bool
+		fill    bool // put a value in the channel (another sender)
+	}
+	tests := []struct {
+		name        string
+		steps       []step
+		wantQueued  int
+		wantClaimed bool
+	}{
+		{
+			name:        "accepted, then the channel is read, the phase is idle: the second call is busy",
+			steps:       []step{{call: accepted}, {read: true}, {call: busy}},
+			wantClaimed: true,
+		},
+		{
+			name:        "after Release the next call is accepted",
+			steps:       []step{{call: accepted}, {read: true}, {release: true}, {call: accepted}},
+			wantQueued:  1,
+			wantClaimed: true,
+		},
+		{
+			name:  "a failed send (full channel) does not set the claim",
+			steps: []step{{fill: true}, {call: busy}, {read: true}},
+		},
+		{
+			name:        "a failed send, then the channel is read: the next call is accepted",
+			steps:       []step{{fill: true}, {call: busy}, {read: true}, {call: accepted}},
+			wantQueued:  1,
+			wantClaimed: true,
+		},
+		{
+			name:  "Release with no claim does nothing",
+			steps: []step{{release: true}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ch := make(chan struct{}, 1)
+			r := &upgradeRequester{
+				state:    upgrade.NewHotUpgradeStateHolder(),
+				latest:   func() *upgrade.VersionInfo { return newer },
+				current:  "v2.339.0-dev",
+				requests: ch,
+			}
+			for i, s := range tt.steps {
+				switch {
+				case s.fill:
+					ch <- struct{}{}
+				case s.read:
+					<-ch
+				case s.release:
+					r.Release()
+				default:
+					if got := r.RequestUpgrade().Result; got != s.call {
+						t.Fatalf("step %d: RequestUpgrade().Result = %q, want %q", i, got, s.call)
+					}
+				}
+			}
+			if n := len(ch); n != tt.wantQueued {
+				t.Errorf("channel holds %d value(s), want %d", n, tt.wantQueued)
+			}
+			if got := r.claimed.Load(); got != tt.wantClaimed {
+				t.Errorf("claimed = %v, want %v", got, tt.wantClaimed)
+			}
+		})
+	}
+
+	// Run under -race: of many calls at the same moment with no read of the
+	// channel, exactly one is accepted.
+	t.Run("calls at the same moment", func(t *testing.T) {
+		ch := make(chan struct{}, 1)
+		r := &upgradeRequester{
+			state:    upgrade.NewHotUpgradeStateHolder(),
+			latest:   func() *upgrade.VersionInfo { return newer },
+			current:  "v2.339.0-dev",
+			requests: ch,
+		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		n := 0
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if r.RequestUpgrade().Result == accepted {
+					mu.Lock()
+					n++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if n != 1 {
+			t.Errorf("accepted calls = %d, want 1", n)
+		}
+	})
+}
+
+// TestUpgradeRequesterBeforeChecker covers GH-7070 and GH-7120: the control
+// route source is set before the version checker exists. With no checker
+// stored (or no function at all) the result is no_version_check (GH-7120;
+// no_update before) and nothing is queued; once the checker is stored, the
+// same requester accepts the request.
+//
+// mutation pin: answer no_update for nil info -> this test fails.
 func TestUpgradeRequesterBeforeChecker(t *testing.T) {
-	noUpdate := gateway.UpgradeRequest{Result: gateway.UpgradeRequestNoUpdate, CurrentVersion: "v2.339.0-dev"}
+	noCheck := gateway.UpgradeRequest{Result: gateway.UpgradeRequestNoVersionCheck, CurrentVersion: "v2.339.0-dev"}
 	newer := &upgrade.VersionInfo{
 		Current:       "v2.339.0",
 		Latest:        "v2.340.0",
@@ -166,8 +318,8 @@ func TestUpgradeRequesterBeforeChecker(t *testing.T) {
 	t.Run("nil function", func(t *testing.T) {
 		ch := make(chan struct{}, 1)
 		r := &upgradeRequester{state: upgrade.NewHotUpgradeStateHolder(), current: "v2.339.0-dev", requests: ch}
-		if got := r.RequestUpgrade(); got != noUpdate {
-			t.Errorf("RequestUpgrade() = %+v, want %+v", got, noUpdate)
+		if got := r.RequestUpgrade(); got != noCheck {
+			t.Errorf("RequestUpgrade() = %+v, want %+v", got, noCheck)
 		}
 		if n := len(ch); n != 0 {
 			t.Errorf("channel holds %d value(s), want 0", n)
@@ -178,8 +330,8 @@ func TestUpgradeRequesterBeforeChecker(t *testing.T) {
 		ref := &versionCheckerRef{}
 		ch := make(chan struct{}, 1)
 		r := &upgradeRequester{state: upgrade.NewHotUpgradeStateHolder(), latest: ref.LatestInfo, current: "v2.339.0-dev", requests: ch}
-		if got := r.RequestUpgrade(); got != noUpdate {
-			t.Errorf("before Store: RequestUpgrade() = %+v, want %+v", got, noUpdate)
+		if got := r.RequestUpgrade(); got != noCheck {
+			t.Errorf("before Store: RequestUpgrade() = %+v, want %+v", got, noCheck)
 		}
 		if n := len(ch); n != 0 {
 			t.Fatalf("before Store: channel holds %d value(s), want 0", n)
@@ -191,6 +343,28 @@ func TestUpgradeRequesterBeforeChecker(t *testing.T) {
 		}
 		if n := len(ch); n != 1 {
 			t.Errorf("after Store: channel holds %d value(s), want 1", n)
+		}
+	})
+
+	// GH-7120: the checker of a Homebrew install skips each check, so info
+	// stays nil; the answer is not_supported, not no_version_check.
+	t.Run("homebrew checker stored", func(t *testing.T) {
+		ref := &versionCheckerRef{}
+		ch := make(chan struct{}, 1)
+		r := &upgradeRequester{state: upgrade.NewHotUpgradeStateHolder(), latest: ref.LatestInfo, homebrew: ref.IsHomebrew, current: "v2.339.0-dev", requests: ch}
+		if got := r.RequestUpgrade(); got != noCheck {
+			t.Errorf("before Store: RequestUpgrade() = %+v, want %+v", got, noCheck)
+		}
+		ref.Store(&fakeHomebrewChecker{})
+		want := gateway.UpgradeRequest{Result: gateway.UpgradeRequestNotSupported, CurrentVersion: "v2.339.0-dev"}
+		if got := r.RequestUpgrade(); got != want {
+			t.Errorf("after Store: RequestUpgrade() = %+v, want %+v", got, want)
+		}
+		if n := len(ch); n != 0 {
+			t.Errorf("channel holds %d value(s), want 0", n)
+		}
+		if r.claimed.Load() {
+			t.Error("claimed = true, want false")
 		}
 	})
 
@@ -210,9 +384,9 @@ func TestUpgradeRequesterBeforeChecker(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 100; i++ {
 				switch got := r.RequestUpgrade().Result; got {
-				case gateway.UpgradeRequestNoUpdate, gateway.UpgradeRequestAccepted, gateway.UpgradeRequestBusy:
+				case gateway.UpgradeRequestNoVersionCheck, gateway.UpgradeRequestAccepted, gateway.UpgradeRequestBusy:
 				default:
-					t.Errorf("Result = %q, want no_update, accepted or busy", got)
+					t.Errorf("Result = %q, want no_version_check, accepted or busy", got)
 					return
 				}
 			}
@@ -222,12 +396,20 @@ func TestUpgradeRequesterBeforeChecker(t *testing.T) {
 		case <-ch:
 		default:
 		}
+		r.Release() // GH-7120: the end of the pass of that request
 		want := gateway.UpgradeRequest{Result: gateway.UpgradeRequestAccepted, CurrentVersion: "v2.339.0", LatestVersion: "v2.340.0"}
 		if got := r.RequestUpgrade(); got != want {
 			t.Errorf("after both goroutines: RequestUpgrade() = %+v, want %+v", got, want)
 		}
 	})
 }
+
+// fakeHomebrewChecker is the checker of a Homebrew install: it skips each
+// version check, so it has no result.
+type fakeHomebrewChecker struct{}
+
+func (fakeHomebrewChecker) GetLatestInfo() *upgrade.VersionInfo { return nil }
+func (fakeHomebrewChecker) IsHomebrew() bool                    { return true }
 
 // TestUpgradeHeldByOperatorPause covers GH-7105: only the operator owner of
 // the admission pause holds the self-upgrade.
@@ -374,7 +556,9 @@ func (f *fakeUpgradeSteps) countMsg(want tea.Msg) int {
 // not a failure.
 //
 // mutation pins: remove the held arm -> the row "held" fails; call the
-// failure report for ErrUpgradeHeld -> the row "upgrade step held" fails.
+// failure report for ErrUpgradeHeld -> the row "upgrade step held" fails;
+// clear the claim only at the end with no error (GH-7120) -> the row "no
+// update" fails.
 func TestRunUpgradeRequest(t *testing.T) {
 	newer := &upgrade.VersionInfo{
 		Current:       "v2.339.0",
@@ -465,8 +649,17 @@ func TestRunUpgradeRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeUpgradeSteps{info: tt.info, decision: tt.decision, upgradeErr: tt.upgradeErr}
 			st := &upgradeRequestState{pending: tt.startPending}
+			// GH-7120: each pass is the pass of an accepted control call;
+			// its claim is clear after the pass.
+			r := &upgradeRequester{}
 			for i := 0; i < tt.passes; i++ {
-				runUpgradeRequest(st, f.deps())
+				r.claimed.Store(true)
+				d := f.deps()
+				d.release = r.Release
+				runUpgradeRequest(st, d)
+				if r.claimed.Load() {
+					t.Errorf("pass %d: claim still set after the pass", i+1)
+				}
 			}
 
 			if st.pending != tt.wantPending {
@@ -842,7 +1035,7 @@ func TestGH7114DocsUpgradeResultsComma(t *testing.T) {
 	if row == "" {
 		t.Fatal("no table row for pilot_upgrade_start in mcp-server.mdx")
 	}
-	results := []string{"accepted", "busy", "no_update", "operator_pause"}
+	results := []string{"accepted", "busy", "no_update", "operator_pause", "no_version_check"} // GH-7120: no_version_check
 	for i, r := range results[:len(results)-1] {
 		open := "`" + r + "` ("
 		start := strings.Index(row, open)

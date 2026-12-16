@@ -473,9 +473,11 @@ type controlUpgradeResponse struct {
 // handleControlUpgrade asks the daemon to start the self-upgrade. POST
 // /api/v1/control/upgrade (GH-7059). The body is read only for its size
 // limit. accepted gives 202; busy, no_update and operator_pause (GH-7105)
-// give 409; a daemon with no self-upgrade gives 501 with the result
-// not_supported. The upgrade itself runs later in the upgrader goroutine;
-// pilot_status shows its progress.
+// give 409; no_version_check (GH-7120: the daemon has no result of a version
+// check yet) gives 503; a daemon with no self-upgrade (gateway mode, or a
+// Homebrew install since GH-7120) gives 501 with the result not_supported.
+// The upgrade itself runs later in the upgrader goroutine; pilot_status
+// shows its progress.
 func (s *Server) handleControlUpgrade(w http.ResponseWriter, r *http.Request) {
 	const action = "upgrade_start"
 	if _, status, word := readControlBody(w, r); status != 0 {
@@ -498,6 +500,8 @@ func (s *Server) handleControlUpgrade(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusAccepted
 	case UpgradeRequestBusy, UpgradeRequestNoUpdate, UpgradeRequestOperatorPause:
 		status = http.StatusConflict
+	case UpgradeRequestNoVersionCheck:
+		status = http.StatusServiceUnavailable
 	case UpgradeRequestNotSupported:
 		status = http.StatusNotImplemented
 	default:
