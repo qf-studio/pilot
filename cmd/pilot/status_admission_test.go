@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,5 +59,40 @@ func TestFetchAdmissionPauseLine(t *testing.T) {
 	}
 	if got := fetchAdmissionPauseLine("http://127.0.0.1:1", nil); got != "" {
 		t.Fatalf("unreachable daemon should print nothing, got %q", got)
+	}
+}
+
+// TestPrintStatusDaemonLines_RunsInProgress covers GH-7137: pilot status
+// prints the runs in progress for a body with the key, also with 0, and no
+// line for the body of an older daemon without the key.
+func TestPrintStatusDaemonLines_RunsInProgress(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantLine string // "" means no line
+	}{
+		{"a body with the key", `{"runs_in_progress":2}`, "Runs in progress: 2"},
+		{"a body with the key at 0", `{"runs_in_progress":0}`, "Runs in progress: 0"},
+		{"a body without the key", `{"admission_paused":false}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var st admissionStatusBody
+			if err := json.Unmarshal([]byte(tt.body), &st); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			var buf bytes.Buffer
+			printStatusDaemonLines(&buf, st)
+			out := buf.String()
+			if tt.wantLine == "" {
+				if strings.Contains(out, "Runs in progress") {
+					t.Fatalf("output = %q, want no runs line", out)
+				}
+				return
+			}
+			if !strings.Contains(out, tt.wantLine+"\n") {
+				t.Fatalf("output = %q, want the line %q", out, tt.wantLine)
+			}
+		})
 	}
 }

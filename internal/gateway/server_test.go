@@ -597,6 +597,63 @@ func TestStatusEndpoint_AdmissionPause(t *testing.T) {
 	}
 }
 
+// fakeRunsInProgressSource implements RunsInProgressSource for tests.
+type fakeRunsInProgressSource struct{ n int }
+
+func (f fakeRunsInProgressSource) RunsInProgress() int { return f.n }
+
+// TestStatusEndpoint_RunsInProgress covers GH-7137: /api/v1/status has the
+// key runs_in_progress in each answer, 0 with no source, also while the
+// daemon starts and with the dashboard scope project.
+func TestStatusEndpoint_RunsInProgress(t *testing.T) {
+	tests := []struct {
+		name        string
+		source      RunsInProgressSource // nil = no source set
+		ready       bool
+		projectPath string // the dashboard scope project when not ""
+		want        float64
+	}{
+		{name: "no source gives the key with 0", ready: true, want: 0},
+		{name: "a source with 2 gives 2", source: fakeRunsInProgressSource{n: 2}, ready: true, want: 2},
+		{name: "the key is in the answer while starting", source: fakeRunsInProgressSource{n: 2}, want: 2},
+		{name: "the dashboard scope project gives the same value", source: fakeRunsInProgressSource{n: 2}, ready: true, projectPath: "/srv/projects/one", want: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := NewServer(&Config{Host: "127.0.0.1", Port: 9090})
+			if tt.source != nil {
+				server.SetRunsInProgressSource(tt.source)
+			}
+			if tt.ready {
+				server.MarkReady()
+			}
+			if tt.projectPath != "" {
+				server.SetDashboardProjectPath(tt.projectPath)
+			}
+
+			w := httptest.NewRecorder()
+			server.handleStatus(w, httptest.NewRequest(http.MethodGet, "/api/v1/status", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d", w.Code)
+			}
+			var resp map[string]interface{}
+			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			got, ok := resp["runs_in_progress"]
+			if !ok {
+				t.Fatalf("no key runs_in_progress in %v", resp)
+			}
+			if got != tt.want {
+				t.Fatalf("runs_in_progress = %v, want %v", got, tt.want)
+			}
+			if starting := resp["starting"]; starting != !tt.ready {
+				t.Fatalf("starting = %v, want %v", starting, !tt.ready)
+			}
+		})
+	}
+}
+
 func TestLinearWebhook(t *testing.T) {
 	config := &Config{Host: "127.0.0.1", Port: 9090}
 	server := NewServer(config)

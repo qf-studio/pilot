@@ -106,6 +106,27 @@ func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
 	return st
 }
 
+// runsInProgressAdapter feeds /api/v1/status the count of the runs in
+// progress of the whole daemon (GH-7137): the ids of the drain checker of the
+// self-upgrade (newUpgradeTaskChecker), so the runs in the workers of the
+// dispatcher plus each live bootstrap row, of each project. Each id counts one
+// time. A nil checker gives 0.
+type runsInProgressAdapter struct {
+	checker upgrade.TaskChecker
+}
+
+func (a *runsInProgressAdapter) RunsInProgress() int {
+	if a.checker == nil {
+		return 0
+	}
+	ids := a.checker.GetRunningTaskIDs()
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		seen[id] = true
+	}
+	return len(seen)
+}
+
 // admissionStatusReader is the part of *executor.Dispatcher that the
 // self-upgrade reads for the owners of an admission pause (GH-7105).
 type admissionStatusReader interface {

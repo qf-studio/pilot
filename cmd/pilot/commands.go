@@ -296,16 +296,23 @@ type admissionStatusBody struct {
 	BillingModeSource string `json:"billing_mode_source"`
 	BillingModeUntil  string `json:"billing_mode_until"`
 	BillingConfigMode string `json:"billing_config_mode"`
+
+	// GH-7137: the runs in progress of the whole daemon; nil on a daemon
+	// older than the key, which then prints no line.
+	RunsInProgress *int `json:"runs_in_progress"`
 }
 
 // printStatusDaemonLines prints the lines pilot status gets from the daemon:
-// the admission pause, then the billing mode in force.
+// the admission pause, the billing mode in force, then the runs in progress.
 func printStatusDaemonLines(w io.Writer, st admissionStatusBody) {
 	if line := admissionPauseLine(st); line != "" {
 		_, _ = fmt.Fprintln(w, line)
 	}
 	if line := billingStatusLine(st); line != "" {
 		_, _ = fmt.Fprintln(w, line)
+	}
+	if st.RunsInProgress != nil {
+		_, _ = fmt.Fprintf(w, "Runs in progress: %d\n", *st.RunsInProgress)
 	}
 }
 
