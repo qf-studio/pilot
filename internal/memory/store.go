@@ -4319,6 +4319,17 @@ func (s *Store) CountQueuedTasks() (int, error) {
 	return n, err
 }
 
+// CountRunningExecutions returns the number of execution rows with the status
+// running, of each project (GH-7142): the source of runs_in_progress on
+// /api/v1/status. Each row counts, so two projects that run the same task id
+// count as two. Canary rows do not count (the same rule as
+// GetNonTerminalExecutions). One COUNT, no text column read.
+func (s *Store) CountRunningExecutions() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM executions WHERE status = 'running' AND COALESCE(is_canary, 0) = 0`).Scan(&n)
+	return n, err
+}
+
 // DeleteExecution removes an execution row by ID. Used to clean up orphan rows
 // when the same task already has a completed execution.
 func (s *Store) DeleteExecution(id string) error {

@@ -106,25 +106,96 @@ func (a *upgradeStatusAdapter) UpgradeStatus() gateway.UpgradeStatus {
 	return st
 }
 
+// runningRowCounter is the part of *memory.Store that runs_in_progress reads
+// (GH-7142).
+type runningRowCounter interface {
+	CountRunningExecutions() (int, error)
+}
+
+// runningTaskIDsSource is the part of *executor.Dispatcher that
+// runs_in_progress reads (GH-7142): the task ids in its workers.
+type runningTaskIDsSource interface {
+	GetRunningTaskIDs() []string
+}
+
+// runsInProgressWarnInterval is the least time between two Warn lines of a
+// read error of the store in runsInProgressAdapter (GH-7142).
+const runsInProgressWarnInterval = time.Minute
+
 // runsInProgressAdapter feeds /api/v1/status the count of the runs in
-// progress of the whole daemon (GH-7137): the ids of the drain checker of the
-// self-upgrade (newUpgradeTaskChecker), so the runs in the workers of the
-// dispatcher plus each live bootstrap row, of each project. Each id counts one
-// time. A nil checker gives 0.
+// progress of the whole daemon (GH-7142): the larger of the rows with the
+// status running in the store (each project, each row; every run that goes
+// through the lifecycle Begin has one, also a chat or Slack task in no worker
+// of the dispatcher) and the task ids in the workers of the dispatcher.
+//
+// Decision: the status source shares nothing with the drain checker of the
+// self-upgrade (GH-7137 used it): that checker drops a running row with no
+// bootstrap prefix, counts plain ids, and with the dashboard calls
+// ReconcileDeadOwners of the monitor, so a GET would change state. This type
+// holds no monitor. A nil part gives 0 for its part. After a read error of
+// the store the value is the dispatcher part, a lower limit, with at most one
+// Warn line per runsInProgressWarnInterval.
 type runsInProgressAdapter struct {
-	checker upgrade.TaskChecker
+	store      runningRowCounter    // nil: the store part is 0
+	dispatcher runningTaskIDsSource // nil: the dispatcher part is 0
+	logger     *slog.Logger         // nil: slog.Default()
+	now        func() time.Time     // nil: time.Now
+
+	mu       sync.Mutex
+	lastWarn time.Time
+}
+
+// newRunsInProgressAdapter builds the status source from the store and the
+// dispatcher of a mode; each may be nil (a typed nil pointer is not stored, so
+// the part reads 0 and is never called).
+func newRunsInProgressAdapter(store *memory.Store, dispatcher *executor.Dispatcher) *runsInProgressAdapter {
+	a := &runsInProgressAdapter{}
+	if store != nil {
+		a.store = store
+	}
+	if dispatcher != nil {
+		a.dispatcher = dispatcher
+	}
+	return a
 }
 
 func (a *runsInProgressAdapter) RunsInProgress() int {
-	if a.checker == nil {
-		return 0
+	workers := 0
+	if a.dispatcher != nil {
+		workers = len(a.dispatcher.GetRunningTaskIDs())
 	}
-	ids := a.checker.GetRunningTaskIDs()
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		seen[id] = true
+	if a.store == nil {
+		return workers
 	}
-	return len(seen)
+	rows, err := a.store.CountRunningExecutions()
+	if err != nil {
+		a.warnReadError(err)
+		return workers
+	}
+	return max(rows, workers)
+}
+
+// warnReadError writes the Warn line of a read error of the store, at most
+// one time per runsInProgressWarnInterval; safe for calls at the same moment.
+func (a *runsInProgressAdapter) warnReadError(err error) {
+	now := time.Now
+	if a.now != nil {
+		now = a.now
+	}
+	t := now()
+	a.mu.Lock()
+	if !a.lastWarn.IsZero() && t.Sub(a.lastWarn) < runsInProgressWarnInterval {
+		a.mu.Unlock()
+		return
+	}
+	a.lastWarn = t
+	a.mu.Unlock()
+	logger := a.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("status: cannot count the running rows",
+		slog.String("component", "gateway"), slog.Any("error", err))
 }
 
 // admissionStatusReader is the part of *executor.Dispatcher that the
