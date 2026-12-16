@@ -1,6 +1,6 @@
 # TASK-690: Hosted documents, engine gates — the Navigator files stay out of a customer pull request, the status answer counts the runs in progress, and the bootstrap works on a shallow clone
 
-**Status**: 🚀 **S2 and N3 DISPATCHED 12-16 16:20Z and 16:20Z (`pilot` + `no-decompose`), with the founder's word of 12-16 for three repair tickets: the count reads the running rows of the store → [pilot#7142](https://github.com/qf-studio/pilot/issues/7142); the exclude decides from the base branch of the project → [pilot#7143](https://github.com/qf-studio/pilot/issues/7143). HELD: the third repair (the exclude with plain worktrees, the block LEG N4): it changes the same file and needs the function of pilot#7143 on main. Merged: #7137 (PR 7140, 16:01Z) and #7135 (PR 7141). Each had a session review (level high) and one research pass. Verified faults of PR 7140: the count is 0 for a Telegram, Slack or chat task on a daemon with no dashboard; two runs with one task id count as one; a status read with the dashboard can set a monitor entry to failed; the fault came from the ticket text of this session. Verified faults of PR 7141: a second run on a branch that already has Navigator files gets no line; the bootstrap workspace has no call; no test of the whole path in an agent workspace; with plain worktrees the line is never removed and a pooled worktree keeps the folder of the last task. In the queue: #7136, #7138.** Before: 🚀 **N1, N2, S1, W1 DISPATCHED 12-16 15:19Z (`pilot` + `no-decompose`): the workspace ignores the Navigator folder → [pilot#7135](https://github.com/qf-studio/pilot/issues/7135); the lint amend stages the paths of the commit path → [pilot#7136](https://github.com/qf-studio/pilot/issues/7136); the status answer has the key `runs_in_progress` → [pilot#7137](https://github.com/qf-studio/pilot/issues/7137); the agent workspace works on a shallow clone → [pilot#7138](https://github.com/qf-studio/pilot/issues/7138). Founder word 12-16 for the three points and for the cost of the proof run of the automatic bootstrap. Nothing is held.** Before: 🚧 **12-16 15:05Z: planned with the founder's word for three points (the lint gap, the count in the status answer, the shallow clone). The research pass of 12-16 showed a second path for the first point (the agent's own commit), so it has two tickets. Four tickets are ready for dispatch.**
+**Status**: 🚀 **L2 and S3 DISPATCHED 12-16 17:02Z (`pilot` + `no-decompose`), each with the founder's word of 12-16: the lint amend stages each change and takes only the new files of the excluded folders out of the index → [pilot#7147](https://github.com/qf-studio/pilot/issues/7147); the count is the runs that the daemon process has in flight → [pilot#7148](https://github.com/qf-studio/pilot/issues/7148). Merged since the last line: #7142 (PR 7145, 17:00Z) and #7136 (PR 7146, 16:57Z). PR 7146 was merged by the AUTOPILOT while the verification pass of its review still ran; the founder had chosen to close it, and that was no longer possible, so #7147 is a repair on main. Verified regressions of PR 7146 on main until #7147 merges: a staged deletion (`git rm`) makes the lint amend fail; a lint fix in a tracked file under the build, dist or coverage folder is left out of the commit while the result says fixed; the origin path of a rename with a space as its third character is cut. Do NOT release before #7147 is merged. Verified faults of PR 7145 (the count from the store rows): a web chat turn, a chat question, research or plan run and a task of a canary project count as 0; a row of a dead process can hold the count until the next start; repair #7148. In the queue: #7143, #7138, #7147, #7148. Held: the block LEG N4 behind #7143.** Before: 🚀 **S2 and N3 DISPATCHED 12-16 16:20Z and 16:20Z (`pilot` + `no-decompose`), with the founder's word of 12-16 for three repair tickets: the count reads the running rows of the store → [pilot#7142](https://github.com/qf-studio/pilot/issues/7142); the exclude decides from the base branch of the project → [pilot#7143](https://github.com/qf-studio/pilot/issues/7143). HELD: the third repair (the exclude with plain worktrees, the block LEG N4): it changes the same file and needs the function of pilot#7143 on main. Merged: #7137 (PR 7140, 16:01Z) and #7135 (PR 7141). Each had a session review (level high) and one research pass. Verified faults of PR 7140: the count is 0 for a Telegram, Slack or chat task on a daemon with no dashboard; two runs with one task id count as one; a status read with the dashboard can set a monitor entry to failed; the fault came from the ticket text of this session. Verified faults of PR 7141: a second run on a branch that already has Navigator files gets no line; the bootstrap workspace has no call; no test of the whole path in an agent workspace; with plain worktrees the line is never removed and a pooled worktree keeps the folder of the last task. In the queue: #7136, #7138.** Before: 🚀 **N1, N2, S1, W1 DISPATCHED 12-16 15:19Z (`pilot` + `no-decompose`): the workspace ignores the Navigator folder → [pilot#7135](https://github.com/qf-studio/pilot/issues/7135); the lint amend stages the paths of the commit path → [pilot#7136](https://github.com/qf-studio/pilot/issues/7136); the status answer has the key `runs_in_progress` → [pilot#7137](https://github.com/qf-studio/pilot/issues/7137); the agent workspace works on a shallow clone → [pilot#7138](https://github.com/qf-studio/pilot/issues/7138). Founder word 12-16 for the three points and for the cost of the proof run of the automatic bootstrap. Nothing is held.** Before: 🚧 **12-16 15:05Z: planned with the founder's word for three points (the lint gap, the count in the status answer, the shallow clone). The research pass of 12-16 showed a second path for the first point (the agent's own commit), so it has two tickets. Four tickets are ready for dispatch.**
 **Created**: 2026-12-16
 **Assignee**: Pilot
 
@@ -48,13 +48,15 @@ A customer repository that does not track `.agent/` gets no file of that folder 
 - [ ] 2. The lint amend stages the same paths as the commit path, and a rename entry gives no wrong path. (#7136)
 - [ ] 3. The status answer has a count of the runs in progress of the whole daemon. (#7137)
 - [ ] 7. The count reads the running rows of the store, so a run outside a dispatcher worker counts and a status read changes no state. (#7142, needs 3)
+- [ ] 11. The lint amend stages each change and takes only the new files of the excluded folders out of the index. (#7147, needs 2)
+- [ ] 10. The count is the runs that the daemon process has in flight, so a web chat turn and a chat question count. (#7148, needs 7)
 - [ ] 8. The exclude decides from the base branch of the project, so a second run on a branch with Navigator files still gets the line. (#7143, needs 1)
 
 ### Phase 2: After the gates
 - [ ] 4. The agent workspace works on a shallow project clone. (#7138)
 - [ ] 9. The exclude is safe with plain worktrees: the line of Pilot is removed when the repository tracks the folder, and a pooled worktree starts clean. (needs 8)
 - [ ] 5. Prove the automatic bootstrap on the founder box with one real ticket on a test project. (operator, needs 1, 2)
-- [ ] 6. Tell the console session the first release of the steps 1, 2, 3, 7 and 8. (operator, needs 1, 2, 3, 7, 8)
+- [ ] 6. Tell the console session the first release of the steps 1, 2, 3, 7, 8, 10 and 11. (operator, needs 1, 2, 3, 7, 8, 10, 11)
 
 ### Waits for you
 - [ ] The box proof of the pause (TASK-688) at the release of these tickets: your word.
@@ -207,6 +209,59 @@ A second fault is in the loop of `Commit`: in `-z` output a rename is two entrie
 
 The git exclude of a workspace (a second issue of TASK-690). The agent's own commits. A change of the lists `defaultExcludeDirs` and `defaultExcludeGlobs`. A way to lift the exclude for one task. The lint commands.
 
+### LEG L2 — repo: qf-studio/pilot — title: fix(executor): the lint amend stages each change and then takes the new files of the excluded folders out of the index — a staged deletion no longer fails the amend, and a lint fix in a tracked file of an excluded folder is in the commit
+
+probe: present qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]stageAndAmendCommit\(
+probe: present qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]stageablePaths\(
+probe: present qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]unstageHookSettings\(
+probe: absent  qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]unstageNewExcludedPath[s]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. Since GH-7136 `stageAndAmendCommit` in `internal/executor/lint.go` stages the path list of `stageablePaths` (`internal/executor/git.go`) with `git add --` and the list, and amends the last commit. It runs after a lint auto-fix that passed its check (`autoFixLint`). Before GH-7136 it ran `git add -A`.
+
+The session review of the pull request of GH-7136, verified by one pass with git experiments (git 2.52) on 12-16, showed three regressions against `git add -A`. Two come from the text of GH-7136, not from its implementation:
+
+1. A deletion that is only in the index (`git rm` of a tracked file, status "D" in the first column) is in the path list. `git add --` with that path exits 128: "pathspec did not match any files". The amend fails, and the lint fix stays uncommitted. A deletion in the working tree only is staged correctly; the tests of GH-7136 cover only that form.
+2. `isExcluded` is true for a TRACKED file under an excluded folder too (the build, dist and coverage folders). A lint fix that the tool wrote into such a file is left out of the amend, the function returns nil, and `autoFixLint` reports that each issue is fixed. The push then carries the lint failure.
+3. The origin entry of a rename is found by its third character. An origin path with a space there (a folder name of two letters and a space, for example) is read as a normal entry and cut; `git add --` then exits 128.
+
+The purpose of GH-7136 stays: an UNTRACKED file of an excluded folder (above all the Navigator folder with the name .agent, and the Claude folder) must not enter the commit of a pull request through the lint amend. A scratch test of the same pass showed a form that keeps the purpose and has none of the three faults: `git add -A`, then a reset of the paths that are NEW in the index and excluded.
+
+## Scope
+
+1. `internal/executor/lint.go`, `stageAndAmendCommit`: stage with `git add -A` again (no path list, no call of `stageablePaths`). Then call a new method `(g *GitOperations) unstageNewExcludedPaths(ctx context.Context) error`, then `unstageHookSettings` as today, then the amend.
+2. `unstageNewExcludedPaths`: read the paths that the index ADDS against `HEAD`: `git diff --cached --name-only --diff-filter=A --no-renames -z`. Split on the NUL character; the output has no status prefix, so no cut of characters is needed. For each path with `isExcluded` true, take it out of the index and keep the file on the disk (`git reset -q --` with the paths, or `git rm --cached -q --`; choose one and test it). A path that `HEAD` already tracks is never in this list, so a changed or deleted tracked file of an excluded folder stays staged.
+3. After the two unstage steps: when the index is equal to `HEAD` (`git diff --cached --quiet` exits 0), do not amend and return nil.
+4. The error of a failed amend carries the output of git, as the error of the stage step does.
+5. `stageablePaths`, `statusPaths`, `Commit` and `dirtyProjectPaths` in `internal/executor/git.go` and `internal/executor/review_hygiene.go` do not change in this issue. When `stageablePaths` has no caller left, say so in the pull request body and leave it; a later issue decides.
+6. Rewrite the comment of `stageAndAmendCommit`: it stages each change and removes only the new files of the excluded folders; name GH-7136 and this issue.
+7. Tests in `internal/executor/lint_amend_test.go`, table-driven, on a temporary repository with `cmd.Dir` set; read the result with `git ls-tree -r --name-only HEAD` and `git status --porcelain`, never with an output that depends on the rename setting of the host:
+   - A tracked file removed with `git rm` and one changed Go file: the amend passes; `HEAD` has the changed file and does not have the removed file.
+   - A tracked Go file under the build folder with a change: the change is in `HEAD` after the amend.
+   - An untracked file in the Navigator folder, one in the Claude folder, one lock file, and one changed Go file: `HEAD` has the Go file and none of the three; the three files are still on the disk.
+   - A file of the Navigator folder that the test staged with `git add -f` before the amend: it is not in `HEAD` after the amend, and it is still on the disk.
+   - A repository that TRACKS the Navigator folder: a changed tracked file of that folder is in `HEAD` after the amend.
+   - A tracked file with a space as the third character of its path, renamed with `git mv`: the amend passes; `HEAD` has the new path and not the old one.
+   - Only new excluded files changed: `HEAD` keeps its commit id.
+   - A test that stages the hook settings file before the amend, so the call of `unstageHookSettings` is exercised: with the call removed, this test fails. Correct the note above `TestLintAmendNeverCommitsTheHookSettings` in `internal/executor/lint_hook_settings_test.go` so it names the test that fails.
+8. Keep the tests of GH-7136 that still describe the behaviour; change or remove the ones that pin the path list, and list them in the pull request body.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'LintAmend|AutoFixLint|StageablePaths|CommitScopedStaging|HookSettings'` passes; paste the output into the PR body.
+- [ ] Stage with the path list of stageablePaths again -> the case with git rm fails
+- [ ] Reset each excluded path of the index, not only the new ones -> the case of the tracked file under the build folder fails
+- [ ] Remove the call of unstageNewExcludedPaths -> the case of the untracked Navigator file fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+`Commit` and its rename parse (it has the fault of point 3 on main since before GH-7136). An excluded name inside a new folder at a deeper level (a node modules folder under a new folder): the exclude rule is a prefix at the root. The agent's own commits. The lists `defaultExcludeDirs` and `defaultExcludeGlobs`. The lint commands.
+
 ### LEG S1 — repo: qf-studio/pilot — title: feat(gateway): the status answer counts the runs in progress of the whole daemon — the key runs_in_progress with the read token, with no scope rule, and a live bootstrap run counts
 
 probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Server\)[[:space:]]SetUpgradeStatusSource\(
@@ -299,6 +354,64 @@ Each run that goes through the lifecycle `Begin` has a row with the status runni
 ## Out of scope
 
 The key name and its place in the status answer. The self-upgrade, its drain checker and its bootstrap rule. A row for a webhook ticket of the gateway mode or for a direct run. The stale sweep. The queue route and the dashboard scope. A cache of the count.
+
+### LEG S3 — repo: qf-studio/pilot — title: fix(executor): the count of runs in progress is the runs that the daemon process has in flight — one counter at the entry of each run, so a web chat turn and a chat question count, and a row of a dead process does not
+
+probe: present qf-studio/pilot func[[:space:]]newRunsInProgressAdapter\(
+probe: present qf-studio/pilot func[[:space:]]\(s[[:space:]]\*Store\)[[:space:]]CountRunningExecutions\(
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*Runner\)[[:space:]]ExecuteChatTurn\(
+probe: absent  qf-studio/pilot func[[:space:]]RunsInFligh[t]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-690. The key `runs_in_progress` of the status route tells a client whether a restart of the daemon cuts a run. A hosted console holds a config push while the value is above 0. A value that is too LOW stops a run; a value that is too HIGH only delays a push.
+
+Since GH-7142 `runsInProgressAdapter` in `cmd/pilot/upgrade.go` returns the larger of two numbers: the rows with the status running in the store (`CountRunningExecutions` in `internal/memory/store.go`), and the task ids in the workers of the dispatcher. The session review of the pull request of GH-7142, verified by one research pass on 12-16, showed that rows are the wrong source. The fault came from the ticket text, not from its implementation:
+
+1. A run with no row counts as 0: a web chat turn (`ExecuteChatTurn` in `internal/executor/chat_turn.go`, up to 5 minutes, "touches no lifecycle"), the create-tickets draft of the chat (`internal/comms/chat_turn_handler.go`), and the question, research, plan and chat runs of `internal/comms/handler.go`, which call `Execute` of the runner with no lifecycle `Begin`.
+2. A row with the canary mark is left out, so a chat task of a canary project counts as 0.
+3. A row of a process that died, and a row of a different process on the same store (a `pilot task` run of the command line), count though a restart of the daemon cuts nothing. The stale sweep skips a dead row whose project has a worker, so that row holds the count until the next start of the daemon.
+
+A research pass of 12-16 listed each path that starts a model run in the daemon process. Each one enters through one of three functions:
+
+- `Runner.Execute` in `internal/executor/runner.go`: a ticket from the dispatcher, the direct run with no dispatcher (`cmd/pilot/handler_common.go`), the five chat intents, and a webhook ticket of the gateway mode on the second runner (`internal/orchestrator/orchestrator.go`). The nested sessions of a run (the sub-issues of an epic and the parts of a split task through `executeWithOptions`, the automatic Navigator bootstrap, the epic plan, the research helpers, the fix session of the review) run inside this call.
+- `Runner.ExecuteChatTurn`: a web chat turn and the create-tickets draft.
+- `PostMergeReviewer.Review` in `internal/executor/post_merge_reviewer.go`: the review of a merged pull request by the autopilot; it starts a model process with no runner.
+
+The polling mode has one runner; the gateway mode has two. The runner has no set of its runs that covers each of these (`execCancel` does not see a chat turn; the field `running` is never filled).
+
+## Scope
+
+1. `internal/executor`: a counter for the whole process (an atomic integer in a new file) with one exported reader `RunsInFlight() int` and one helper that adds one and returns the function that takes one off again. The reader never gives a number below 0.
+2. Call the helper in the first lines of `Runner.Execute`, of `Runner.ExecuteChatTurn` and of `PostMergeReviewer.Review`, with a `defer` of the returned function, before each other statement that can return or panic. Do NOT call it in `executeWithOptions`, in the bootstrap, or at a backend call: a ticket with its nested sessions is ONE run.
+3. Search the non-test code under `internal/` and `cmd/` for each other entry that starts a model run in the daemon process and is not inside one of the three functions (a direct call of `executeWithOptions` from outside `Execute`, a second public method of the runner that calls the backend, a caller of the backend from a type that is not the runner). List the search result in the pull request body. For each such entry: add the helper, or say why the run is short (a classifier or a judge call of some seconds) and stays out.
+4. `cmd/pilot/upgrade.go`, `runsInProgressAdapter`: the value is the larger of `executor.RunsInFlight()` and the number of ids from `GetRunningTaskIDs` of the dispatcher (a ticket between its pick-up by a worker and the call of `Execute` is in the second number only). Remove the store part: the field, the read, the Warn line with its rate limit and its tests. `newRunsInProgressAdapter` keeps its two call places in `cmd/pilot/main.go`; change its arguments as needed, and take the counter through a function field so a test can set it.
+5. `internal/memory/store.go`: remove `CountRunningExecutions` and its test when no other caller is left; say in the pull request body which one applies.
+6. The texts say what the number is now: the runs that this daemon process has in flight: a ticket (one for a ticket with its nested sessions and its automatic bootstrap), a chat task, question, research or plan run, a web chat turn, and a review of a merged pull request. Not in the number: a run of a different process (a `pilot task` or bootstrap command of the command line) and the short classifier and judge calls. Places: the description of `pilot_status` in `internal/mcpserver/tools.go`, the row of `pilot_status` in `docs/content/features/mcp-server.mdx`, the status row of `.agent/system/FEATURE-MATRIX.md`, the comment of the adapter, and the comment of the interface `RunsInProgressSource` in `internal/gateway/server.go` (it still describes the source of GH-7137).
+7. Tests, table-driven. The counter is for the whole process, so each test reads the number before its run and asserts the difference; no test may assume 0 at its start.
+   - `Execute` with a backend that blocks (see `newGatedBackend` in `internal/executor/dispatcher_test.go` and `mockIntegrationBackend` in `internal/executor/runner_integration_test.go`): plus 1 while the backend call is open, the old number after the return.
+   - `Execute` that returns an error before the backend call, and `Execute` with a backend that panics (recover in the test): the number is the old number after each.
+   - An epic or a split task with one nested call of `executeWithOptions`: plus 1, not plus 2, while the nested call is open.
+   - `ExecuteChatTurn` with the blocking backend of `internal/executor/chat_turn_test.go` (`chatWaitBackend`): plus 1 while open, the old number after.
+   - `PostMergeReviewer.Review` with a fake of its model call: plus 1 while open, the old number after.
+   - `cmd/pilot/upgrade_status_test.go`: the adapter with a fake counter and a fake dispatcher: counter 1 and no ids gives 1 (the chat turn case); counter 0 and two ids gives 2; counter 3 and one id gives 3; both 0 give 0. The type holds no store.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'RunsInFlight|ChatTurn|PostMergeReview'` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ ./internal/gateway/ ./internal/mcpserver/ ./internal/memory/ -run 'RunsInProgress|Status|CountRunningExecutions'` passes; paste the output into the PR body.
+- [ ] Remove the helper call from ExecuteChatTurn -> the chat turn case fails
+- [ ] Add the helper call to executeWithOptions too -> the nested case fails with plus 2
+- [ ] Call the take-off function with no defer after the backend call -> the panic case fails
+- [ ] The PR body lists the search result of point 3.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The key name and its place in the status answer. The self-upgrade and its drain checker. A lifecycle row for a chat turn or a chat question. The stale sweep and dead rows. The queue route and the dashboard scope. A count of queued tickets. A run of a different process.
 
 ### LEG N3 — repo: qf-studio/pilot — title: fix(executor): the Navigator exclude decides from the base branch of the project — a second run on a branch that already has Navigator files still gets the line, the bootstrap workspace gets it, and a test proves the path in an agent workspace
 
@@ -461,3 +574,5 @@ A change of the bundle transport. A deeper fetch from the remote of the project 
 - W1 → https://github.com/qf-studio/pilot/issues/7138
 - S2 → https://github.com/qf-studio/pilot/issues/7142
 - N3 → https://github.com/qf-studio/pilot/issues/7143
+- L2 → https://github.com/qf-studio/pilot/issues/7147
+- S3 → https://github.com/qf-studio/pilot/issues/7148
