@@ -4063,7 +4063,8 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7103",
           "https://github.com/qf-studio/pilot/issues/7107",
-          "https://github.com/qf-studio/pilot/issues/7108"
+          "https://github.com/qf-studio/pilot/issues/7108",
+          "https://github.com/qf-studio/pilot/issues/7121"
         ]
       },
       "TASK-688": {
@@ -4082,7 +4083,8 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7105",
           "https://github.com/qf-studio/pilot/issues/7111",
-          "https://github.com/qf-studio/pilot/issues/7112"
+          "https://github.com/qf-studio/pilot/issues/7112",
+          "https://github.com/qf-studio/pilot/issues/7120"
         ]
       }
     },
