@@ -385,7 +385,7 @@ func ensureNavigatorScaffold(ctx context.Context, r *Runner, projectPath string)
 			return fmt.Errorf("navigator bootstrap: scaffold: %w", err)
 		}
 	}
-	excludeNavigatorFromGit(ctx, r.log, projectPath)
+	excludeNavigatorFromGit(ctx, r.log, projectPath, projectPath)
 	return nil
 }
 
@@ -398,8 +398,9 @@ const navigatorBootstrapBranchPrefix = "pilot/"
 // session with run_as_user set: an agent workspace of projectPath at its HEAD
 // commit (createAgentWorkspace, the clone a task run gets, owned by the agent
 // user) with the .agent directory of the project copied in
-// (copyNavigatorToAgentWorkspace, the untracked scaffold included). It returns
-// the path and the removal of the workspace; on an error nothing is left.
+// (copyNavigatorToAgentWorkspace, the untracked scaffold included) and kept
+// out of git there (excludeNavigatorFromGit). It returns the path and the
+// removal of the workspace; on an error nothing is left.
 //
 // Decision: the agent workspace of a task run, not a plain copy of the tree.
 // It reads only what git tracks plus .agent, the daemon writes no file inside
@@ -419,6 +420,9 @@ func prepareNavigatorBootstrapWorkspace(ctx context.Context, projectPath, taskID
 		remove()
 		return "", nil, fmt.Errorf("navigator bootstrap: run_as_user is set and the Navigator files could not be copied into the agent workspace: %w", err)
 	}
+	// TASK-690: the copied folder stays out of git in the workspace when the
+	// base branch of the project does not track it.
+	excludeNavigatorFromGit(ctx, nil, projectPath, ws)
 	return ws, remove, nil
 }
 

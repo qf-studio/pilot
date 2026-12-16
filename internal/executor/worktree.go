@@ -1191,7 +1191,7 @@ func EnsureNavigatorInWorktree(sourceRepo, worktreePath string) error {
 		// TASK-690: the daemon cannot stat inside the agent workspace; the
 		// copy brought the folder when the source has one.
 		if info, err := os.Stat(filepath.Join(sourceRepo, ".agent")); err == nil && info.IsDir() {
-			excludeNavigatorInWorktree(worktreePath)
+			excludeNavigatorInWorktree(sourceRepo, worktreePath)
 		}
 		return nil
 	}
@@ -1205,7 +1205,7 @@ func EnsureNavigatorInWorktree(sourceRepo, worktreePath string) error {
 	agentDir := filepath.Join(worktreePath, ".agent")
 	if _, err := os.Stat(agentDir); err == nil {
 		// Navigator exists (either from git or from copy)
-		excludeNavigatorInWorktree(worktreePath)
+		excludeNavigatorInWorktree(sourceRepo, worktreePath)
 		return nil
 	}
 
@@ -1216,10 +1216,11 @@ func EnsureNavigatorInWorktree(sourceRepo, worktreePath string) error {
 
 // excludeNavigatorInWorktree is excludeNavigatorFromGit for
 // EnsureNavigatorInWorktree, which has no context and no logger (TASK-690).
-func excludeNavigatorInWorktree(worktreePath string) {
+// sourceRepo is the project clone whose base branch decides.
+func excludeNavigatorInWorktree(sourceRepo, worktreePath string) {
 	ctx, cancel := context.WithTimeout(context.Background(), navigatorGitExcludeTimeout)
 	defer cancel()
-	excludeNavigatorFromGit(ctx, nil, worktreePath)
+	excludeNavigatorFromGit(ctx, nil, sourceRepo, worktreePath)
 }
 
 // navigatorCopyBackDirs are the Navigator subtrees whose learnings flow back

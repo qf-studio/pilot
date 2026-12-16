@@ -181,6 +181,30 @@ func TestNavigatorBootstrap_RunAsUserDeliversIntoTheProject(t *testing.T) {
 	}
 }
 
+// TASK-690: the agent workspace of a bootstrap gets the Navigator line in its
+// own info/exclude when the base branch of the project does not track the
+// folder, so git status there lists no path of the copied scaffold.
+func TestNavigatorBootstrap_RunAsUserWorkspaceExcludesNavigator(t *testing.T) {
+	e := newAgentWorkspaceEnv(t)
+	project := e.repo
+	scaffoldEmbedded(t, project)
+
+	ws, remove, err := prepareNavigatorBootstrapWorkspace(context.Background(), project, navigatorBootstrapTaskIDPrefix+"2026-12-16")
+	if err != nil {
+		t.Fatalf("prepareNavigatorBootstrapWorkspace: %v", err)
+	}
+	defer remove()
+	if !fileExists(readmePath(ws)) {
+		t.Fatal("the scaffold was not copied into the bootstrap workspace")
+	}
+	if n, content := excludeLineCount(t, ws); n != 1 {
+		t.Errorf("info/exclude of the bootstrap workspace has %d Navigator lines, want 1:\n%s", n, content)
+	}
+	if paths := porcelainNavigatorPaths(t, ws); len(paths) > 0 {
+		t.Errorf("git status in the bootstrap workspace lists Navigator paths: %v", paths)
+	}
+}
+
 // Point 3: a work place that cannot be made stops the run before the model.
 func TestNavigatorBootstrap_RunAsUserNoWorkspaceNoSpawn(t *testing.T) {
 	e := newAgentWorkspaceEnv(t)
