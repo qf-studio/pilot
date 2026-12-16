@@ -4070,7 +4070,7 @@
       "TASK-688": {
         "path": ".agent/tasks/TASK-688-control-tools-review-repairs.md",
         "title": "Control tools, review repairs \u2014 an operator pause holds the self-upgrade, the upgrade call gives a true answer, and the admission tools say what they did",
-        "status": "merged",
+        "status": "released",
         "concepts": [
           "theory of mind",
           "knowledge",
@@ -4086,6 +4086,20 @@
           "https://github.com/qf-studio/pilot/issues/7112",
           "https://github.com/qf-studio/pilot/issues/7120",
           "https://github.com/qf-studio/pilot/issues/7125"
+        ]
+      },
+      "TASK-689": {
+        "path": ".agent/tasks/TASK-689-two-run-tests-use-worktree-isolation.md",
+        "title": "The tests of two runs at the same time use worktree isolation \u2014 no two runs create a branch in one clone, and the pre-push gate passes on macOS",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "testing",
+          "deployment",
+          "workflow"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7131"
         ]
       }
     },
@@ -16071,6 +16085,26 @@
       "from": "box-state-through-the-pilot-mcp-tools-first",
       "to": "founder-box",
       "type": "relates_to"
+    },
+    {
+      "from": "TASK-689",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-689",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-689",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-689",
+      "to": "workflow",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -19127,10 +19161,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-15T19:42:33.364935+00:00",
+  "last_updated": "2026-12-16T13:29:20.498820+00:00",
   "stats": {
-    "total_nodes": 905,
-    "total_edges": 1068,
+    "total_nodes": 906,
+    "total_edges": 1072,
     "memory_count": 494
   },
   "metadata": {
