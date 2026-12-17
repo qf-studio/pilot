@@ -1,6 +1,6 @@
 # TASK-692: The memory graph read test shows the real read error — a failed read as the agent user names its cause
 
-**Status**: 🚀 **T1 DISPATCHED 12-17 09:48Z → [pilot#7167](https://github.com/qf-studio/pilot/issues/7167) (`pilot` + `no-decompose`): the test prints the real read error. Nothing is held.** Before: 🚧 **12-17 08:55Z: planned with the founder's word of 12-17 ("go"). One ticket is ready for dispatch.**
+**Status**: ✅ **12-17 12:52Z: the real error is known. #7167 merged (PR 7169, 10:30Z, light session review, no blocking fault). 20 runs on the laptop (macOS, `-short -race`, load average 2 to 10): 2 failures, each with ONE failed read of 1000 and the same Warn line: `exit status 4: not a regular file`, `class=exit:4`. That exit is the line `[ -f /dev/fd/3 ] || { echo "not a regular file" >&2; exit 4; }` of `agentReadRegularScript` (`internal/executor/agent_files.go`): the script opened the file as descriptor 3, and the test of `/dev/fd/3` said "no regular file" for a regular file. Reading (not proved by an experiment): the `/dev/fd` file system of macOS gives a wrong answer at random under load; on Linux `/dev/fd/3` is a link into `/proc`, and the CI is green. The agent route runs only on Linux (`runAsGOOS == "linux"`), so the product on the box does not have this fault; the laptop fault is in the test rig. Open: the founder decides between a repair of the rig for macOS and no change.** Known limit of PR 7169: a command that cannot start because a file is missing also wraps `fs.ErrNotExist` and is logged as "the path is missing for the agent user", not as `start`. Before: 🚀 **T1 DISPATCHED 12-17 09:48Z → [pilot#7167](https://github.com/qf-studio/pilot/issues/7167) (`pilot` + `no-decompose`): the test prints the real read error. Nothing is held.** Before: 🚧 **12-17 08:55Z: planned with the founder's word of 12-17 ("go"). One ticket is ready for dispatch.**
 **Created**: 2026-12-17
 **Assignee**: Pilot
 
@@ -45,8 +45,8 @@ A failed read of the memory graph in this test names its real cause in the test 
 ## Route
 
 ### Phase 1: The failure names its cause
-- [ ] 1. The test prints the real read error and the captured Warn lines, and a read that failed for a different reason than a missing file is logged with its error class. (#7167)
-- [ ] 2. Run the test 20 times on the laptop and record the real error of each failure. (operator, needs 1)
+- [x] 1. The test prints the real read error and the captured Warn lines, and a read that failed for a different reason than a missing file is logged with its error class. (#7167)
+- [x] 2. Run the test 20 times on the laptop and record the real error of each failure. (operator, needs 1)
 
 ### Waits for you
 - [ ] After step 2: decide from the error whether the repair is in the product code (a retry of a transient read failure) or in the test rig.
@@ -90,8 +90,8 @@ go test -race -count=1 ./internal/executor/ -run 'MemoryGraph'
 
 ## Done
 
-- [ ] The ticket is merged.
-- [ ] The 20 laptop runs are recorded in this document, with the real error text of each failure.
+- [x] The ticket is merged.
+- [x] The 20 laptop runs are recorded in this document, with the real error text of each failure (status line of 12-17 12:52Z: runs 10 and 19 failed, `exit status 4: not a regular file`).
 
 ---
 
