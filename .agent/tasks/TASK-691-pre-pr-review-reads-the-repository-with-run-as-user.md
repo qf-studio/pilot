@@ -1,6 +1,6 @@
 # TASK-691: The pre-PR review reads the repository on a host with run_as_user — the review checkout works for the agent user, and a review of the diff only says so
 
-**Status**: 🚀 **R1 DISPATCHED 12-16 21:21Z → [pilot#7157](https://github.com/qf-studio/pilot/issues/7157) (`pilot` + `no-decompose`): the review checkout works with run_as_user, and a review of the diff only says so. Nothing is held.** Before: 🚧 **12-16 21:20Z: planned with the founder's word of 12-16 ("yes, plan the ticket"). One ticket is ready for dispatch.**
+**Status**: ✅ **R1 MERGED 12-16 23:43Z: #7157 by PR 7161, after a light session review of the product code (the test file of 554 lines was not read, the mutation checks were not run), no blocking fault. It is NOT in v2.345.0; it goes into the next release.** Open: the box proof (the first pre-PR review on the box after that release has no line `Checkout: none`). Known limits (the pre-PR review of Pilot): `copyAgentCredentials` ignores each error, `logPostMergeDenials` reads the deny log with no time limit, the sweep of a crashed review runs no `git worktree prune` in the agent workspace. Before: 🚀 **R1 DISPATCHED 12-16 21:21Z → [pilot#7157](https://github.com/qf-studio/pilot/issues/7157) (`pilot` + `no-decompose`): the review checkout works with run_as_user, and a review of the diff only says so. Nothing is held.** Before: 🚧 **12-16 21:20Z: planned with the founder's word of 12-16 ("yes, plan the ticket"). One ticket is ready for dispatch.**
 **Created**: 2026-12-16
 **Assignee**: Pilot
 

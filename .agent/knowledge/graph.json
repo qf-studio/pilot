@@ -4120,13 +4120,14 @@
           "https://github.com/qf-studio/pilot/issues/7147",
           "https://github.com/qf-studio/pilot/issues/7148",
           "https://github.com/qf-studio/pilot/issues/7155",
-          "https://github.com/qf-studio/pilot/issues/7156"
+          "https://github.com/qf-studio/pilot/issues/7156",
+          "https://github.com/qf-studio/pilot/issues/7163"
         ]
       },
       "TASK-691": {
         "path": ".agent/tasks/TASK-691-pre-pr-review-reads-the-repository-with-run-as-user.md",
         "title": "The pre-PR review reads the repository on a host with run_as_user \u2014 the review checkout works for the agent user, and a review of the diff only says so",
-        "status": "dispatched",
+        "status": "merged",
         "concepts": [
           "testing",
           "workflow"
