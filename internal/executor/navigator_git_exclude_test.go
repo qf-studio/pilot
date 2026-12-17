@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/qf-studio/pilot/internal/testutil"
@@ -81,7 +82,7 @@ func porcelainNavigatorPaths(t *testing.T, dir string) []string {
 // answer of navigatorTrackedOnBaseBranch for project and the default branch.
 func excludeFromProjectForTest(ws, project string) error {
 	ctx := context.Background()
-	tracked, err := navigatorTrackedOnBaseBranch(ctx, project, "")
+	tracked, err := navigatorTrackedForWorkspace(ctx, ws, project, "")
 	if err != nil {
 		return err
 	}
@@ -247,11 +248,11 @@ func TestEnsureNavigatorGitExclude_RunAsUser(t *testing.T) {
 		t.Fatalf("ensureNavigatorGitExclude: %v", err)
 	}
 	got := readTestFile(t, filepath.Join(f.ws, ".git", "info", "exclude"))
-	if got != "# custom\n"+navigatorGitExcludeLine+"\n" {
+	if got != "# custom\n"+navigatorGitExcludeMark+"\n"+navigatorGitExcludeLine+"\n" {
 		t.Errorf("info/exclude = %q", got)
 	}
 	calls := f.calls(t)
-	for _, want := range []string{"-- git ls-tree --name-only HEAD -- .agent", "-- git rev-parse --git-path info/exclude"} {
+	for _, want := range []string{"-- git ls-tree --full-tree --name-only HEAD -- .agent", "-- git rev-parse --git-path info/exclude"} {
 		found := false
 		for _, c := range calls {
 			if strings.HasSuffix(c, want) {
@@ -466,7 +467,7 @@ func TestNavigatorTrackedOnBaseBranch(t *testing.T) {
 			}
 			f := newBaseBranchFixture(t, def)
 			project := tt.setup(t, f)
-			got, err := navigatorTrackedOnBaseBranch(context.Background(), project, tt.base)
+			got, err := navigatorTrackedOnBaseBranch(context.Background(), project, tt.base, "")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("navigatorTrackedOnBaseBranch(%q) error = %v, want error %v", tt.base, err, tt.wantErr)
 			}
@@ -546,4 +547,294 @@ func TestNavigatorExcludeInAgentWorkspace(t *testing.T) {
 			t.Errorf("git add -A staged %q, want main.go", staged)
 		}
 	})
+}
+
+// writeExcludeOf writes content to the info/exclude file git names for dir.
+func writeExcludeOf(t *testing.T, dir, content string) {
+	t.Helper()
+	p := excludeFileOf(t, dir)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readExcludeOf is the content of the info/exclude file git names for dir.
+func readExcludeOf(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(excludeFileOf(t, dir))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// TestNavigatorGitExclude_MarkAndRemoval: the line of Pilot has its mark,
+// is written one time, and removeNavigatorGitExclude takes the mark and the
+// folder line after it and no other line.
+func TestNavigatorGitExclude_MarkAndRemoval(t *testing.T) {
+	marked := navigatorGitExcludeMark + "\n" + navigatorGitExcludeLine + "\n"
+	tests := []struct {
+		name     string
+		existing string
+		// ops: "add" is ensureNavigatorGitExclude for an untracked folder,
+		// "remove" is removeNavigatorGitExclude.
+		ops  []string
+		want string
+	}{
+		{name: "the line with its mark is written one time", existing: "# custom\n", ops: []string{"add", "add"}, want: "# custom\n" + marked},
+		{name: "a file with no newline at the end", existing: "*.tmp", ops: []string{"add"}, want: "*.tmp\n" + marked},
+		{name: "a missing file gets the line with its mark", ops: []string{"add"}, want: marked},
+		{name: "the removal takes both lines and keeps each other line", existing: "# a\n" + marked + "*.tmp\n", ops: []string{"remove"}, want: "# a\n*.tmp\n"},
+		{name: "add then remove gives the file back", existing: "# custom\n*.log\n", ops: []string{"add", "remove"}, want: "# custom\n*.log\n"},
+		{name: "a folder line with no mark stays", existing: "# a\n" + navigatorGitExcludeLine + "\n*.tmp\n", ops: []string{"remove"}, want: "# a\n" + navigatorGitExcludeLine + "\n*.tmp\n"},
+		{name: "a folder line with no mark gets no second line", existing: navigatorGitExcludeLine + "\n", ops: []string{"add"}, want: navigatorGitExcludeLine + "\n"},
+		{name: "a mark before another line stays", existing: navigatorGitExcludeMark + "\n*.log\n", ops: []string{"remove"}, want: navigatorGitExcludeMark + "\n*.log\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := setupIsolatedTestRepo(t)
+			if tt.existing != "" {
+				writeExcludeOf(t, repo, tt.existing)
+			} else if err := os.Remove(excludeFileOf(t, repo)); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			for _, op := range tt.ops {
+				var err error
+				if op == "add" {
+					err = ensureNavigatorGitExclude(ctx, repo, false)
+				} else {
+					err = removeNavigatorGitExclude(ctx, repo)
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", op, err)
+				}
+			}
+			if got := readExcludeOf(t, repo); got != tt.want {
+				t.Errorf("info/exclude = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestNavigatorGitExclude_TrackedLaterStagesNewMemory: a repository with the
+// marked line whose base branch now tracks the folder. After the helper `git
+// add -A` stages a new file of the folder.
+func TestNavigatorGitExclude_TrackedLaterStagesNewMemory(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	writeExcludeOf(t, repo, "# custom\n")
+	if err := excludeFromProjectForTest(repo, repo); err != nil {
+		t.Fatal(err)
+	}
+	if n, content := excludeLineCount(t, repo); n != 1 {
+		t.Fatalf("info/exclude has %d Navigator lines before the folder is tracked, want 1:\n%s", n, content)
+	}
+	writeExcludeTestFile(t, repo, ".agent/DEVELOPMENT-README.md", "# Nav\n")
+	excludeTestGit(t, repo, "add", "-f", ".agent")
+	excludeTestGit(t, repo, "commit", "-m", "track navigator")
+
+	if err := excludeFromProjectForTest(repo, repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := readExcludeOf(t, repo); got != "# custom\n" {
+		t.Errorf("info/exclude = %q, want the user line only", got)
+	}
+	const memory = ".agent/knowledge/memories/learnings/new.md"
+	writeExcludeTestFile(t, repo, memory, "learning\n")
+	excludeTestGit(t, repo, "add", "-A")
+	if staged := excludeTestGit(t, repo, "diff", "--cached", "--name-only"); staged != memory {
+		t.Errorf("git add -A staged %q, want %s", staged, memory)
+	}
+}
+
+// TestNavigatorGitExclude_ConcurrentWorktrees: two goroutines change the
+// shared info/exclude file of two worktrees of one clone 50 times each. The
+// user line stays and the folder line is there one time.
+func TestNavigatorGitExclude_ConcurrentWorktrees(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	writeExcludeOf(t, repo, "# user line\n")
+	var wts []string
+	for i, name := range []string{"wt1", "wt2"} {
+		wt := filepath.Join(t.TempDir(), name)
+		excludeTestGit(t, repo, "worktree", "add", "-b", "pilot/GH-"+string(rune('1'+i)), wt, "main")
+		wts = append(wts, wt)
+	}
+	if excludeFileOf(t, wts[0]) != excludeFileOf(t, wts[1]) {
+		t.Fatalf("the worktrees name two info/exclude files: %s, %s", excludeFileOf(t, wts[0]), excludeFileOf(t, wts[1]))
+	}
+
+	ctx := context.Background()
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i, wt := range wts {
+		wg.Add(1)
+		go func(i int, wt string) {
+			defer wg.Done()
+			for n := 0; n < 50; n++ {
+				// The second goroutine removes the line every other round
+				// and ends with an add.
+				var err error
+				if i == 1 && n%2 == 0 {
+					err = removeNavigatorGitExclude(ctx, wt)
+				} else {
+					err = ensureNavigatorGitExclude(ctx, wt, false)
+				}
+				if err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(i, wt)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	content := readExcludeOf(t, repo)
+	if !strings.HasPrefix(content, "# user line\n") {
+		t.Errorf("info/exclude lost the user line:\n%s", content)
+	}
+	if n, _ := excludeLineCount(t, repo); n != 1 {
+		t.Errorf("info/exclude has %d Navigator lines, want 1:\n%s", n, content)
+	}
+	if n := strings.Count(content, navigatorGitExcludeMark); n != 1 {
+		t.Errorf("info/exclude has %d marks, want 1:\n%s", n, content)
+	}
+}
+
+// TestPreparePooledWorktree_NavigatorFolder: a pooled worktree with the
+// line of Pilot and a file of the last task in the Navigator folder. After
+// preparePooledWorktree the file is gone; a folder the base branch tracks
+// keeps its tracked files.
+func TestPreparePooledWorktree_NavigatorFolder(t *testing.T) {
+	const left = ".agent/tasks/TASK-OLD.md"
+	const trackedFile = ".agent/DEVELOPMENT-README.md"
+	tests := []struct {
+		name    string
+		tracked bool
+	}{
+		{name: "the base branch does not track the folder"},
+		{name: "the base branch tracks the folder", tracked: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := setupIsolatedTestRepoWithRemote(t, "main")
+			if tt.tracked {
+				trackNavigatorFolder(t, repo)
+				excludeTestGit(t, repo, "push", "origin", "HEAD:main")
+			}
+			wt := filepath.Join(t.TempDir(), "pool-0")
+			excludeTestGit(t, repo, "worktree", "add", "--detach", wt, "origin/main")
+
+			// The last task: the line of Pilot (written before the base
+			// branch tracked the folder) and a file of its own.
+			writeExcludeOf(t, repo, navigatorGitExcludeMark+"\n"+navigatorGitExcludeLine+"\n")
+			writeExcludeTestFile(t, wt, left, "old task\n")
+			if paths := porcelainNavigatorPaths(t, wt); len(paths) > 0 {
+				t.Fatalf("the left file is not ignored: %v", paths)
+			}
+
+			m := NewWorktreeManager(repo)
+			if err := m.preparePooledWorktree(context.Background(), &PooledWorktree{Path: wt}, "pilot/GH-9", ""); err != nil {
+				t.Fatalf("preparePooledWorktree: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(wt, filepath.FromSlash(left))); !os.IsNotExist(err) {
+				t.Errorf("the file of the last task is still there (stat error %v)", err)
+			}
+			_, err := os.Stat(filepath.Join(wt, filepath.FromSlash(trackedFile)))
+			if tt.tracked && err != nil {
+				t.Errorf("the tracked file is gone: %v", err)
+			}
+			if !tt.tracked && !os.IsNotExist(err) {
+				t.Errorf("the untracked folder is still there (stat error %v)", err)
+			}
+		})
+	}
+}
+
+// TestMaybeInitNavigator_FailedScaffoldGetsExcludeLine: a scaffold that
+// fails in the middle (a file where a folder of the scaffold goes). The
+// exclude line exists after maybeInitNavigator returns its error.
+func TestMaybeInitNavigator_FailedScaffoldGetsExcludeLine(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	writeExcludeTestFile(t, repo, ".agent/tasks", "a file, not a folder\n")
+	r := newBootstrapRunner(&bootstrapFakeBackend{}, "")
+
+	if err := r.maybeInitNavigator(context.Background(), repo, repo, ""); err == nil {
+		t.Fatal("maybeInitNavigator returned no error for a scaffold that cannot be written")
+	}
+	if n, content := excludeLineCount(t, repo); n != 1 {
+		t.Errorf("info/exclude has %d Navigator lines after the failed scaffold, want 1:\n%s", n, content)
+	}
+	if paths := porcelainNavigatorPaths(t, repo); len(paths) > 0 {
+		t.Errorf("git status lists Navigator paths of the failed scaffold: %v", paths)
+	}
+}
+
+// TestNavigatorGitExclude_GitErrorText: an error of a git command carries
+// the message of git, not only the exit status.
+func TestNavigatorGitExclude_GitErrorText(t *testing.T) {
+	notRepo := t.TempDir()
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		run  func() error
+	}{
+		{name: "ensureNavigatorGitExclude", run: func() error { return ensureNavigatorGitExclude(ctx, notRepo, false) }},
+		{name: "removeNavigatorGitExclude", run: func() error { return removeNavigatorGitExclude(ctx, notRepo) }},
+		{name: "navigatorTrackedOnBaseBranch", run: func() error {
+			_, err := navigatorTrackedOnBaseBranch(ctx, notRepo, "main", "")
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(notRepo))
+			err := tt.run()
+			if err == nil {
+				t.Fatal("no error outside a repository")
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+				t.Errorf("error %q holds no part of the message of git", err)
+			}
+		})
+	}
+}
+
+// TestNavigatorGitExclude_ProjectInSubdirectory: a project in a subdirectory
+// of its repository with its own Navigator folder, and a Navigator folder at
+// the repository root that the base branch tracks. The folder of the project
+// stays out of git status; a new file of the root folder is still staged.
+func TestNavigatorGitExclude_ProjectInSubdirectory(t *testing.T) {
+	repo := setupIsolatedTestRepo(t)
+	trackNavigatorFolder(t, repo)
+	project := filepath.Join(repo, "services", "api")
+	writeExcludeTestFile(t, project, "main.go", "package main\n")
+	excludeTestGit(t, repo, "add", "services")
+	excludeTestGit(t, repo, "commit", "-m", "add the project")
+	writeExcludeTestFile(t, project, ".agent/DEVELOPMENT-README.md", "# Nav\n")
+	writeExcludeTestFile(t, project, ".agent/knowledge/graph.json", "{}\n")
+
+	excludeNavigatorFromGit(context.Background(), nil, project, project, "")
+
+	wantLine := "/services/api/.agent/"
+	if got := readExcludeOf(t, project); !strings.Contains(got, navigatorGitExcludeMark+"\n"+wantLine+"\n") {
+		t.Errorf("info/exclude has no marked line %s:\n%s", wantLine, got)
+	}
+	for _, line := range strings.Split(excludeTestGit(t, repo, "status", "--porcelain", "--untracked-files=all"), "\n") {
+		if strings.Contains(line, "services/api/.agent") {
+			t.Errorf("git status lists a path of the folder of the project: %s", line)
+		}
+	}
+	const memory = ".agent/knowledge/memories/learnings/new.md"
+	writeExcludeTestFile(t, repo, memory, "learning\n")
+	excludeTestGit(t, repo, "add", "-A")
+	if staged := excludeTestGit(t, repo, "diff", "--cached", "--name-only"); staged != memory {
+		t.Errorf("git add -A staged %q, want %s", staged, memory)
+	}
 }
