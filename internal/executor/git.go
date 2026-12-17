@@ -836,7 +836,8 @@ func (b *memoryGraphReads) spend(d, limit time.Duration) {
 // read, and the read has a time limit of memoryGraphReadTimeout. A read error,
 // a refusal, a file over the size limit or the time limit there gives the
 // result of today for a missing file (an error that wraps fs.ErrNotExist) and
-// one Warn line. The failed reads share the budget reads (nil: no budget): a
+// one Warn line with the class of the error (memoryGraphReadErrorClass); a
+// path that is missing for the agent user gives one Debug line. The failed reads share the budget reads (nil: no budget): a
 // read that returned content costs nothing, and once the budget is used up
 // each later read is a missing file, with one Warn line for the delivery.
 // ctx, the context of the delivery, bounds all its reads: a cancelled ctx
@@ -866,6 +867,7 @@ func readMemoryGraphFile(ctx context.Context, reads *memoryGraphReads, path stri
 	readCtx, cancel := context.WithTimeout(ctx, limit)
 	start := time.Now()
 	raw, err := agentReadRegularFile(readCtx, path, memoryGraphReadLimit)
+	readCtxErr := readCtx.Err()
 	cancel()
 	if err != nil {
 		if reads != nil {
@@ -874,13 +876,44 @@ func readMemoryGraphFile(ctx context.Context, reads *memoryGraphReads, path stri
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			slog.Warn("memory-doc guard: read as the agent user failed, taken as a missing file",
+		if errors.Is(err, fs.ErrNotExist) {
+			// Exit code agentFileMissingExit of the script: the path is
+			// missing for the agent user. A Debug line, so a test can tell it
+			// from every other failure (GH-7167).
+			slog.Debug("memory-doc guard: the path is missing for the agent user, taken as a missing file",
 				slog.String("path", path), slog.Any("error", err))
+		} else {
+			slog.Warn("memory-doc guard: read as the agent user failed, taken as a missing file",
+				slog.String("path", path), slog.Any("error", err),
+				slog.String("class", memoryGraphReadErrorClass(err, readCtxErr)))
 		}
 		return nil, missing
 	}
 	return raw, nil
+}
+
+// memoryGraphReadErrorClass is the class of a failed read of
+// readMemoryGraphFile for its Warn line; readCtxErr is the error of the
+// context of the read when the read returned. "timeout": the time limit of
+// the read ran out (the kill of the command gives an *exec.ExitError, so the
+// context decides first). "exit:N": the command ran and exited with code N
+// (-1 for a signal). "start": the command did not start (an *exec.Error, or a
+// path error of the fork/exec). "other": each different error (the command
+// constructor, an output over its limit, the WaitDelay of the command).
+// runAgentFileScriptLimit wraps its errors with %w: no error text is matched.
+func memoryGraphReadErrorClass(err, readCtxErr error) string {
+	var exitErr *exec.ExitError
+	var execErr *exec.Error
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(readCtxErr, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &exitErr):
+		return "exit:" + strconv.Itoa(exitErr.ExitCode())
+	case errors.As(err, &execErr) || errors.As(err, &pathErr):
+		return "start"
+	}
+	return "other"
 }
 
 // memoryGraphFileExists is the existence check of a memory doc that a

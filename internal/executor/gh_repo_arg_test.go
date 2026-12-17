@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -450,6 +453,79 @@ exec '` + prev + `' "$@"
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// captureDebugLog is captureLog with the level Debug: the graph read tests
+// see the Debug line of a path that is missing for the agent user. The other
+// tests keep the default level of captureLog.
+func captureDebugLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+// graphReadReportLines is the most log lines graphReadFailureReport prints.
+const graphReadReportLines = 10
+
+// graphReadFailureReport is the part of the log logs that names the cause of
+// a failed graph read (GH-7167): the Warn lines of the memory-doc guard (the
+// error and its class) and its Debug lines (a path that is missing for the
+// agent user), at most graphReadReportLines of them.
+func graphReadFailureReport(logs string) string {
+	warn := logLines(logs, "WARN", "memory-doc guard")
+	debug := logLines(logs, "DEBUG", "memory-doc guard")
+	lines := append(warn, debug...)
+	if len(lines) == 0 {
+		return "no Warn or Debug line of the memory-doc guard in the log"
+	}
+	shown := lines
+	if len(shown) > graphReadReportLines {
+		shown = shown[:graphReadReportLines]
+	}
+	return fmt.Sprintf("%d Warn and %d Debug lines of the memory-doc guard (at most %d shown):\n%s",
+		len(warn), len(debug), graphReadReportLines, strings.Join(shown, "\n"))
+}
+
+// runGoodGraphReads reads path reads times with workers goroutines under ctx
+// and one read budget, and fails t for each read that gave no content, with
+// the report of the log logs. It returns the number of failed reads.
+func runGoodGraphReads(t *testing.T, ctx context.Context, logs *bytes.Buffer, path string, reads, workers int) int {
+	t.Helper()
+	var budget memoryGraphReads
+	jobs := make(chan int)
+	errs := make(chan error, reads)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				raw, err := readMemoryGraphFile(ctx, &budget, path)
+				if err != nil || len(raw) == 0 {
+					errs <- fmt.Errorf("read %d = %d bytes, %v; want the content", i, len(raw), err)
+				}
+			}
+		}()
+	}
+	for i := 0; i < reads; i++ {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	close(errs)
+	n := 0
+	for err := range errs {
+		if n++; n <= 5 {
+			t.Error(err)
+		}
+	}
+	if n > 0 {
+		t.Errorf("%d of %d good reads gave no content\n%s", n, reads, graphReadFailureReport(logs.String()))
+	}
+	return n
+}
+
 func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 	const budgetWarn = "read budget of the delivery is used up"
 
@@ -458,43 +534,33 @@ func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 		writeWorkspaceGraph(t, e.ws)
 		// 1000 reads of 40 ms each are 40 s, more than the budget of 30 s.
 		mockSudoSlow(t, "0.04")
-		logs := captureLog(t)
+		logs := captureDebugLog(t)
 		path := filepath.Join(e.ws, graphJSONRelPath)
 
-		const reads, workers = 1000, 20
-		var reads0 memoryGraphReads
-		jobs := make(chan int)
-		errs := make(chan error, reads)
-		var wg sync.WaitGroup
-		for w := 0; w < workers; w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := range jobs {
-					raw, err := readMemoryGraphFile(context.Background(), &reads0, path)
-					if err != nil || len(raw) == 0 {
-						errs <- fmt.Errorf("read %d = %d bytes, %v; want the content", i, len(raw), err)
-					}
-				}
-			}()
-		}
-		for i := 0; i < reads; i++ {
-			jobs <- i
-		}
-		close(jobs)
-		wg.Wait()
-		close(errs)
-		n := 0
-		for err := range errs {
-			if n++; n <= 5 {
-				t.Error(err)
-			}
-		}
-		if n > 0 {
-			t.Errorf("%d of %d good reads gave no content", n, reads)
-		}
+		runGoodGraphReads(t, context.Background(), logs, path, 1000, 20)
 		if w := logLines(logs.String(), "WARN", budgetWarn); len(w) != 0 {
 			t.Errorf("budget Warn lines %q for good reads, want none", w)
+		}
+	})
+
+	// Evidence for the random failure of the case above on macOS (GH-7167):
+	// more reads, more workers, no delay in the mock sudo.
+	t.Run("many good reads without a delay all give the content", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("stress case")
+		}
+		e := newHandOverPushEnv(t)
+		writeWorkspaceGraph(t, e.ws)
+		logs := captureDebugLog(t)
+		path := filepath.Join(e.ws, graphJSONRelPath)
+
+		const deadline = 90 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), deadline)
+		defer cancel()
+		start := time.Now()
+		runGoodGraphReads(t, ctx, logs, path, 4000, 40)
+		if ctx.Err() != nil {
+			t.Errorf("4000 reads passed the deadline of the case %s (took %s)", deadline, time.Since(start))
 		}
 	})
 
@@ -543,7 +609,7 @@ func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 		e := newHandOverPushEnv(t)
 		writeWorkspaceGraph(t, e.ws)
 		mockSudoSlow(t, "0.04")
-		logs := captureLog(t)
+		logs := captureDebugLog(t)
 		path := filepath.Join(e.ws, graphJSONRelPath)
 
 		// The cancel comes after the third good read, not after a time: the
@@ -563,12 +629,13 @@ func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 				break
 			}
 			if len(raw) == 0 {
-				t.Fatalf("read %d gave no content", i)
+				t.Fatalf("read %d gave no content\n%s", i, graphReadFailureReport(logs.String()))
 			}
 			good++
 		}
 		if good != goodBeforeCancel {
-			t.Errorf("good reads before the cancel = %d, want %d", good, goodBeforeCancel)
+			t.Errorf("good reads before the cancel = %d, want %d (last error %v)\n%s",
+				good, goodBeforeCancel, err, graphReadFailureReport(logs.String()))
 		}
 		if !errors.Is(err, context.Canceled) || os.IsNotExist(err) {
 			t.Errorf("read after the cancel = %v, want context.Canceled", err)
@@ -581,6 +648,98 @@ func TestMemoryGraphBudgetCountsOnlyFailedReads(t *testing.T) {
 		}
 		if w := logLines(logs.String(), "WARN", budgetWarn); len(w) != 0 {
 			t.Errorf("budget Warn lines %q after a cancel, want none", w)
+		}
+	})
+}
+
+func TestMemoryGraphMissingForTheAgentIsADebugLine(t *testing.T) {
+	e := newHandOverPushEnv(t)
+	logs := captureDebugLog(t)
+	// No graph.json in the workspace: the script of the agent read exits
+	// with agentFileMissingExit.
+	path := filepath.Join(e.ws, graphJSONRelPath)
+	before := len(sudoCalls(t, e.sudoLog))
+
+	raw, err := readMemoryGraphFile(context.Background(), nil, path)
+	if raw != nil || !os.IsNotExist(err) {
+		t.Fatalf("read of a missing path = %q, %v; want a missing file", raw, err)
+	}
+	if len(sudoCalls(t, e.sudoLog)) == before {
+		t.Fatalf("the read did not run as the agent user")
+	}
+	d := logLines(logs.String(), "DEBUG", "memory-doc guard")
+	if len(d) != 1 || !strings.Contains(d[0], path) || !strings.Contains(d[0], "file does not exist") {
+		t.Errorf("Debug lines %q, want one with the path and the error", d)
+	}
+	if w := logLines(logs.String(), "WARN", "memory-doc guard"); len(w) != 0 {
+		t.Errorf("Warn lines %q for a missing path, want none", w)
+	}
+}
+
+func TestMemoryGraphReadErrorClass(t *testing.T) {
+	exitErr := exec.Command("sh", "-c", "exit 5").Run()
+	execErr := exec.Command("pilot-no-such-command-gh7167").Run()
+	wrap := func(err error) error {
+		return fmt.Errorf("run_as_user: read /ws/graph.json as the agent user: %w: stderr", err)
+	}
+	tests := []struct {
+		name       string
+		err, ctxEr error
+		want       string
+	}{
+		{"deadline in the error", wrap(context.DeadlineExceeded), nil, "timeout"},
+		{"kill after the deadline", wrap(exitErr), context.DeadlineExceeded, "timeout"},
+		{"exit code", wrap(exitErr), nil, "exit:5"},
+		{"exit code with a cancelled read context", wrap(exitErr), context.Canceled, "exit:5"},
+		{"command not found", wrap(execErr), nil, "start"},
+		{"fork/exec path error", wrap(&fs.PathError{Op: "fork/exec", Path: "/usr/bin/sudo", Err: syscall.EACCES}), nil, "start"},
+		{"plain error", errors.New("output over the limit"), nil, "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := memoryGraphReadErrorClass(tt.err, tt.ctxEr); got != tt.want {
+				t.Errorf("class of %v (read context %v) = %q, want %q", tt.err, tt.ctxEr, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMemoryGraphReadWarnNamesTheErrorClass(t *testing.T) {
+	const warn = "read as the agent user failed"
+
+	t.Run("not a regular file", func(t *testing.T) {
+		e := newHandOverPushEnv(t)
+		writeWorkspaceGraph(t, e.ws)
+		path := filepath.Join(e.ws, graphJSONRelPath)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o755); err != nil { //nolint:gosec // test dir
+			t.Fatal(err)
+		}
+		logs := captureDebugLog(t)
+		if _, err := readMemoryGraphFile(context.Background(), nil, path); !os.IsNotExist(err) {
+			t.Fatalf("read of a directory = %v, want a missing file", err)
+		}
+		if w := logLines(logs.String(), "WARN", warn); len(w) != 1 || !strings.Contains(w[0], "class=exit:4") {
+			t.Errorf("Warn lines %q, want one with class=exit:4", w)
+		}
+	})
+
+	t.Run("time limit", func(t *testing.T) {
+		e := newHandOverPushEnv(t)
+		writeWorkspaceGraph(t, e.ws)
+		mockSudoBlockingGraphRead(t)
+		prev := memoryGraphReadTimeout
+		memoryGraphReadTimeout = 300 * time.Millisecond
+		t.Cleanup(func() { memoryGraphReadTimeout = prev })
+		logs := captureDebugLog(t)
+		path := filepath.Join(e.ws, graphJSONRelPath)
+		if _, err := readMemoryGraphFile(context.Background(), nil, path); !os.IsNotExist(err) {
+			t.Fatalf("blocked read = %v, want a missing file", err)
+		}
+		if w := logLines(logs.String(), "WARN", warn); len(w) != 1 || !strings.Contains(w[0], "class=timeout") {
+			t.Errorf("Warn lines %q, want one with class=timeout", w)
 		}
 	})
 }
