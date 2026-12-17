@@ -382,6 +382,9 @@ func ensureNavigatorScaffold(ctx context.Context, r *Runner, projectPath string)
 	}
 	if !initializer.IsInitialized(projectPath) {
 		if err := initializer.Initialize(projectPath); err != nil {
+			// A scaffold that failed in the middle left files: they stay
+			// out of git too.
+			excludeNavigatorFromGit(ctx, r.log, projectPath, projectPath, "")
 			return fmt.Errorf("navigator bootstrap: scaffold: %w", err)
 		}
 	}

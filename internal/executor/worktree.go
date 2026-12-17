@@ -473,7 +473,8 @@ func (m *WorktreeManager) Acquire(ctx context.Context, taskID, branchName, baseB
 }
 
 // preparePooledWorktree cleans and switches a pooled worktree to the target branch.
-// Runs: git clean -fd && git checkout -B <branch> <base>
+// Runs: git clean -fd, the removal of an untracked Navigator folder (TASK-690),
+// git reset --hard <base> and git checkout -B <branch> <base>.
 func (m *WorktreeManager) preparePooledWorktree(ctx context.Context, wt *PooledWorktree, branchName, baseBranch string) error {
 	// Determine base ref
 	branch := m.resolveBaseBranch(ctx)
@@ -491,6 +492,20 @@ func (m *WorktreeManager) preparePooledWorktree(ctx context.Context, wt *PooledW
 	cleanCmd := gitCommandIn(ctx, wt.Path, "clean", "-fd")
 	if output, err := cleanCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clean failed: %w: %s", err, output)
+	}
+
+	// TASK-690: git clean keeps ignored paths, and the info/exclude line of
+	// the Navigator folder ignores it: the folder of the last task would
+	// stay. Remove it when baseRef does not track it. A tracked folder is
+	// restored by the reset below; its ignored files (a line of Pilot from
+	// before the base branch tracked the folder) go with git clean -x.
+	if tracked, err := navigatorTrackedAtRef(ctx, wt.Path, baseRef, ""); err == nil && tracked {
+		cleanNavCmd := gitCommandIn(ctx, wt.Path, "clean", "-fdx", "--", ".agent")
+		if output, err := cleanNavCmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git clean of the Navigator folder failed: %w: %s", err, output)
+		}
+	} else if err := agentRemoveAll(ctx, filepath.Join(wt.Path, ".agent")); err != nil {
+		return fmt.Errorf("remove the Navigator folder of the last task: %w", err)
 	}
 
 	// Reset to base ref (discard any local changes).

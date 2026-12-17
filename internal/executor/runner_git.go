@@ -280,6 +280,9 @@ func (r *Runner) maybeInitNavigator(ctx context.Context, executionPath, projectP
 			slog.String("path", executionPath),
 		)
 		if err := initializer.Initialize(executionPath); err != nil {
+			// TASK-690: a scaffold that failed in the middle left files;
+			// they stay out of git as a whole scaffold does.
+			excludeNavigatorFromGit(ctx, r.log, executionPath, projectPath, baseBranch)
 			return err
 		}
 	}
