@@ -4135,6 +4135,21 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7157"
         ]
+      },
+      "TASK-692": {
+        "path": ".agent/tasks/TASK-692-memory-graph-read-test-shows-the-real-error.md",
+        "title": "The memory graph read test shows the real read error \u2014 a failed read as the agent user names its cause",
+        "status": "dispatched",
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7167"
+        ],
+        "concepts": [
+          "workflow",
+          "deployment",
+          "testing",
+          "knowledge",
+          "context"
+        ]
       }
     },
     "memories": {
@@ -16435,6 +16450,31 @@
       "from": "git-staging-rules-three-traps-of-the-lint-amend",
       "to": "testing",
       "type": "relates_to"
+    },
+    {
+      "from": "TASK-692",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-692",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-692",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-692",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-692",
+      "to": "knowledge",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17131,7 +17171,8 @@
       "task-main-commit-is-the-agents-own-commit",
       "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
       "TASK-691",
-      "research-agent-experiments-need-a-cd-guard"
+      "research-agent-experiments-need-a-cd-guard",
+      "TASK-692"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17493,7 +17534,8 @@
       "TASK-690",
       "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
       "TASK-691",
-      "pre-pr-review-falls-back-to-the-diff-with-run-as-user"
+      "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
+      "TASK-692"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18062,7 +18104,8 @@
       "TASK-683",
       "TASK-687",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "TASK-692"
     ],
     "labels": [
       "mem-100",
@@ -18709,7 +18752,8 @@
       "TASK-691",
       "autopilot-merges-on-green-checks-a-draft-holds-the-review",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
-      "git-staging-rules-three-traps-of-the-lint-amend"
+      "git-staging-rules-three-traps-of-the-lint-amend",
+      "TASK-692"
     ],
     "testing-quality": [
       "TASK-384",
@@ -18890,7 +18934,8 @@
       "TASK-691",
       "autopilot-merges-on-green-checks-a-draft-holds-the-review",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
-      "research-agent-experiments-need-a-cd-guard"
+      "research-agent-experiments-need-a-cd-guard",
+      "TASK-692"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -19525,11 +19570,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-16T21:20:24.110520+00:00",
+  "last_updated": "2026-12-17T08:50:08.670516+00:00",
   "stats": {
-    "total_nodes": 913,
-    "total_edges": 1098,
-    "memory_count": 499
+    "total_nodes": 918,
+    "total_edges": 1114,
+    "memory_count": 503
   },
   "metadata": {
     "last_updated": null
