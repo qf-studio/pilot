@@ -17,8 +17,9 @@ import (
 // It never touches a previous attempt's file — exactly the shape of a "fresh
 // session with no memory of the last rejected attempt" retry.
 type stackingAttemptBackend struct {
-	mu    sync.Mutex
-	calls int
+	mu      sync.Mutex
+	calls   int
+	prompts []string
 }
 
 func (b *stackingAttemptBackend) Name() string      { return "stacking-attempt" }
@@ -28,6 +29,7 @@ func (b *stackingAttemptBackend) Execute(ctx context.Context, opts ExecuteOption
 	b.mu.Lock()
 	b.calls++
 	n := b.calls
+	b.prompts = append(b.prompts, opts.Prompt)
 	b.mu.Unlock()
 
 	fname := filepath.Join(opts.ProjectPath, fmt.Sprintf("attempt_%d.txt", n))
@@ -48,6 +50,12 @@ func (b *stackingAttemptBackend) callCount() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.calls
+}
+
+func (b *stackingAttemptBackend) recordedPrompts() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.prompts...)
 }
 
 // TestRunner_QualityRetry_DirectMode_ResetsToCleanPreAttemptState is the
@@ -131,5 +139,34 @@ func TestRunner_QualityRetry_DirectMode_ResetsToCleanPreAttemptState(t *testing.
 	status := gitOutput(t, localRepo, "status", "--porcelain")
 	if strings.TrimSpace(status) != "" {
 		t.Errorf("working tree should be clean after the retry loop, got:\n%s", status)
+	}
+
+	// The direct-mode retry prompt must describe the reset workspace: no
+	// pointer at the discarded `git diff HEAD~1`, no instruction to delete
+	// work that is gone, and the rejected attempt's captured diff included.
+	prompts := backend.recordedPrompts()
+	if len(prompts) != calls {
+		t.Fatalf("recorded %d prompts, want %d", len(prompts), calls)
+	}
+	for i := 1; i < len(prompts); i++ {
+		p := prompts[i]
+		for _, forbidden := range []string{
+			"git diff HEAD~1",
+			"DELETE your previous approach entirely",
+			"Implement a COMPLETELY DIFFERENT solution",
+		} {
+			if strings.Contains(p, forbidden) {
+				t.Errorf("retry prompt %d must not contain %q:\n%s", i+1, forbidden, p)
+			}
+		}
+		for _, want := range []string{
+			"synthetic gate failure",
+			"reset to the clean pre-attempt baseline",
+			fmt.Sprintf("attempt_%d.txt", i),
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("retry prompt %d missing %q:\n%s", i+1, want, p)
+			}
+		}
 	}
 }
