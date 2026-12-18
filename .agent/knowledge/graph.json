@@ -10902,6 +10902,18 @@
         ],
         "created": "2026-12-16",
         "last_validated": "2026-12-16"
+      },
+      "mem-367": {
+        "type": "decision",
+        "summary": "Forgejo stays in the SDK; Pilot will not use it (founder, 2026-12-18: \"Pilot is not gonna use it, it will stay in SDK\"). studio-sdk has sdk/integrations/forgejo (a REST client that creates pull requests; no poller, no webhook; v0.40.0); pilot main has no Forgejo code and pins studio-sdk v0.39.6. Plan no Forgejo adapter, wiring, config key or docs row in Pilot; do not present the SDK README line as a Pilot feature. The open draft pull request pilot#6711 of an outside contributor proposes Forgejo inside Pilot and is against this decision; its answer or close is the founder's call.",
+        "path": "memories/decisions/mem-367.md",
+        "confidence": 0.95,
+        "concepts": [
+          "adapters",
+          "sdk"
+        ],
+        "created": "2026-12-18",
+        "last_validated": "2026-12-18"
       }
     }
   },
@@ -16495,7 +16507,8 @@
       "box-slack-socket-mode-config-false-but-socket-mode-starts",
       "slack-connector-returns-text-only-colleague-attachments-need-a-pr",
       "mem-300",
-      "TASK-650"
+      "TASK-650",
+      "mem-367"
     ],
     "alerts": [
       "TASK-379",
@@ -19515,7 +19528,8 @@
     "sdk": [
       "mem-352",
       "mem-357",
-      "mem-360"
+      "mem-360",
+      "mem-367"
     ],
     "webhook": [
       "mem-353"
@@ -19570,11 +19584,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-17T08:50:08.670516+00:00",
+  "last_updated": "2026-12-18T08:36:52.319721+00:00",
   "stats": {
-    "total_nodes": 918,
+    "total_nodes": 919,
     "total_edges": 1114,
-    "memory_count": 503
+    "memory_count": 504
   },
   "metadata": {
     "last_updated": null
