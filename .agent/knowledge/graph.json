@@ -4150,6 +4150,18 @@
           "knowledge",
           "context"
         ]
+      },
+      "TASK-693": {
+        "path": ".agent/tasks/TASK-693-bootstrap-run-clean-finish-and-own-task-id.md",
+        "title": "A bootstrap run ends clean and has its own task id \u2014 no tripwire warning on each run, and two runs of one day are two entries",
+        "status": "backlog",
+        "concepts": [
+          "theory of mind",
+          "testing",
+          "context",
+          "deployment",
+          "knowledge"
+        ]
       }
     },
     "memories": {
@@ -16487,6 +16499,26 @@
       "from": "TASK-692",
       "to": "knowledge",
       "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17185,7 +17217,8 @@
       "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
       "TASK-691",
       "research-agent-experiments-need-a-cd-guard",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17548,7 +17581,8 @@
       "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
       "TASK-691",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18118,7 +18152,8 @@
       "TASK-687",
       "TASK-688",
       "TASK-690",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "labels": [
       "mem-100",
@@ -18766,7 +18801,8 @@
       "autopilot-merges-on-green-checks-a-draft-holds-the-review",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
       "git-staging-rules-three-traps-of-the-lint-amend",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19059,7 +19095,8 @@
       "TASK-683",
       "TASK-685",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "TASK-693"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19584,10 +19621,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-18T08:36:52.319721+00:00",
+  "last_updated": "2026-12-22T08:27:34.054112+00:00",
   "stats": {
-    "total_nodes": 919,
-    "total_edges": 1114,
+    "total_nodes": 920,
+    "total_edges": 1118,
     "memory_count": 504
   },
   "metadata": {
