@@ -803,7 +803,7 @@ executor:
   # Model routing - select model by task complexity
   # model_routing:
   #   enabled: true
-  #   trivial: "claude-haiku"           # Typos, renames ($1/$5 per MTok)
+  #   trivial: "claude-haiku-4-5-20251001" # Typos, renames ($1/$5 per MTok)
   #   simple: "claude-sonnet-5-6"       # Small fixes, config
   #   medium: "claude-sonnet-5-6"       # Features, endpoints
   #   complex: "claude-sonnet-5-6"      # Refactors, migrations (Opus is planning-only, GH-2432)

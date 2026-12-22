@@ -260,7 +260,7 @@ executor:
 
   model_routing:
     enabled: true
-    trivial: "claude-haiku"
+    trivial: "claude-haiku-4-5-20251001"
     simple: "claude-sonnet-5-5"
     medium: "claude-sonnet-5-5"
     complex: "claude-sonnet-5-5"       # Opus is reserved for planning
@@ -313,7 +313,7 @@ executor:
 | `qwen_code.command` | string | `"qwen"` | Path to the Qwen Code CLI binary |
 | `qwen_code.use_session_resume` | bool | `false` | Reuse sessions for self-review |
 | `model_routing.enabled` | bool | `true` | Route tasks to different models by complexity |
-| `model_routing.trivial` | string | `"claude-haiku"` | Model for trivial tasks |
+| `model_routing.trivial` | string | `"claude-haiku-4-5-20251001"` | Model for trivial tasks. The value goes to the agent program unchanged, so use a full model id. |
 | `model_routing.simple` | string | `"claude-sonnet-5-5"` | Model for simple tasks |
 | `model_routing.medium` | string | `"claude-sonnet-5-5"` | Model for medium tasks |
 | `model_routing.complex` | string | `"claude-sonnet-5-5"` | Model for complex tasks |
@@ -2008,7 +2008,7 @@ executor:
   type: "claude-code"
   model_routing:
     enabled: true
-    trivial: "claude-haiku"
+    trivial: "claude-haiku-4-5-20251001"
     simple: "claude-sonnet-5-5"
     medium: "claude-sonnet-5-5"
     complex: "claude-sonnet-5-5"

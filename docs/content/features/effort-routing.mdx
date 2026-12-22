@@ -17,7 +17,7 @@ Effort routing selects the right Claude model and API effort level for each task
 
 | Tier | Complexity | Default Model | API Effort |
 |------|-----------|---------------|------------|
-| Trivial | Typos, log additions, renames | `claude-haiku` | `low` |
+| Trivial | Typos, log additions, renames | `claude-haiku-4-5-20251001` | `low` |
 | Simple / Medium | New fields, small fixes, features | `claude-sonnet-5-6` | `medium` |
 | Complex | Architecture changes, multi-file refactors | `claude-sonnet-5-6` | `high` |
 
@@ -40,7 +40,7 @@ The LLM classifier uses a 30-second timeout and falls back to the heuristic resu
 executor:
   model_routing:
     enabled: true          # default: true (GH-2807)
-    trivial: "claude-haiku"
+    trivial: "claude-haiku-4-5-20251001"
     simple: "claude-sonnet-5-6"
     medium: "claude-sonnet-5-6"
     complex: "claude-sonnet-5-6"   # Opus reserved for planning
