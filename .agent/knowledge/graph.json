@@ -4182,6 +4182,25 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7179"
         ]
+      },
+      "TASK-695": {
+        "path": ".agent/tasks/TASK-695-a-person-can-restart-a-stalled-ticket.md",
+        "title": "A person can restart a stalled ticket \u2014 the trigger label starts the re-arm check, a parked ticket is not counted toward the stop, and the stop leaves true labels",
+        "status": "dispatched",
+        "concepts": [
+          "workflow",
+          "testing",
+          "deployment",
+          "api",
+          "context",
+          "knowledge",
+          "markers"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7188",
+          "https://github.com/qf-studio/pilot/issues/7189",
+          "https://github.com/qf-studio/pilot/issues/7190"
+        ]
       }
     },
     "memories": {
@@ -16577,6 +16596,41 @@
       "from": "TASK-694",
       "to": "api",
       "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-695",
+      "to": "markers",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16796,7 +16850,8 @@
       "TASK-688",
       "TASK-690",
       "count-source-must-see-every-execute-caller",
-      "TASK-694"
+      "TASK-694",
+      "TASK-695"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17279,7 +17334,8 @@
       "research-agent-experiments-need-a-cd-guard",
       "TASK-692",
       "TASK-693",
-      "TASK-694"
+      "TASK-694",
+      "TASK-695"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17644,7 +17700,8 @@
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
       "TASK-692",
       "TASK-693",
-      "TASK-694"
+      "TASK-694",
+      "TASK-695"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18217,7 +18274,8 @@
       "TASK-690",
       "TASK-692",
       "TASK-693",
-      "TASK-694"
+      "TASK-694",
+      "TASK-695"
     ],
     "labels": [
       "mem-100",
@@ -18298,7 +18356,8 @@
       "TASK-666",
       "TASK-668",
       "TASK-672",
-      "TASK-690"
+      "TASK-690",
+      "TASK-695"
     ],
     "memory": [
       "TASK-358",
@@ -18867,7 +18926,8 @@
       "git-staging-rules-three-traps-of-the-lint-amend",
       "TASK-692",
       "TASK-693",
-      "TASK-694"
+      "TASK-694",
+      "TASK-695"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19049,7 +19109,8 @@
       "autopilot-merges-on-green-checks-a-draft-holds-the-review",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
       "research-agent-experiments-need-a-cd-guard",
-      "TASK-692"
+      "TASK-692",
+      "TASK-695"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -19688,10 +19749,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T15:01:58.683030+00:00",
+  "last_updated": "2026-12-22T16:11:51.719054+00:00",
   "stats": {
-    "total_nodes": 922,
-    "total_edges": 1123,
+    "total_nodes": 923,
+    "total_edges": 1130,
     "memory_count": 505
   },
   "metadata": {
