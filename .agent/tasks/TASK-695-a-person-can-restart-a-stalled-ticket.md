@@ -56,8 +56,10 @@ A person restarts a stalled ticket with the trigger label alone. A parked ticket
 - [ ] 2. The poller runs the re-arm check for an escalated stall, so the trigger label alone restarts it. (#7189, needs 1)
 - [x] 3. The cleaner keeps `pilot-blocked` on a ticket that is parked for a person. (#7190)
 
+- [ ] 5. A check with no evidence ends in `pilot-needs-human` and a comment, a restart after a daemon start clears the stored counts, and a parked issue waits longer each time. (LEG R4, needs 2)
+
 ### Phase 2: The proof
-- [ ] 4. After a release: send the release number to the console session; it proves the button "Give to Pilot again" on a stalled ticket of the canary. (operator, needs 1, 2)
+- [ ] 4. After a release: send the release number to the console session; it proves the button "Give to Pilot again" on a stalled ticket of the canary. (operator, needs 1, 2, 5)
 
 ---
 
@@ -275,6 +277,66 @@ The dispatcher adds pilot-blocked when it stalls a ticket for a person (`surface
 ## Out of scope
 
 The rules for pilot-in-progress and pilot-failed. The startup recovery of the cleaner. The stalled re-arm sweep and the handler of the poller.
+
+### LEG R4 — repo: qf-studio/pilot — title: fix(dispatch): the restart of a stalled ticket is complete — a check with no evidence ends in pilot-needs-human and a comment, a restart after a daemon start clears the stored counts, and a parked issue waits longer each time
+
+probe: present qf-studio/pilot func[[:space:]]ClaimedRowIsEscalatedStall\(
+probe: present qf-studio/pilot \)[[:space:]]recordStalledRearmMiss\(
+probe: present qf-studio/pilot \)[[:space:]]recordPark\(
+probe: present qf-studio/pilot \)[[:space:]]setPersister\(
+probe: absent  qf-studio/pilot \)[[:space:]]recordGrowingPar[k]\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-695. Since the pull request for issue 7189, `HasCompletedExecutionReason` in `cmd/pilot/main.go` runs `tryRearmStalled` for an escalated stall (`executor.ClaimedRowIsEscalatedStall`). With no evidence it calls recordPark with the constant repickParkWait (2 minutes) and returns a skip with the reason "stalled: awaiting re-arm evidence". The review of that change found four faults:
+
+A. The skip has no end. An issue that has the trigger label, has no pilot-blocked and has no event newer than the stall is skipped each 2 minutes and nobody is told. `sweepStalledRearm` does not see it (no pilot-blocked, no retry-ready label), and the stop after three lost claims is never reached, because a park counts nothing. The sweep has the right end for this case: `recordStalledRearmMiss` in `cmd/pilot/rearm_stalled.go` counts the misses and at its limit calls `escalateStalledRearmNoEvidence`, which writes one comment and adds pilot-needs-human.
+
+B. The tracker repickBackoff gets its persister only when the first issue is handled (`setPersister` calls in `cmd/pilot/handlers.go` and `cmd/pilot/handler_common.go`). The check of issue 7189 runs before that. After a daemon start, `recordSuccess` then clears only the memory, and the stored row keeps its counts; the dispatcher reads them and can stall the restarted task again with no run. recordPark makes an entry with counts of 0, and a later write puts these over the stored counts.
+
+C. The three deliberate skips in `handleGithubIssueEventSDK` (`cmd/pilot/handlers.go`: the live admission check, the label pilot-needs-human, the open pull request) wait 2 minutes each time. Before the handler runs, the SDK poller has already called the pre-flight judge (a model call) for the issue. A parked issue thus costs one model call each 5 to 6 minutes, without end. A wait of 16 minutes from the first skip was too long; a wait that never grows is too short.
+
+D. `ClaimedRowIsEscalatedStall` finds the row by the canonical project path (`LatestClaimGeneration`), and `tryRearmStalled` finds it with `LatestStalledExecution`, which compares the stored path as it is. When the path in the config changed its form after the stall, the first finds the row and the second does not, so the task is skipped each time and its new label is never read.
+
+## Scope
+
+1. Fault A. In the branch of `HasCompletedExecutionReason` for an escalated stall, when `tryRearmStalled` returned false or an error:
+   - When the issue has the label pilot-needs-human, or is closed, or has no trigger label: call recordPark with repickParkWait, count nothing, and return the skip as today.
+   - In each other case call `recordStalledRearmMiss` in place of recordPark, with the error text of the claimed row, and return the same skip. The limit, the comment and the label are the ones of the sweep.
+   - `tryRearmStalled` must tell the caller which case it was. Give it one more return value or a small result type, and adapt `sweepStalledRearm`; the behaviour of the sweep does not change.
+2. Fault B. In `cmd/pilot/poller_github.go`, where the poller builds its `terminalCompletionChecker` and the store is not nil, set the persister of repickBackoff to a storeRepickBackoffPersister of that store, before the poller and the sweep start. The later `setPersister` calls stay.
+3. Fault C. Add a method recordGrowingPark to the tracker in `cmd/pilot/repick_backoff.go` and use it for the three skips in `handleGithubIssueEventSDK`. The wait is repickParkWait for the first park of a key and doubles for each next park, up to 16 minutes (2, 4, 8, 16, 16). The number of parks is in memory only. It starts again at the first wait after `recordSuccess`, and when the last wait of the key ended more than 30 minutes ago. The method changes no drop count. The branch of Scope item 1 keeps the flat wait: it costs one GitHub read and no model call.
+4. Fault D. The check uses the project path of the claimed row for `tryRearmStalled`. Make `ClaimedRowIsEscalatedStall` give the claimed execution back to its caller (the dispatcher method `priorClaimWasEscalatedForOperatorAttention` keeps its own return values), and pass the ProjectPath of that row. The backoff key stays the one that `HasCompletedExecutionReason` computes today.
+5. In the pull request body, say what a later offer of an issue does when its last row has one of the reason texts "repick backoff hard cap reached", "stall repick cap reached" and "infra repick cap reached", and the issue has the trigger label and no pilot-blocked. Do not change these paths.
+
+## Tests
+
+Use the mock GitHub server of `cmd/pilot/gh7189_escalated_stall_rearm_test.go`.
+
+- A: an escalated stall with the trigger label, no hold label and no newer event: after three checks (open the wait between them) the server saw one comment and the add of pilot-needs-human; a fourth check with that label on the issue adds no comment and grows no count.
+- A: the same issue with a newer labeled event on the second check is re-armed, and no comment is written.
+- B: a store with a repick row (consecutive drops 5) and a tracker as after a daemon start, with the wiring of Scope item 2: a check with evidence re-arms the task, and the stored row is gone. Put the wiring into a function that the test can call.
+- C: `cmd/pilot/repick_backoff_test.go`: five parks of one key give waits of 2, 4, 8, 16 and 16 minutes; the counts of drops stay; after `recordSuccess`, and after a pause of more than 30 minutes, the next wait is 2 minutes. Use an injected clock or set the entry in the test, no sleep.
+- D: a stalled row stored with a path that is a symlink to the path of the checker, with a claim, and a newer labeled event: the task is re-armed.
+- `cmd/pilot/rearm_stalled_test.go`, `cmd/pilot/gh5272_stalled_rearm_test.go`, `cmd/pilot/gh5381_stalled_rearm_test.go` and `cmd/pilot/gh7189_escalated_stall_rearm_test.go` pass. Change a case only where it asserts that a check with no evidence counts nothing.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'Rearm|EscalatedStall|RepickBackoff|TerminalCompletionChecker|NeedsHuman|TerminalDrop'` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'EscalatedStall|Escalat|NoProgress'` passes; paste the output into the PR body.
+- [ ] Call recordPark in place of recordStalledRearmMiss in the case with no evidence -> the first test of A fails
+- [ ] Remove the wiring of the persister at the poller start -> the test of B fails
+- [ ] Make recordGrowingPark return the first wait each time -> the test of C fails
+- [ ] Pass the project path of the checker to tryRearmStalled -> the test of D fails
+- [ ] The PR body has the report of Scope item 5.
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The stalls of the three caps. The page limit of the issue events (100). The stale-label cleaner. The order of the pre-flight judge and of the checks in the SDK poller. The text of the stop comment.
 
 ---
 
