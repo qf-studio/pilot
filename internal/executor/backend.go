@@ -40,7 +40,7 @@ type ExecuteOptions struct {
 	// Verbose enables detailed output logging
 	Verbose bool
 
-	// Model specifies the model to use for execution (e.g., "claude-haiku", "claude-opus").
+	// Model specifies the model to use for execution (e.g., "claude-haiku-4-5-20251001", "claude-sonnet-5-6").
 	// If empty, the backend's default model is used.
 	Model string
 
@@ -695,10 +695,10 @@ func (c *BackendConfig) ResolveAPIBaseURL() string {
 //	executor:
 //	  model_routing:
 //	    enabled: true
-//	    trivial: "claude-haiku"    # Typos, log additions, renames
-//	    simple: "claude-sonnet"    # Small fixes, add fields
-//	    medium: "claude-sonnet"    # Standard feature work
-//	    complex: "claude-opus"     # Refactors, migrations
+//	    trivial: "claude-haiku-4-5-20251001"    # Typos, log additions, renames
+//	    simple: "claude-sonnet-5-6"             # Small fixes, add fields
+//	    medium: "claude-sonnet-5-6"             # Standard feature work
+//	    complex: "claude-sonnet-5-6"            # Refactors, migrations
 //
 // Task complexity is auto-detected from the issue description and labels.
 // When enabled, reduces costs by ~40% while maintaining quality for complex tasks.
@@ -708,19 +708,19 @@ type ModelRoutingConfig struct {
 	Enabled bool `yaml:"enabled"`
 
 	// Trivial is the model for trivial tasks (typos, log additions, renames).
-	// Default: "claude-haiku"
+	// Default: "claude-haiku-4-5-20251001"
 	Trivial string `yaml:"trivial"`
 
 	// Simple is the model for simple tasks (small fixes, add field, update config).
-	// Default: "claude-sonnet"
+	// Default: "claude-sonnet-5-6"
 	Simple string `yaml:"simple"`
 
 	// Medium is the model for standard feature work (new endpoints, components).
-	// Default: "claude-sonnet"
+	// Default: "claude-sonnet-5-6"
 	Medium string `yaml:"medium"`
 
 	// Complex is the model for architectural work (refactors, migrations, new systems).
-	// Default: "claude-opus"
+	// Default: "claude-sonnet-5-6"
 	Complex string `yaml:"complex"`
 }
 
@@ -1615,6 +1615,11 @@ func DefaultBackendConfig() *BackendConfig {
 // change both together.
 const DefaultSonnetModel = "claude-sonnet-5-6"
 
+// DefaultHaikuModel is the default model id of trivial tasks. It is a full id
+// because the value goes to Claude Code's --model unchanged, and Claude Code
+// refuses the short name "claude-haiku" (GH-7196).
+const DefaultHaikuModel = "claude-haiku-4-5-20251001"
+
 // DefaultModelRoutingConfig returns default model routing configuration.
 // Model routing is enabled by default: Haiku for trivial tasks (speed) and
 // Sonnet 5.6 for simple, medium and complex tasks. Opus is planning-only
@@ -1628,7 +1633,7 @@ const DefaultSonnetModel = "claude-sonnet-5-6"
 func DefaultModelRoutingConfig() *ModelRoutingConfig {
 	return &ModelRoutingConfig{
 		Enabled: true,
-		Trivial: "claude-haiku",
+		Trivial: DefaultHaikuModel,
 		Simple:  DefaultSonnetModel,
 		Medium:  DefaultSonnetModel,
 		// GH-2432: Sonnet for "complex" too — Opus is reserved for planning only.

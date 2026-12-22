@@ -283,7 +283,7 @@ func TestDefaultModelRoutingConfig_TierValues(t *testing.T) {
 		got  string
 		want string
 	}{
-		{"trivial", cfg.Trivial, "claude-haiku"},
+		{"trivial", cfg.Trivial, "claude-haiku-4-5-20251001"},
 		{"simple", cfg.Simple, "claude-sonnet-5-6"},
 		{"medium", cfg.Medium, "claude-sonnet-5-6"},
 		{"complex", cfg.Complex, "claude-sonnet-5-6"},
