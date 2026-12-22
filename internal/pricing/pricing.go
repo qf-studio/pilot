@@ -6,8 +6,8 @@
 //
 // Rates are USD per 1M tokens, Anthropic first-party list
 // (https://platform.claude.com/docs/en/about-claude/pricing, checked
-// 2026-11-03). The customer flat rate in internal/memory/metering.go is a
-// different thing and does not live here.
+// 2026-11-03; the 5.6 rows are from GH-7179). The customer flat rate in
+// internal/memory/metering.go is a different thing and does not live here.
 package pricing
 
 import "strings"
@@ -67,11 +67,15 @@ var table = []entry{
 	{contains: []string{"fable-5-1"}, rates: rates{input: 10.00, output: 50.00, cacheRead: 0.25}},
 	// Claude 5 Fable/Mythos.
 	{contains: []string{"fable", "mythos"}, rates: rates{input: 10.00, output: 50.00}},
+	// Claude Opus 5.6 — before the opus-5 row. Cache read is 5% of input.
+	{contains: []string{"opus-5-6"}, rates: rates{input: 4.00, output: 20.00, cacheRead: 0.20}},
 	// Claude Opus 5.5 — before the opus-5 row. Cache read is 5% of input.
 	{contains: []string{"opus-5-5"}, rates: rates{input: 4.00, output: 20.00, cacheRead: 0.20}},
 	// Claude Opus 5 — ahead of the opus-4-1 legacy row.
 	{contains: []string{"opus-5"}, rates: rates{input: 5.00, output: 25.00}},
-	// Claude Sonnet 5.5 — before the sonnet-5 row; its cache read is 10% of
+	// Claude Sonnet 5.6 — before the sonnet-5 row. Cache read is 5% of input.
+	{contains: []string{"sonnet-5-6"}, rates: rates{input: 2.00, output: 10.00, cacheRead: 0.10}},
+	// Claude Sonnet 5.5 — before the sonnet-5 row; its cache read is 5% of
 	// input, unlike Sonnet 5.
 	{contains: []string{"sonnet-5-5"}, rates: rates{input: 2.00, output: 10.00, cacheRead: 0.10}},
 	// Claude Sonnet 5.
@@ -113,9 +117,10 @@ func ModelRates(model string) (input, output float64) {
 }
 
 // CacheReadRate returns the cache read rate of model in USD per 1M tokens:
-// the listed rate where there is one, else 10% of the input rate. Opus 5.5
-// and Sonnet 5 list $0.20 (5% of Opus 5.5's $4 input, 10% of Sonnet 5's $2);
-// Sonnet 5.5 lists $0.10 (10% of its $2 input); Fable 5.1 lists $0.25.
+// the listed rate where there is one, else 10% of the input rate. Opus 5.6,
+// Opus 5.5 and Sonnet 5 list $0.20 (5% of the $4 input of Opus 5.6 and 5.5,
+// 10% of Sonnet 5's $2); Sonnet 5.6 and Sonnet 5.5 list $0.10 (5% of their $2
+// input); Fable 5.1 lists $0.25.
 func CacheReadRate(model string) float64 {
 	return lookup(model).cacheReadRate()
 }

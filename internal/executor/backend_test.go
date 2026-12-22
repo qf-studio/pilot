@@ -2,6 +2,8 @@ package executor
 
 import (
 	"testing"
+
+	"github.com/qf-studio/pilot/internal/memory"
 )
 
 func TestBackendEventTypes(t *testing.T) {
@@ -282,9 +284,9 @@ func TestDefaultModelRoutingConfig_TierValues(t *testing.T) {
 		want string
 	}{
 		{"trivial", cfg.Trivial, "claude-haiku"},
-		{"simple", cfg.Simple, "claude-sonnet-5-5"},
-		{"medium", cfg.Medium, "claude-sonnet-5-5"},
-		{"complex", cfg.Complex, "claude-sonnet-5-5"},
+		{"simple", cfg.Simple, "claude-sonnet-5-6"},
+		{"medium", cfg.Medium, "claude-sonnet-5-6"},
+		{"complex", cfg.Complex, "claude-sonnet-5-6"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.tier, func(t *testing.T) {
@@ -302,12 +304,20 @@ func TestDefaultModelRoutingConfig_TierValues(t *testing.T) {
 // TestDefaultSonnetModel_Value pins the shared default Sonnet id and checks
 // that every executor default derived from it stays in sync.
 func TestDefaultSonnetModel_Value(t *testing.T) {
-	if DefaultSonnetModel != "claude-sonnet-5-5" {
-		t.Errorf("DefaultSonnetModel = %q, want %q", DefaultSonnetModel, "claude-sonnet-5-5")
+	if DefaultSonnetModel != "claude-sonnet-5-6" {
+		t.Errorf("DefaultSonnetModel = %q, want %q", DefaultSonnetModel, "claude-sonnet-5-6")
 	}
 	cfg := DefaultBackendConfig()
 	if want := "anthropic/" + DefaultSonnetModel; cfg.OpenCode.Model != want {
 		t.Errorf("OpenCode.Model = %q, want %q", cfg.OpenCode.Model, want)
+	}
+}
+
+// TestDefaultSonnetModel_MatchesMemoryDefaultModel keeps the mirrored constant in
+// step (GH-7179): memory cannot import executor, so the compiler does not.
+func TestDefaultSonnetModel_MatchesMemoryDefaultModel(t *testing.T) {
+	if memory.DefaultModel != DefaultSonnetModel {
+		t.Errorf("memory.DefaultModel = %q, want DefaultSonnetModel %q", memory.DefaultModel, DefaultSonnetModel)
 	}
 }
 
