@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -1034,8 +1035,8 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 	// label, or gained an admission-blocking label while it waited for a slot.
 	// Only runs on positive evidence (successful fetch); a failed fetch fails
 	// open. Same GH-5072 reasoning as the needs-human skip below: the SDK
-	// bridge drops Skipped, so the poller unmarks and re-picks — arm the
-	// claim-lost backoff to damp that loop.
+	// bridge drops Skipped, so the poller unmarks and re-picks — park the key
+	// in the repick backoff to damp that loop.
 	if realIssue != nil {
 		triggerLabel := "pilot"
 		if cfg != nil && cfg.Adapters != nil && cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.PilotLabel != "" {
@@ -1047,7 +1048,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 				slog.String("reason", reason),
 			)
 			if dispatcher != nil {
-				repickBackoff.recordClaimLostDrop(backoffKey)
+				repickBackoff.recordPark(backoffKey, repickBackoffTopWait)
 			}
 			return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: reason}, nil
 		}
@@ -1073,13 +1074,13 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 		)
 		// GH-5072: arm the backoff so a re-pick within the cooldown window is
 		// caught by the allow() check above instead of repeating this skip's
-		// cost every poll tick. recordClaimLostDrop (not recordDrop) —
-		// mirrors the HasTerminalCompletion re-check idiom (handler_common.go)
-		// this is a deliberate park, not a failed dispatch attempt, so it
-		// grows the cooldown window without counting toward
-		// dispatcherRepickHardCap.
+		// cost every poll tick. recordPark (GH-7188), not recordDrop or
+		// recordClaimLostDrop: this is a deliberate park, not a failed
+		// dispatch attempt and not a lost claim, so it sets the wait and
+		// counts toward neither dispatcherRepickHardCap nor
+		// terminalDropPilotStripThreshold.
 		if dispatcher != nil {
-			repickBackoff.recordClaimLostDrop(backoffKey)
+			repickBackoff.recordPark(backoffKey, repickBackoffTopWait)
 		}
 		return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: skipReasonNeedsHuman}, nil
 	}
@@ -1111,7 +1112,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 			// Same backoff arming as the needs-human park (GH-5072): the
 			// SDK bridge drops Skipped, so the poller re-picks every tick.
 			if dispatcher != nil {
-				repickBackoff.recordClaimLostDrop(backoffKey)
+				repickBackoff.recordPark(backoffKey, repickBackoffTopWait)
 			}
 			return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: skipReasonOpenPR}, nil
 		}
@@ -1349,10 +1350,11 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 		// correction can ever resolve — the poller keeps re-offering it and
 		// the dispatcher keeps refusing it, unwind or not (#5276: 9 label
 		// cycles and 3 duplicate "started working" comments inside an hour).
-		// Past the threshold, strip the pilot trigger label and post one
-		// explanatory comment instead of unwinding — removing pilotLabel
-		// itself suppresses further pickups, since the poller's own
-		// candidate query requires it.
+		// Past the threshold, stop: strip the pilot trigger label and post
+		// one explanatory comment — removing pilotLabel itself suppresses
+		// further pickups, since the poller's own candidate query requires
+		// it. The stop also parks the issue with pilot-needs-human and does
+		// the unwind of pilot-in-progress itself (GH-7188).
 		_, _, claimLostDrops, _ := repickBackoff.gateDetail(backoffKey)
 		if shouldStripPilotAfterTerminalDrops(claimLostDrops, issueState, ev.Labels, pilotLabel) {
 			labelTracker.RecordAttempt()
@@ -1656,22 +1658,54 @@ func shouldStripPilotAfterTerminalDrops(claimLostDrops int, issueState string, l
 	return githubEventHasLabel(labels, pilotLabel)
 }
 
-// stripPilotLabelAndCommentSDK removes the pilot trigger label and posts
-// exactly one explanatory comment (GH-5300). Extracted so the behavior is
-// unit testable against a mock GitHub server without standing up the full
+// stripPilotLabelAndCommentSDK is the stop after repeated terminal drops
+// (GH-5300): it adds pilot-needs-human, removes the pilot trigger label,
+// removes pilot-in-progress, and posts one comment. Extracted so the behavior
+// is unit testable against a mock GitHub server without standing up the full
 // SDK dispatch path.
+//
+// GH-7188: pilot-in-progress goes too. applyGithubInProgressLabelSDK added it
+// before the claim, no run owns it, and the poller never takes an issue that
+// has it. A failed step does not end the stop: the next steps still run, the
+// comment names only the labels that did change, and the joined error goes to
+// the caller's log line.
 func stripPilotLabelAndCommentSDK(ctx context.Context, client *githubSDK.Client, owner, repo string, issueNum int, pilotLabel string, claimLostDrops int) error {
-	if err := client.RemoveLabel(ctx, owner, repo, issueNum, pilotLabel); err != nil {
-		return fmt.Errorf("failed to remove pilot label: %w", err)
+	var errs []error
+	var changed, failed []string
+	record := func(verb, pastVerb, label string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to %s label %s: %w", verb, label, err))
+			failed = append(failed, fmt.Sprintf("%s `%s`", verb, label))
+			return
+		}
+		changed = append(changed, fmt.Sprintf("%s `%s`", pastVerb, label))
 	}
-	comment := fmt.Sprintf(
-		"⚠️ **Pilot stopped retrying this issue**\n\nThis issue was re-offered for dispatch %d times, but the claim was lost or the task was already marked terminal every time — no execution ever ran. Removing the `%s` label so it stops being repeatedly re-offered.\n\nTo retry, re-add the `%s` label (or close and reopen the issue).",
-		claimLostDrops, pilotLabel, pilotLabel,
-	)
-	if _, err := client.AddComment(ctx, owner, repo, issueNum, comment); err != nil {
-		return fmt.Errorf("failed to post terminal-drop comment: %w", err)
+	record("add", "added", labelPilotNeedsHumanSDK,
+		client.AddLabels(ctx, owner, repo, issueNum, []string{labelPilotNeedsHumanSDK}))
+	record("remove", "removed", pilotLabel,
+		client.RemoveLabel(ctx, owner, repo, issueNum, pilotLabel))
+	record("remove", "removed", githubSDK.LabelInProgress,
+		unwindGithubStartedLabel(ctx, client, owner, repo, issueNum))
+
+	if _, err := client.AddComment(ctx, owner, repo, issueNum, terminalDropStopComment(pilotLabel, claimLostDrops, changed, failed)); err != nil {
+		errs = append(errs, fmt.Errorf("failed to post terminal-drop comment: %w", err))
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// terminalDropStopComment is the comment of the stop (GH-7188). changed and
+// failed are the label changes that were and were not made.
+func terminalDropStopComment(pilotLabel string, claimLostDrops int, changed, failed []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "⚠️ **Pilot stopped retrying this issue**\n\nPilot did not start a run for this issue %d times: each time the claim was lost or the task was already in a terminal state.", claimLostDrops)
+	if len(changed) > 0 {
+		fmt.Fprintf(&b, "\n\nPilot changed these labels: %s.", strings.Join(changed, ", "))
+	}
+	if len(failed) > 0 {
+		fmt.Fprintf(&b, "\n\nThese label changes failed, check the labels by hand: %s.", strings.Join(failed, ", "))
+	}
+	fmt.Fprintf(&b, "\n\nTo start this issue again:\n1. Remove the label `%s`.\n2. Add the label `%s` again.", labelPilotNeedsHumanSDK, pilotLabel)
+	return b.String()
 }
 
 // githubIssueURL builds the HTML URL for a GitHub issue. It prefers the resolved

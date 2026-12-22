@@ -39,7 +39,8 @@ import (
 // needs-human-labeled issue must (1) skip on both calls with the same
 // Skipped/SkipReason contract GH-5056 established, and (2) arm the shared
 // repick backoff on the first call so the second call is caught by the
-// allow() gate rather than re-arming (re-incrementing) the same drop.
+// allow() gate. GH-7188: the park sets the wait and leaves the claim-lost
+// count at 0.
 func TestHandleGithubIssueEventSDK_NeedsHumanArmsAndSuppressesRepickBackoff(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "pilot-test-gh5072-*")
 	if err != nil {
@@ -93,14 +94,17 @@ func TestHandleGithubIssueEventSDK_NeedsHumanArmsAndSuppressesRepickBackoff(t *t
 	if err != nil {
 		t.Fatalf("ClaimLostDropCount: %v", err)
 	}
-	if !found || claimLostDrops != 1 {
-		t.Errorf("after first call: claim-lost drops = %d (found=%v), want 1", claimLostDrops, found)
+	if !found || claimLostDrops != 0 {
+		t.Errorf("after first call: claim-lost drops = %d (found=%v), want 0 in a persisted row", claimLostDrops, found)
+	}
+	remaining, _, _, _ := repickBackoff.gateDetail(backoffKey)
+	if remaining < repickBackoffTopWait-time.Minute || remaining > repickBackoffTopWait {
+		t.Errorf("after first call: wait = %v, want the top wait %v", remaining, repickBackoffTopWait)
 	}
 
 	// Second dispatch (simulating the next ~30s poll tick, still labeled
 	// needs-human): must be thrown out by the backoff pre-check before it
-	// even re-evaluates the needs-human label — the claim-lost counter must
-	// NOT grow a second time.
+	// even re-evaluates the needs-human label.
 	result2, err := handleGithubIssueEventSDK(context.Background(), nil, ev, projectPath, "", dispatcher, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("second call: handleGithubIssueEventSDK() error = %v, want nil", err)
@@ -115,8 +119,8 @@ func TestHandleGithubIssueEventSDK_NeedsHumanArmsAndSuppressesRepickBackoff(t *t
 	if err != nil {
 		t.Fatalf("ClaimLostDropCount (after second call): %v", err)
 	}
-	if !found2 || claimLostDrops2 != 1 {
-		t.Errorf("after second call: claim-lost drops = %d (found=%v), want still 1 (suppressed by backoff, not re-armed)", claimLostDrops2, found2)
+	if !found2 || claimLostDrops2 != 0 {
+		t.Errorf("after second call: claim-lost drops = %d (found=%v), want still 0", claimLostDrops2, found2)
 	}
 
 	// Neither call may have created an execution row or an active dispatch —
@@ -228,7 +232,7 @@ func TestHandleGithubIssueEventSDK_NeedsHumanBackoffExpiresAndReadmits(t *testin
 // GH-5849: the SDK poller blocks on its concurrency semaphore AFTER it marks an
 // issue processed, so the pre-wait ev snapshot can be minutes stale by the time
 // handleGithubIssueEventSDK runs. The handler re-checks the live issue and
-// skips (arming the same claim-lost backoff as the needs-human park, since the
+// skips (arming the same backoff as the needs-human park, since the
 // bridge drops Skipped and the poller unmarks for retry) instead of running it.
 func TestHandleGithubIssueEventSDK_LiveLabelsGate(t *testing.T) {
 	const (
@@ -359,9 +363,53 @@ func TestHandleGithubIssueEventSDK_LiveLabelsGate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ClaimLostDropCount: %v", err)
 			}
-			if !found || drops != 1 {
-				t.Errorf("claim-lost drops = %d (found=%v), want 1", drops, found)
+			if !found || drops != 0 {
+				t.Errorf("claim-lost drops = %d (found=%v), want 0 in a persisted row", drops, found)
 			}
 		})
+	}
+}
+
+// TestHandleGithubIssueEventSDK_NeedsHumanParkNeverReachesStop is the GH-7188
+// regression: a ticket parked with pilot-needs-human for many windows must
+// stay at a claim-lost count of 0, so that one refused dispatch after a person
+// starts it again does not fire the stop.
+func TestHandleGithubIssueEventSDK_NeedsHumanParkNeverReachesStop(t *testing.T) {
+	dispatcher, _ := newOpenPRTestDispatcher(t)
+
+	const taskID = "GH-71880"
+	const projectPath = "/nonexistent-gh7188-project"
+	backoffKey := repickBackoffKey(projectPath, taskID)
+	t.Cleanup(func() { repickBackoff.recordSuccess(backoffKey) })
+
+	ev := sdkcore.IssueEvent{
+		SequenceID: taskID,
+		IssueID:    "71880",
+		Title:      "needs-human parked issue",
+		Labels:     []string{"pilot", "pilot-needs-human"},
+	}
+	for i := 0; i <= terminalDropPilotStripThreshold; i++ {
+		result, err := handleGithubIssueEventSDK(context.Background(), nil, ev, projectPath, "", dispatcher, nil, nil, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("park %d: error = %v, want nil", i+1, err)
+		}
+		if result == nil || !result.Skipped || result.SkipReason != skipReasonNeedsHuman {
+			t.Fatalf("park %d: result = %+v, want Skipped needs_human", i+1, result)
+		}
+		if repickBackoff.allow(backoffKey) {
+			t.Fatalf("park %d: expected a wait after the skip", i+1)
+		}
+		// End the window, so the next pass reaches the needs-human check again.
+		repickBackoff.mu.Lock()
+		repickBackoff.entries[backoffKey].nextAllowedAt = time.Now().Add(-time.Second)
+		repickBackoff.mu.Unlock()
+	}
+
+	drops, _, err := dispatcher.ClaimLostDropCount(backoffKey)
+	if err != nil {
+		t.Fatalf("ClaimLostDropCount: %v", err)
+	}
+	if drops != 0 {
+		t.Errorf("claim-lost drops = %d, want 0", drops)
 	}
 }
