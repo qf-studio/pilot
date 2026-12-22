@@ -4154,13 +4154,16 @@
       "TASK-693": {
         "path": ".agent/tasks/TASK-693-bootstrap-run-clean-finish-and-own-task-id.md",
         "title": "A bootstrap run ends clean and has its own task id \u2014 no tripwire warning on each run, and two runs of one day are two entries",
-        "status": "backlog",
+        "status": "dispatched",
         "concepts": [
           "theory of mind",
           "testing",
           "context",
           "deployment",
           "knowledge"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7174"
         ]
       }
     },

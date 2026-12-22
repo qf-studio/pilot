@@ -1,6 +1,6 @@
 # TASK-693: A bootstrap run ends clean and has its own task id — no tripwire warning on each run, and two runs of one day are two entries
 
-**Status**: 🚧 **12-22 08:28Z: planned with the founder's word of 12-22 ("go"). One ticket is ready for dispatch. Waits for the founder: the daily ticket cap rule (item 3 of the ticket) and the go for the dispatch.**
+**Status**: 🚀 **B1 DISPATCHED 12-22 08:41Z → [pilot#7174](https://github.com/qf-studio/pilot/issues/7174) (`pilot` + `no-decompose`): a bootstrap run removes its workspace before its terminal write and has its own task id; a bootstrap run does not count toward the daily ticket cap (founder decision 12-22, option A). Nothing is held. The pull request is held as a draft for a session review.** Before: 🚧 **12-22 08:28Z: planned with the founder's word of 12-22 ("go"). One ticket is ready for dispatch. Waits for the founder: the daily ticket cap rule (item 3 of the ticket) and the go for the dispatch.**
 **Created**: 2026-12-22
 **Assignee**: Pilot
 
@@ -40,14 +40,14 @@ A bootstrap run with `run_as_user` writes no tripwire warning when it leaves no 
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. A bootstrap run removes its workspace before its terminal write, each run has its own task id, and the daily ticket cap follows the rule for bootstrap runs. (LEG B1)
+- [ ] 1. A bootstrap run removes its workspace before its terminal write, each run has its own task id, and the daily ticket cap follows the rule for bootstrap runs. (#7174)
 
 ### Phase 2: The proof
 - [ ] 2. Run the bootstrap by the hand command on the founder box two times on one day and read the log and the queue: no tripwire warning, two task ids. (operator, needs 1)
 
 ### Waits for you
-- [ ] The daily ticket cap rule: a bootstrap run does not count (recommended), or each run counts as one ticket.
-- [ ] The go for the dispatch.
+- [x] The daily ticket cap rule: a bootstrap run does not count (founder, 12-22).
+- [x] The go for the dispatch (founder, 12-22).
 
 ---
 
@@ -164,3 +164,7 @@ A budget key for the bootstrap session. The issue counters and the weekly brief.
 ---
 
 **Last Updated**: 2026-12-22
+
+## Refs
+
+- B1 → https://github.com/qf-studio/pilot/issues/7174
