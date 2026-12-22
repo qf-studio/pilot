@@ -4201,6 +4201,22 @@
           "https://github.com/qf-studio/pilot/issues/7189",
           "https://github.com/qf-studio/pilot/issues/7190"
         ]
+      },
+      "TASK-696": {
+        "path": ".agent/tasks/TASK-696-session-model-key-and-working-haiku-name.md",
+        "title": "The model of chat and bootstrap is a config key, and the default model of trivial tickets works",
+        "status": "dispatched",
+        "concepts": [
+          "theory of mind",
+          "knowledge",
+          "context",
+          "testing",
+          "deployment"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7196",
+          "https://github.com/qf-studio/pilot/issues/7197"
+        ]
       }
     },
     "memories": {
@@ -16652,6 +16668,26 @@
       "from": "mem-369",
       "to": "TASK-695",
       "type": "learned-from"
+    },
+    {
+      "from": "TASK-696",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-696",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-696",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-696",
+      "to": "deployment",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17356,7 +17392,8 @@
       "TASK-692",
       "TASK-693",
       "TASK-694",
-      "TASK-695"
+      "TASK-695",
+      "TASK-696"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17722,7 +17759,8 @@
       "TASK-692",
       "TASK-693",
       "TASK-694",
-      "TASK-695"
+      "TASK-695",
+      "TASK-696"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18297,7 +18335,8 @@
       "TASK-692",
       "TASK-693",
       "TASK-694",
-      "TASK-695"
+      "TASK-695",
+      "TASK-696"
     ],
     "labels": [
       "mem-100",
@@ -18952,7 +18991,8 @@
       "TASK-692",
       "TASK-693",
       "TASK-694",
-      "TASK-695"
+      "TASK-695",
+      "TASK-696"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19248,7 +19288,8 @@
       "TASK-688",
       "TASK-690",
       "TASK-693",
-      "TASK-694"
+      "TASK-694",
+      "TASK-696"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19776,10 +19817,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T16:13:37.125736+00:00",
+  "last_updated": "2026-12-22T18:23:42.422816+00:00",
   "stats": {
-    "total_nodes": 924,
-    "total_edges": 1131,
+    "total_nodes": 925,
+    "total_edges": 1135,
     "memory_count": 506
   },
   "metadata": {
