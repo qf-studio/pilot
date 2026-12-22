@@ -1,6 +1,6 @@
 # TASK-693: A bootstrap run ends clean and has its own task id — no tripwire warning on each run, and two runs of one day are two entries
 
-**Status**: 🚀 **B1 DISPATCHED 12-22 08:41Z → [pilot#7174](https://github.com/qf-studio/pilot/issues/7174) (`pilot` + `no-decompose`): a bootstrap run removes its workspace before its terminal write and has its own task id; a bootstrap run does not count toward the daily ticket cap (founder decision 12-22, option A). Nothing is held. The pull request is held as a draft for a session review.** Before: 🚧 **12-22 08:28Z: planned with the founder's word of 12-22 ("go"). One ticket is ready for dispatch. Waits for the founder: the daily ticket cap rule (item 3 of the ticket) and the go for the dispatch.**
+**Status**: 🚀 **B2 DISPATCHED 12-22 09:19Z → [pilot#7176](https://github.com/qf-studio/pilot/issues/7176) (`pilot` + `no-decompose`): the self-upgrade waits 4 minutes past the time limit of a bootstrap session. Nothing is held; no draft hold (one constant, the review of Pilot is enough).** Before: 🚧 **12-22 09:19Z: PR 7175 for #7174 is reviewed (session review, level high) and set to merge on green checks, with the founder's word (12-22, option A). One side effect is new: the row of a bootstrap run with `run_as_user` stays `running` while the workspace is removed. A second ticket (the block `### LEG B2`) raises the upgrade wait margin from 2 to 4 minutes. KNOWN LIMIT (founder decision 12-22, no ticket): when an operator stops the hand command during the removal of the workspace, the row stays `running` until a daemon start marks it stalled; the work of the run is in the project.** Before: 🚀 **B1 DISPATCHED 12-22 08:41Z → [pilot#7174](https://github.com/qf-studio/pilot/issues/7174) (`pilot` + `no-decompose`): a bootstrap run removes its workspace before its terminal write and has its own task id; a bootstrap run does not count toward the daily ticket cap (founder decision 12-22, option A). Nothing is held. The pull request is held as a draft for a session review.** Before: 🚧 **12-22 08:28Z: planned with the founder's word of 12-22 ("go"). One ticket is ready for dispatch. Waits for the founder: the daily ticket cap rule (item 3 of the ticket) and the go for the dispatch.**
 **Created**: 2026-12-22
 **Assignee**: Pilot
 
@@ -41,6 +41,8 @@ A bootstrap run with `run_as_user` writes no tripwire warning when it leaves no 
 
 ### Phase 1: The repair
 - [ ] 1. A bootstrap run removes its workspace before its terminal write, each run has its own task id, and the daily ticket cap follows the rule for bootstrap runs. (#7174)
+
+- [ ] 3. The self-upgrade waits 4 minutes past the time limit of a bootstrap session. (#7176)
 
 ### Phase 2: The proof
 - [ ] 2. Run the bootstrap by the hand command on the founder box two times on one day and read the log and the queue: no tripwire warning, two task ids. (operator, needs 1)
@@ -154,6 +156,40 @@ Fault 2. The task id of a run is `navigatorBootstrapTaskIDPrefix` and the date (
 
 A budget key for the bootstrap session. The issue counters and the weekly brief. The check of a clean root for the automatic mode. A kind field for bootstrap rows in the usage feed. A change of the tripwires themselves.
 
+### LEG B2 — repo: qf-studio/pilot — title: fix(upgrade): the self-upgrade waits 4 minutes past the time limit of a bootstrap session — the removal of the workspace before the terminal write has room
+
+probe: present qf-studio/pilot func[[:space:]]newBootstrapAwareTaskChecker\(
+probe: present qf-studio/pilot func[[:space:]]TestBootstrapAwareTaskChecker\(
+probe: present qf-studio/pilot func[[:space:]]NavigatorBootstrapTimeLimit\(
+probe: absent  qf-studio/pilot bootstrapUpgradeMargin[[:space:]]=[[:space:]]4[[:space:]]\*
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-693. The self-upgrade waits for a Navigator bootstrap session in progress: `liveBootstrapIDs` in `cmd/pilot/upgrade.go` counts a running bootstrap row as live while it is younger than `executor.NavigatorBootstrapTimeLimit()` plus the constant `bootstrapUpgradeMargin` (2 minutes). The session time limit is 10 minutes, so the wait is 12 minutes at most.
+
+Since the pull request for issue 7174, a bootstrap run with `run_as_user` removes its agent workspace BEFORE it writes its terminal status. The work after the session is then: the sweep of stray processes, the copy of the files back into the project, and the removal of the workspace (a process sweep and a remove command as the agent user, each with its own time limit). In the worst case this is more than 2 minutes. The row is then still `running` and older than the wait, the daemon restarts for the upgrade, and the late terminal write of the bootstrap is refused.
+
+## Scope
+
+1. In `cmd/pilot/upgrade.go`, set `bootstrapUpgradeMargin` to 4 minutes.
+2. Update the comment above the constant: it names the work after the session (the end event, the copy-back, the removal of the workspace before the terminal write) and the new upper limit of 14 minutes for a row of a dead bootstrap process.
+3. Update each test and each text that states the old margin or the old limit of 12 minutes (search `cmd/pilot/upgrade_bootstrap_test.go` and the docs). A test that computes its ages from the constant needs no change.
+4. Do not change `NavigatorBootstrapTimeLimit`, the poll interval, or the order of the steps in the bootstrap run.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'BootstrapAwareTaskChecker'` passes; paste the output into the PR body.
+- [ ] A test case proves the limit: a running bootstrap row with an age of 13 minutes counts as live, and a row with an age of 15 minutes does not.
+- [ ] Set the constant back to 2 minutes -> that test case fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A change of the session time limit. A change of the removal time limits. The order of the removal and the terminal write.
+
 ---
 
 ## Refs
@@ -168,3 +204,4 @@ A budget key for the bootstrap session. The issue counters and the weekly brief.
 ## Refs
 
 - B1 → https://github.com/qf-studio/pilot/issues/7174
+- B2 → https://github.com/qf-studio/pilot/issues/7176

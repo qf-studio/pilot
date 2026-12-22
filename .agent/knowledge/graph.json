@@ -4163,7 +4163,8 @@
           "knowledge"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/7174"
+          "https://github.com/qf-studio/pilot/issues/7174",
+          "https://github.com/qf-studio/pilot/issues/7176"
         ]
       }
     },
