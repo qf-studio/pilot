@@ -60,25 +60,33 @@ func isRetryReadyLabeled(issue *github.Issue) bool {
 // just the current label snapshot (which may already have moved past
 // pilot-retry-ready by the time this probe runs).
 //
-// Deliberately NOT reachable via terminalCompletionChecker.HasCompletedExecution
-// (GH-5139's own call site, next to tryRearmCanceled) for two independent
-// reasons:
-//  1. executor.HasTerminalCompletion never counts a 'stalled' row as done (only
-//     'canceled' and error-free 'no_op' are), so HasCompletedExecution's own
-//     `if err != nil || !done { return done, err }` guard returns before a
-//     stalled-row branch could ever run.
-//  2. surfaceStalledIssue (internal/executor/dispatcher.go) unconditionally
+// It has two callers, because no one of them sees each stalled issue:
+//  1. sweepStalledRearm below, a host-side scan outside the SDK's per-tick
+//     admission chokepoint, for an issue that has pilot-blocked or a
+//     retry-ready label. surfaceStalledIssue (internal/executor/dispatcher.go)
 //     labels the issue pilot-blocked, and the vendored SDK poller's candidate
 //     loop (studio-sdk/sdk/integrations/github/poller.go: checkForNewIssues /
 //     findOldestUnprocessedIssue) excludes any pilot-blocked issue via
-//     HasLabel(issue, LabelBlocked) BEFORE ever calling the ExecutionChecker —
-//     there is no host hook point between the two to intercept.
+//     HasLabel(issue, LabelBlocked) BEFORE ever calling the ExecutionChecker,
+//     so the poller cannot reach this probe for such an issue.
+//  2. terminalCompletionChecker.HasCompletedExecutionReason (GH-7189), for an
+//     issue with the trigger label and neither of those labels. The sweep does
+//     not list it, and the poller offers it on each tick. A 'stalled' row is
+//     never done for executor.HasTerminalCompletion, so the call is in the
+//     not-done branch, and only for a claimed row that is an escalated stall
+//     (executor.ClaimedRowIsEscalatedStall): before GH-7189 the dispatcher
+//     refused each of these dispatches, so to remove pilot-blocked and add the
+//     trigger label again did not start the task.
 //
-// So this is driven instead by sweepStalledRearm below, a host-side scan
-// run outside the SDK's per-tick admission chokepoint. tryRearmStalled itself
-// still mirrors tryRearmCanceled (cmd/pilot/rearm_canceled.go) almost exactly,
-// down to reusing latestRearmEvent unchanged — only the store pair and the
-// extra pilot-blocked label removal differ.
+// GH-7189: an issue with pilot-needs-human is never re-armed, for both
+// callers. A person must clear that label first; the refusal is here and not
+// only in the sweep's candidate filter, because the poller does not filter on
+// that label.
+//
+// tryRearmStalled mirrors tryRearmCanceled (cmd/pilot/rearm_canceled.go) almost
+// exactly, down to reusing latestRearmEvent unchanged — only the store pair,
+// the pilot-needs-human refusal and the extra pilot-blocked label removal
+// differ.
 func (c terminalCompletionChecker) tryRearmStalled(taskID, projectPath, backoffKey string) (bool, error) {
 	exec, found, err := c.store.LatestStalledExecution(taskID, projectPath)
 	if err != nil {
@@ -110,6 +118,9 @@ func (c terminalCompletionChecker) tryRearmStalled(taskID, projectPath, backoffK
 		// requirement. The base trigger label ("pilot") is never touched by
 		// the documented stalled re-arm recipe (remove pilot-blocked, add
 		// pilot-retry-ready), so this check is unaffected by GH-5272.
+		return false, nil
+	}
+	if github.HasLabel(issue, labelPilotNeedsHumanSDK) {
 		return false, nil
 	}
 
@@ -189,7 +200,8 @@ func (c terminalCompletionChecker) tryRearmStalled(taskID, projectPath, backoffK
 	// specific retry path only applies while the row is still stalled; a
 	// failure here after a successful reclassify is the one case where the
 	// label can persist stale, same class of best-effort gap surfaceStalledIssue's
-	// own labeling already accepts).
+	// own labeling already accepts). A label that is not on the issue is no
+	// error: RemoveLabel reports success on a 404.
 	if err := c.ghClient.RemoveLabel(ctx, c.repoOwner, c.repoName, issueNum, github.LabelBlocked); err != nil {
 		logging.WithComponent("dispatch").Warn("GH-5212: stalled task reclassified but pilot-blocked label removal failed — issue may stay excluded from poller candidacy until manually cleared",
 			slog.String("task_id", taskID), slog.Int("issue", issueNum), slog.Any("error", err))
@@ -206,8 +218,8 @@ func (c terminalCompletionChecker) tryRearmStalled(taskID, projectPath, backoffK
 // carrying pilot-blocked OR any pilot-retry-ready/-1/-2 label and, for each
 // one backed by a stalled execution row under projectPath, probes for
 // post-stall re-arm evidence via tryRearmStalled. See tryRearmStalled's doc
-// comment for why this scan exists instead of a hook inside the SDK's
-// admission chokepoint.
+// comment for why this scan exists next to the call in the SDK's admission
+// chokepoint.
 //
 // GH-5272: originally scanned pilot-blocked only, on the assumption that a
 // stalled issue stays pilot-blocked until this sweep clears it. But

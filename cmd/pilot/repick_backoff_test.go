@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -487,11 +488,56 @@ func TestRepickBackoffTracker_FiveParksKeepClaimLostDrops(t *testing.T) {
 
 	start := tr.recordClaimLostDrop(key)
 	for i := 0; i < 5; i++ {
-		tr.recordPark(key, repickBackoffTopWait)
+		tr.recordPark(key, repickParkWait)
 	}
 
 	_, _, claimLost, _ := tr.gateDetail(key)
 	if claimLost != start || persist.claimLostDrops != start {
 		t.Errorf("claimLostDrops after five parks = %d in memory, %d persisted, want %d", claimLost, persist.claimLostDrops, start)
 	}
+}
+
+// TestRepickBackoffTracker_ResetClaimLostDrops covers GH-7189: the reset after
+// a stop sets the claim-lost count to 0 in memory and in the persisted row,
+// and keeps the consecutive drop count and the wait.
+func TestRepickBackoffTracker_ResetClaimLostDrops(t *testing.T) {
+	const key = "proj|GH-7189"
+	next := time.Now().Add(time.Hour)
+
+	for _, inMemory := range []bool{true, false} {
+		t.Run(fmt.Sprintf("inMemory=%v", inMemory), func(t *testing.T) {
+			persist := &fakeRepickBackoffPersister{
+				consecutiveDrops: 4, nextAllowedAt: next, found: true,
+				claimLostDrops: 3, claimLostFound: true,
+			}
+			tr := newRepickBackoffTracker()
+			tr.setPersister(persist)
+			if inMemory {
+				tr.allow(key) // loads the row
+			}
+
+			tr.resetClaimLostDrops(key)
+
+			_, drops, claimLost, ok := tr.gateDetail(key)
+			if !ok || claimLost != 0 || drops != 4 {
+				t.Errorf("in memory: claimLostDrops=%d consecutiveDrops=%d (ok=%v), want 0 and 4", claimLost, drops, ok)
+			}
+			if persist.claimLostDrops != 0 || persist.consecutiveDrops != 4 {
+				t.Errorf("persisted: claim_lost_drops=%d consecutive_drops=%d, want 0 and 4", persist.claimLostDrops, persist.consecutiveDrops)
+			}
+			if !tr.entries[key].nextAllowedAt.Equal(next) || !persist.nextAllowedAt.Equal(next) {
+				t.Errorf("wait changed: %v in memory, %v persisted, want %v", tr.entries[key].nextAllowedAt, persist.nextAllowedAt, next)
+			}
+		})
+	}
+
+	t.Run("unknown key", func(t *testing.T) {
+		persist := &fakeRepickBackoffPersister{}
+		tr := newRepickBackoffTracker()
+		tr.setPersister(persist)
+		tr.resetClaimLostDrops(key)
+		if persist.found || len(tr.entries) != 0 {
+			t.Error("a reset of an unknown key must write no state")
+		}
+	})
 }
