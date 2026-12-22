@@ -34,50 +34,104 @@ func seedClaimedStalledRow(t *testing.T, store *memory.Store, id, taskID, projec
 	}
 }
 
-// newGH7189RearmServer serves one issue, its events and an empty GraphQL last
-// edit, and records each request. issueStatus other than 200 makes the read of
-// the issue fail. A removal of pilot-blocked gets a 404: the label is not on
-// the issue.
-func newGH7189RearmServer(t *testing.T, issueStatus int, issue *github.Issue, events []*github.IssueEvent) (*github.Client, func() []string) {
+// gh7189RearmServer is a GitHub mock with one issue, its events and an empty
+// GraphQL last edit. It records each request and each comment, and puts the
+// labels that Pilot adds on the issue.
+type gh7189RearmServer struct {
+	mu       sync.Mutex
+	issue    *github.Issue
+	events   []*github.IssueEvent
+	requests []string
+	comments []string
+}
+
+// newGH7189RearmServer starts the mock. issueStatus other than 200 makes the
+// read of the issue fail. A removal of pilot-blocked gets a 404: the label is
+// not on the issue.
+func newGH7189RearmServer(t *testing.T, issueStatus int, issue *github.Issue, events []*github.IssueEvent) (*github.Client, *gh7189RearmServer) {
 	t.Helper()
-	var mu sync.Mutex
-	var requests []string
+	s := &gh7189RearmServer{issue: issue, events: events}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		requests = append(requests, r.Method+" "+r.URL.Path)
-		mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.requests = append(s.requests, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/issues/7189") && r.Method == http.MethodGet:
 			w.WriteHeader(issueStatus)
-			_ = json.NewEncoder(w).Encode(issue)
+			_ = json.NewEncoder(w).Encode(s.issue)
 		case strings.HasSuffix(r.URL.Path, "/issues/7189/events") && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(events)
+			_ = json.NewEncoder(w).Encode(s.events)
 		case r.URL.Path == "/graphql" && r.Method == http.MethodPost:
 			_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}`))
 		case strings.HasSuffix(r.URL.Path, "/labels/"+github.LabelBlocked) && r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Label does not exist"}`))
+		case strings.HasSuffix(r.URL.Path, "/issues/7189/comments") && r.Method == http.MethodPost:
+			var body struct {
+				Body string `json:"body"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("comment body: %v", err)
+			}
+			s.comments = append(s.comments, body.Body)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":1}`))
+		case strings.HasSuffix(r.URL.Path, "/issues/7189/labels") && r.Method == http.MethodPost:
+			var body struct {
+				Labels []string `json:"labels"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("labels body: %v", err)
+			}
+			for _, name := range body.Labels {
+				s.issue.Labels = append(s.issue.Labels, github.Label{Name: name})
+			}
+			_ = json.NewEncoder(w).Encode(s.issue.Labels)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return github.NewClientWithBaseURL(testutil.FakeGitHubToken, srv.URL), func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string(nil), requests...)
-	}
+	return github.NewClientWithBaseURL(testutil.FakeGitHubToken, srv.URL), s
 }
 
-// persistRepickBackoffIn wires the process-wide tracker to store for one test.
+// requestLog returns the requests so far.
+func (s *gh7189RearmServer) requestLog() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.requests...)
+}
+
+// count returns how many requests so far have method and pathSuffix.
+func (s *gh7189RearmServer) count(method, pathSuffix string) int {
+	n := 0
+	for _, r := range s.requestLog() {
+		if strings.HasPrefix(r, method+" ") && strings.HasSuffix(r, pathSuffix) {
+			n++
+		}
+	}
+	return n
+}
+
+// addEvent puts a newer event on the issue.
+func (s *gh7189RearmServer) addEvent(e *github.IssueEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, e)
+}
+
+// persistRepickBackoffIn wires the process-wide tracker to store for one test,
+// and clears the state of key, the miss count of the stalled re-arm included,
+// after it.
 func persistRepickBackoffIn(t *testing.T, store *memory.Store, key string) {
 	t.Helper()
 	repickBackoff.setPersister(storeRepickBackoffPersister{store: store})
 	t.Cleanup(func() {
 		repickBackoff.setPersister(nil)
 		repickBackoff.recordSuccess(key)
+		stalledRearmNoEvidenceStreaks.reset(key)
 	})
 }
 
@@ -93,6 +147,7 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		state       string // "" is open
 		labels      []github.Label
 		events      []*github.IssueEvent
 		issueStatus int
@@ -100,6 +155,7 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 		wantReason  string
 		wantStatus  string
 		noEvents    bool // the events must not be read
+		wantMiss    bool // GH-7200: the check counts as a miss
 	}{
 		{
 			name:       "rearm: trigger label only and a newer labeled event",
@@ -114,10 +170,29 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 			wantDone:   true,
 			wantReason: awaiting,
 			wantStatus: "stalled",
+			wantMiss:   true,
 		},
 		{
 			name:       "newer event and pilot-needs-human",
 			labels:     []github.Label{{Name: "pilot"}, {Name: labelPilotNeedsHumanSDK}},
+			events:     labeledAt(30 * time.Minute),
+			wantDone:   true,
+			wantReason: awaiting,
+			wantStatus: "stalled",
+			noEvents:   true,
+		},
+		{
+			name:       "newer event and the issue is closed",
+			state:      "closed",
+			labels:     []github.Label{{Name: "pilot"}},
+			events:     labeledAt(30 * time.Minute),
+			wantDone:   true,
+			wantReason: awaiting,
+			wantStatus: "stalled",
+			noEvents:   true,
+		},
+		{
+			name:       "newer event and no trigger label",
 			events:     labeledAt(30 * time.Minute),
 			wantDone:   true,
 			wantReason: awaiting,
@@ -133,6 +208,7 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 			wantReason:  awaiting,
 			wantStatus:  "stalled",
 			noEvents:    true,
+			wantMiss:    true,
 		},
 	}
 	for _, tt := range tests {
@@ -147,8 +223,12 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 			if issueStatus == 0 {
 				issueStatus = http.StatusOK
 			}
-			client, requests := newGH7189RearmServer(t, issueStatus,
-				&github.Issue{Number: 7189, State: "open", Labels: tt.labels}, tt.events)
+			state := tt.state
+			if state == "" {
+				state = "open"
+			}
+			client, server := newGH7189RearmServer(t, issueStatus,
+				&github.Issue{Number: 7189, State: state, Labels: tt.labels}, tt.events)
 			checker := terminalCompletionChecker{
 				store: store, ghClient: client,
 				repoOwner: "owner", repoName: "repo", triggerLabel: "pilot",
@@ -173,9 +253,9 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 			if exec.Status != tt.wantStatus {
 				t.Errorf("row status = %q, want %q", exec.Status, tt.wantStatus)
 			}
-			for _, r := range requests() {
+			for _, r := range server.requestLog() {
 				if tt.noEvents && strings.HasSuffix(r, "/events") {
-					t.Errorf("the probe read the events: %v", requests())
+					t.Errorf("the probe read the events: %v", server.requestLog())
 				}
 			}
 
@@ -189,23 +269,27 @@ func TestTerminalCompletionChecker_EscalatedStall(t *testing.T) {
 				}
 				return
 			}
-			if drops != 1 || claimLost != 1 {
-				t.Errorf("consecutiveDrops=%d claimLostDrops=%d, want both still 1", drops, claimLost)
+			wantClaimLost := 1
+			if tt.wantMiss {
+				wantClaimLost = 2
+			}
+			if drops != 1 || claimLost != wantClaimLost {
+				t.Errorf("consecutiveDrops=%d claimLostDrops=%d, want 1 and %d", drops, claimLost, wantClaimLost)
 			}
 			persisted, _, err := store.GetClaimLostDropCount(key)
-			if err != nil || persisted != 1 {
-				t.Errorf("persisted claim-lost count = %d (err=%v), want still 1", persisted, err)
+			if err != nil || persisted != wantClaimLost {
+				t.Errorf("persisted claim-lost count = %d (err=%v), want %d", persisted, err, wantClaimLost)
 			}
 			if remaining <= 0 || remaining > 2*time.Minute {
 				t.Errorf("wait = %v, want more than 0 and 2 minutes at most", remaining)
 			}
 
 			// The next poll tick is in the wait and costs no GitHub call.
-			before := len(requests())
+			before := len(server.requestLog())
 			if done, _, err := checker.HasCompletedExecutionReason(taskID, projectPath); err != nil || !done {
 				t.Errorf("next tick: done=%v err=%v, want a skip", done, err)
 			}
-			if after := len(requests()); after != before {
+			if after := len(server.requestLog()); after != before {
 				t.Errorf("next tick made %d GitHub calls, want 0", after-before)
 			}
 		})

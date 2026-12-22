@@ -66,7 +66,7 @@ func TestTryRearmStalled_PilotRetryReadyLabelAfterStall_Rearms(t *testing.T) {
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

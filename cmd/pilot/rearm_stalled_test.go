@@ -37,7 +37,7 @@ func TestTryRearmStalled_NoStalledRow_NoGitHubCallMade(t *testing.T) {
 	}
 
 	taskID, projectPath := "GH-5212-NOROW", "/project-norow"
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, repickBackoffKey(projectPath, taskID))
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, repickBackoffKey(projectPath, taskID))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestTryRearmStalled_NoPostStallEvidence_StaysStalledAndGatesBackoff(t *test
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestTryRearmStalled_RelabelAfterStall_RearmsAndRemovesBlockedLabel(t *testi
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestTryRearmStalled_ReopenAfterStall_Rearms(t *testing.T) {
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestTryRearmStalled_ClosedIssue_NotRearmed(t *testing.T) {
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

@@ -2140,36 +2140,45 @@ func (d *Dispatcher) identicalInfraStreak(taskID, projectPath string) (int, stri
 // forever. Mirrors the ordering discipline the GH-4502 hard-cap check above
 // priorClaimWasStalled already established for exactly this class of bypass.
 func (d *Dispatcher) priorClaimWasEscalatedForOperatorAttention(taskID, projectPath string) (bool, string) {
-	return ClaimedRowIsEscalatedStall(d.store, taskID, projectPath)
+	escalated, exec := ClaimedRowIsEscalatedStall(d.store, taskID, projectPath)
+	if !escalated {
+		return false, ""
+	}
+	return true, exec.Error
 }
 
 // ClaimedRowIsEscalatedStall reports whether the execution row that the claim
 // ledger points at for (taskID, projectPath) is an escalated stall: status
 // "stalled" and a reason with one of the prefixes that the operator-attention
 // path writes (deterministic failure, identical failure streak, no-progress
-// cap, decline). The second value is that reason. A failed lookup reports
-// false.
+// cap, decline). The second value is that row, nil when the first is false. A
+// failed lookup reports false.
+//
+// GH-7200: the ProjectPath of the row can differ from projectPath. The claim
+// ledger compares the path with its symlinks resolved, a query on the
+// executions table compares it as it was stored. A caller that reads or writes
+// the rows of the task must use the path of the returned row.
 //
 // Exported for the GitHub poller's admission check in cmd/pilot (GH-7189):
 // the dispatcher refuses each dispatch of such a task, so the poller looks for
 // re-arm evidence before it offers the task. A stall with any other reason is
 // not one of these; the dispatcher may still grant it a new generation.
-func ClaimedRowIsEscalatedStall(store *memory.Store, taskID, projectPath string) (bool, string) {
+func ClaimedRowIsEscalatedStall(store *memory.Store, taskID, projectPath string) (bool, *memory.Execution) {
 	_, execID, found, err := store.LatestClaimGeneration(taskID, projectPath)
 	if err != nil || !found {
-		return false, ""
+		return false, nil
 	}
 	exec, err := store.GetExecution(execID)
 	if err != nil || exec == nil || exec.Status != string(ExecStatusStalled) {
-		return false, ""
+		return false, nil
 	}
 	if strings.HasPrefix(exec.Error, deterministicFailureReasonPrefix) ||
 		strings.HasPrefix(exec.Error, identicalFailureStreakReasonPrefix) ||
 		strings.HasPrefix(exec.Error, noProgressRepickReasonPrefix) ||
 		strings.HasPrefix(exec.Error, declinedStalledReasonPrefix) {
-		return true, exec.Error
+		return true, exec
 	}
-	return false, ""
+	return false, nil
 }
 
 // priorClaimWasRefusal reports whether (taskID, projectPath)'s currently

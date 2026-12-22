@@ -54,7 +54,7 @@ func TestTryRearmStalled_BotCommentAndLabelOnly_NotRearmed(t *testing.T) {
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 	t.Cleanup(func() { stalledRearmNoEvidenceStreaks.reset(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestTryRearmStalled_GraphQLLastEditedAtAfterStall_Rearms(t *testing.T) {
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 	t.Cleanup(func() { stalledRearmNoEvidenceStreaks.reset(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestTryRearmStalled_GraphQLLastEditedAtBeforeStall_NotRearmed(t *testing.T)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 	t.Cleanup(func() { stalledRearmNoEvidenceStreaks.reset(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestTryRearmStalled_RenamedEventAfterStall_Rearms(t *testing.T) {
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 	t.Cleanup(func() { stalledRearmNoEvidenceStreaks.reset(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

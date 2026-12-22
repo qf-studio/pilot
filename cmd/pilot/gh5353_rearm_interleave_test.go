@@ -121,7 +121,7 @@ func TestTryRearmStalled_Interleaved_PickupBetweenStallAndRearmEvidence_StillRea
 	// unconditional write would have re-stamped completed_at to
 	// (approximately) now, which is >= T1, permanently outrunning the re-arm
 	// evidence and making this assertion fail.
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestTryRearmStalled_RetryReadyLabelBeforeStall_NotRearmed(t *testing.T) {
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestTryRearmStalled_RetryExhaustedLabelAfterStall_NotRearmed(t *testing.T) 
 	key := repickBackoffKey(projectPath, taskID)
 	t.Cleanup(func() { repickBackoff.recordSuccess(key) })
 
-	rearmed, err := checker.tryRearmStalled(taskID, projectPath, key)
+	rearmed, _, err := checker.tryRearmStalled(taskID, projectPath, key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
