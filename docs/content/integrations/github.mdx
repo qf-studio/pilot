@@ -79,7 +79,7 @@ adapters:
 | `stale_label_cleanup.enabled` | bool | `true` | Auto-remove orphaned `pilot-in-progress` labels |
 | `stale_label_cleanup.interval` | duration | `30m` | How often to check for stale labels |
 | `stale_label_cleanup.threshold` | duration | `1h` | Age after which a label is considered stale |
-| `stale_label_cleanup.failed_threshold` | duration | `24h` | Age after which `pilot-failed` is removed |
+| `stale_label_cleanup.failed_threshold` | duration | `24h` | Age after which `pilot-failed` or `pilot-blocked` is removed |
 
 ## Polling Mode
 
@@ -303,6 +303,7 @@ The cleaner:
 - Runs every `interval`
 - Removes `pilot-in-progress` if no active execution exists and label is older than `threshold`
 - Removes `pilot-failed` after `failed_threshold` to allow automatic retry
+- Removes `pilot-blocked` after `failed_threshold`, but keeps it on a ticket that waits for a person: the issue has `pilot-needs-human`, or its last run is stalled
 - Posts a comment explaining the cleanup
 
 ## Projects V2 Board Sync
