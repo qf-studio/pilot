@@ -4152,7 +4152,7 @@
         ]
       },
       "TASK-693": {
-        "path": ".agent/tasks/TASK-693-bootstrap-run-clean-finish-and-own-task-id.md",
+        "path": ".agent/tasks/archive/TASK-693-bootstrap-run-clean-finish-and-own-task-id.md",
         "title": "A bootstrap run ends clean and has its own task id \u2014 no tripwire warning on each run, and two runs of one day are two entries",
         "status": "completed",
         "concepts": [
@@ -10978,6 +10978,22 @@
         ],
         "created": "2026-12-22",
         "last_validated": "2026-12-22"
+      },
+      "mem-369": {
+        "type": "pitfall",
+        "summary": "An escalated stall (a row that the dispatcher stalled for a person) is re-armed only by sweepStalledRearm, and the sweep sees only issues with pilot-blocked or a retry-ready label. When pilot-blocked is gone (the stale-label cleaner removes it after 24 hours, or a person or the hosted console removes it), the trigger label alone starts no run: the poller offers the issue, the dispatcher refuses it, each deliberate skip of a parked issue counts as a lost claim, and at three counts the handler removes the trigger label and leaves pilot-in-progress. Seen on a hosted canary on 2026-12-22 (863 counts in 12 days). The recipe by hand that works on engines up to v2.346.0: remove pilot-in-progress, add pilot-blocked, add the trigger label; the retry route of the control API applies the same labels. Repair: TASK-695 (pilot#7188, #7189, #7190).",
+        "path": "memories/pitfalls/mem-369.md",
+        "confidence": 0.9,
+        "concepts": [
+          "repick",
+          "needs-human",
+          "labels",
+          "poller",
+          "dispatcher",
+          "stalled"
+        ],
+        "created": "2026-12-22",
+        "last_validated": "2026-12-22"
       }
     }
   },
@@ -16631,6 +16647,11 @@
       "from": "TASK-695",
       "to": "markers",
       "type": "implements"
+    },
+    {
+      "from": "mem-369",
+      "to": "TASK-695",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -17775,7 +17796,8 @@
       "mem-270",
       "get-latest-execution-by-task-id-is-a-like-lookup-without-project-scope",
       "mem-362",
-      "mem-365"
+      "mem-365",
+      "mem-369"
     ],
     "docs-site-infra": [
       "mem-067"
@@ -18287,7 +18309,8 @@
       "pilot-never-reads-gh-comments-by-design",
       "startup-label-guard-must-use-done-not-terminal-or-crash-orphans-strand",
       "get-latest-execution-by-task-id-is-a-like-lookup-without-project-scope",
-      "autopilot-hold-redrive-strips-pilot-needs-human-failed-issue-with-open-pr-re-picked"
+      "autopilot-hold-redrive-strips-pilot-needs-human-failed-issue-with-open-pr-re-picked",
+      "mem-369"
     ],
     "ledger": [
       "absolute-state-paths-bypass-cutover-shim",
@@ -18478,7 +18501,8 @@
       "poller-labels-removed-log-means-never-applied",
       "completed-row-without-live-execution-polled-forever-as-stalled",
       "linear-sdk-poller-migration-dropped-project-routing",
-      "mem-360"
+      "mem-360",
+      "mem-369"
     ],
     "pre-push-gate": [
       "mem-161",
@@ -18655,7 +18679,8 @@
       "pilot-stalled-status-is-retry-not-cancel",
       "task-stuck-and-lane-starvation-fire-on-terminal-and-needs-human",
       "executor-session-ends-turn-awaiting-background-test-no-commit",
-      "startup-label-guard-must-use-done-not-terminal-or-crash-orphans-strand"
+      "startup-label-guard-must-use-done-not-terminal-or-crash-orphans-strand",
+      "mem-369"
     ],
     "studio-sdk": [
       "TASK-385",
@@ -19266,7 +19291,8 @@
       "mem-209"
     ],
     "needs-human": [
-      "task-stuck-and-lane-starvation-fire-on-terminal-and-needs-human"
+      "task-stuck-and-lane-starvation-fire-on-terminal-and-needs-human",
+      "mem-369"
     ],
     "review": [
       "s3-accessdenied-from-admin-role-is-bucket-policy-condition",
@@ -19562,7 +19588,8 @@
       "autopilot-selfclose-handoff-leaves-original-task-repickable",
       "infra-repicks-bypass-hard-cap-backoff-and-identical-failure-streak",
       "get-latest-execution-by-task-id-is-a-like-lookup-without-project-scope",
-      "autopilot-hold-redrive-strips-pilot-needs-human-failed-issue-with-open-pr-re-picked"
+      "autopilot-hold-redrive-strips-pilot-needs-human-failed-issue-with-open-pr-re-picked",
+      "mem-369"
     ],
     "superseded": [
       "autopilot-selfclose-handoff-leaves-original-task-repickable"
@@ -19749,11 +19776,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T16:11:51.719054+00:00",
+  "last_updated": "2026-12-22T16:13:37.125736+00:00",
   "stats": {
-    "total_nodes": 923,
-    "total_edges": 1130,
-    "memory_count": 505
+    "total_nodes": 924,
+    "total_edges": 1131,
+    "memory_count": 506
   },
   "metadata": {
     "last_updated": null
