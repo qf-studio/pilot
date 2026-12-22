@@ -4154,7 +4154,7 @@
       "TASK-693": {
         "path": ".agent/tasks/TASK-693-bootstrap-run-clean-finish-and-own-task-id.md",
         "title": "A bootstrap run ends clean and has its own task id \u2014 no tripwire warning on each run, and two runs of one day are two entries",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "theory of mind",
           "testing",
@@ -4165,6 +4165,22 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7174",
           "https://github.com/qf-studio/pilot/issues/7176"
+        ]
+      },
+      "TASK-694": {
+        "path": ".agent/tasks/TASK-694-claude-5-6-price-rows-and-default-model.md",
+        "title": "Claude 5.6 in the price table and as the default \u2014 a run on Sonnet 5.6 or Opus 5.6 has the right cost estimate, and the code default is Sonnet 5.6",
+        "status": "dispatched",
+        "concepts": [
+          "context",
+          "theory of mind",
+          "knowledge",
+          "deployment",
+          "testing",
+          "api"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7179"
         ]
       }
     },
@@ -16523,6 +16539,31 @@
       "from": "TASK-693",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-694",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-694",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-694",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-694",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-694",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16741,7 +16782,8 @@
       "TASK-687",
       "TASK-688",
       "TASK-690",
-      "count-source-must-see-every-execute-caller"
+      "count-source-must-see-every-execute-caller",
+      "TASK-694"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17222,7 +17264,8 @@
       "TASK-691",
       "research-agent-experiments-need-a-cd-guard",
       "TASK-692",
-      "TASK-693"
+      "TASK-693",
+      "TASK-694"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17586,7 +17629,8 @@
       "TASK-691",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
       "TASK-692",
-      "TASK-693"
+      "TASK-693",
+      "TASK-694"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18157,7 +18201,8 @@
       "TASK-688",
       "TASK-690",
       "TASK-692",
-      "TASK-693"
+      "TASK-693",
+      "TASK-694"
     ],
     "labels": [
       "mem-100",
@@ -18806,7 +18851,8 @@
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
       "git-staging-rules-three-traps-of-the-lint-amend",
       "TASK-692",
-      "TASK-693"
+      "TASK-693",
+      "TASK-694"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19100,7 +19146,8 @@
       "TASK-685",
       "TASK-688",
       "TASK-690",
-      "TASK-693"
+      "TASK-693",
+      "TASK-694"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19625,10 +19672,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T08:27:34.054112+00:00",
+  "last_updated": "2026-12-22T10:09:30.639624+00:00",
   "stats": {
-    "total_nodes": 920,
-    "total_edges": 1118,
+    "total_nodes": 921,
+    "total_edges": 1123,
     "memory_count": 504
   },
   "metadata": {
