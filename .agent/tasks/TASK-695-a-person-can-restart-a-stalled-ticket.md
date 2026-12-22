@@ -1,6 +1,6 @@
 # TASK-695: A person can restart a stalled ticket — the trigger label starts the re-arm check, a parked ticket is not counted toward the stop, and the stop leaves true labels
 
-**Status**: 🚀 **THREE TICKETS DISPATCHED 12-22 16:11Z (each `pilot` + `no-decompose`): [pilot#7188](https://github.com/qf-studio/pilot/issues/7188) a parked issue is not counted toward the stop, and the stop leaves true labels; [pilot#7189](https://github.com/qf-studio/pilot/issues/7189) the trigger label restarts an escalated stall (blocked by #7188); [pilot#7190](https://github.com/qf-studio/pilot/issues/7190) the cleaner keeps `pilot-blocked` on a parked ticket. Each pull request is held as a draft for a session review.** Before: 🚧 **12-22 16:10Z: planned with the founder's word of 12-22 ("Approved, go"). Three tickets; the founder approved that the stop adds `pilot-needs-human`.**
+**Status**: 🚧 **12-22 18:23Z: #7190 is merged ([PR 7193](https://github.com/qf-studio/pilot/pull/7193), 18:22Z) and #7188 is merged (PR 7192); #7189 runs with three added repairs of the review of PR 7192. NO release before #7189 is merged. KNOWN LIMITS of the cleaner (founder decision 12-22, no ticket): `pilot-blocked` is still removed from a stalled ticket when a different repository of the box has a newer row with the same issue number, when the store read fails one time, or when a newer declined row hides the stalled row; after #7189 the trigger label restarts such a ticket too. KNOWN GAP: the steps in the stop comment do not restart a ticket that the model refused.** Before: 🚀 **THREE TICKETS DISPATCHED 12-22 16:11Z (each `pilot` + `no-decompose`): [pilot#7188](https://github.com/qf-studio/pilot/issues/7188) a parked issue is not counted toward the stop, and the stop leaves true labels; [pilot#7189](https://github.com/qf-studio/pilot/issues/7189) the trigger label restarts an escalated stall (blocked by #7188); [pilot#7190](https://github.com/qf-studio/pilot/issues/7190) the cleaner keeps `pilot-blocked` on a parked ticket. Each pull request is held as a draft for a session review.** Before: 🚧 **12-22 16:10Z: planned with the founder's word of 12-22 ("Approved, go"). Three tickets; the founder approved that the stop adds `pilot-needs-human`.**
 **Created**: 2026-12-22
 **Assignee**: Pilot
 
@@ -54,7 +54,7 @@ A person restarts a stalled ticket with the trigger label alone. A parked ticket
 ### Phase 1: The repair
 - [ ] 1. A skip of a parked issue is not counted toward the stop, and the stop removes `pilot-in-progress`, adds `pilot-needs-human` and names steps that work. (#7188)
 - [ ] 2. The poller runs the re-arm check for an escalated stall, so the trigger label alone restarts it. (#7189, needs 1)
-- [ ] 3. The cleaner keeps `pilot-blocked` on a ticket that is parked for a person. (#7190)
+- [x] 3. The cleaner keeps `pilot-blocked` on a ticket that is parked for a person. (#7190)
 
 ### Phase 2: The proof
 - [ ] 4. After a release: send the release number to the console session; it proves the button "Give to Pilot again" on a stalled ticket of the canary. (operator, needs 1, 2)
