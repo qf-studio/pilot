@@ -1,6 +1,6 @@
 # TASK-695: A person can restart a stalled ticket — the trigger label starts the re-arm check, a parked ticket is not counted toward the stop, and the stop leaves true labels
 
-**Status**: 🚀 **THREE TICKETS DISPATCHED 12-22 16:11Z (each `pilot` + `no-decompose`): [pilot#7188](https://github.com/qf-studio/pilot/issues/7188) a parked issue is not counted toward the stop, and the stop leaves true labels; [pilot#7189](https://github.com/qf-studio/pilot/issues/7189) the trigger label restarts an escalated stall (blocked by #7188); [pilot#7190](https://github.com/qf-studio/pilot/issues/7190) the cleaner keeps `pilot-blocked` on a parked ticket. Each pull request is held as a draft for a session review.** Before: 🚧 **12-22 16:10Z: planned with the founder's word of 12-22 ("Approved, go"). Three tickets; the founder approved that the stop adds `pilot-needs-human`.**
+**Status**: 🚧 **12-22 18:03Z: #7188 is merged ([PR 7192](https://github.com/qf-studio/pilot/pull/7192), 18:03Z) after a session review with four faults. Founder decision (12-22, option A): the repairs of three of them are added to the text of #7189 before its start (a parked issue waits 2 minutes, not 16; the stop resets its claim-lost count; no stop comment when no label change succeeded); the fourth (the comment steps do not work for a stalled row) is the main content of #7189. #7189 is free to start; #7190 has [PR 7193](https://github.com/qf-studio/pilot/pull/7193), a draft in review. NO release before #7189 is merged. KNOWN GAP (no ticket): the comment steps do not restart a ticket that the model refused; that ticket needs a change of its text.** Before: 🚀 **THREE TICKETS DISPATCHED 12-22 16:11Z (each `pilot` + `no-decompose`): [pilot#7188](https://github.com/qf-studio/pilot/issues/7188) a parked issue is not counted toward the stop, and the stop leaves true labels; [pilot#7189](https://github.com/qf-studio/pilot/issues/7189) the trigger label restarts an escalated stall (blocked by #7188); [pilot#7190](https://github.com/qf-studio/pilot/issues/7190) the cleaner keeps `pilot-blocked` on a parked ticket. Each pull request is held as a draft for a session review.** Before: 🚧 **12-22 16:10Z: planned with the founder's word of 12-22 ("Approved, go"). Three tickets; the founder approved that the stop adds `pilot-needs-human`.**
 **Created**: 2026-12-22
 **Assignee**: Pilot
 
@@ -52,7 +52,7 @@ A person restarts a stalled ticket with the trigger label alone. A parked ticket
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. A skip of a parked issue is not counted toward the stop, and the stop removes `pilot-in-progress`, adds `pilot-needs-human` and names steps that work. (#7188)
+- [x] 1. A skip of a parked issue is not counted toward the stop, and the stop removes `pilot-in-progress`, adds `pilot-needs-human` and names steps that work. (#7188)
 - [ ] 2. The poller runs the re-arm check for an escalated stall, so the trigger label alone restarts it. (#7189, needs 1)
 - [ ] 3. The cleaner keeps `pilot-blocked` on a ticket that is parked for a person. (#7190)
 
@@ -67,7 +67,7 @@ A person restarts a stalled ticket with the trigger label alone. A parked ticket
 **Files**: `cmd/pilot/handlers.go`, `cmd/pilot/repick_backoff.go`
 
 ### Phase 1: LEG R2
-**Files**: `cmd/pilot/main.go`, `cmd/pilot/rearm_stalled.go`, `internal/executor/dispatcher.go`
+**Files**: `cmd/pilot/main.go`, `cmd/pilot/rearm_stalled.go`, `internal/executor/dispatcher.go`, `cmd/pilot/handlers.go`, `cmd/pilot/repick_backoff.go`
 
 ### Phase 1: LEG R3
 **Files**: `internal/adapters/github/cleanup.go`
@@ -194,7 +194,7 @@ The issue named in the line "Blocked by" adds the tracker method recordPark (a w
 1. In the `executor` package, add one exported function ClaimedRowIsEscalatedStall that takes the store, the task id and the project path and says whether the claimed row is an escalated stall. Move the row lookup and the prefix check of `priorClaimWasEscalatedForOperatorAttention` into it; that method calls the new function and keeps its return values. No change of behaviour in the dispatcher.
 2. In `HasCompletedExecutionReason`, in the branch where the task is not done, before the daily cap check: when the checker has a GitHub client and the claimed row is an escalated stall, call `tryRearmStalled`.
    - It re-armed the task: return "not done" with an empty reason, so the dispatch goes on.
-   - It did not re-arm the task: call recordPark with a wait of 2 minutes and return a skip with the reason "stalled: awaiting re-arm evidence".
+   - It did not re-arm the task: call recordPark with the park wait of item 8 (2 minutes) and return a skip with the reason "stalled: awaiting re-arm evidence".
    - It gave an error: write one Warn line, call recordPark with the same wait, and return the same skip.
    - A row that is stalled and NOT an escalated stall (a watchdog stall) passes through as today, with no GitHub call.
 3. `tryRearmStalled` itself refuses (returns false with no error, before it reads the events) when the issue has the label pilot-needs-human. Today only the sweep has that filter. The sweep keeps its own filter.
@@ -202,6 +202,9 @@ The issue named in the line "Blocked by" adds the tracker method recordPark (a w
 5. Update the comment block above `tryRearmStalled` and the comment of `HasCompletedExecutionReason` so that they describe the new call.
 6. In the pull request body, say for the stalls of the repick hard cap, of the stall cap and of the infra cap: which reason text each one writes, whether `priorClaimWasEscalatedForOperatorAttention` matches it, and what a later offer of such an issue with no pilot-blocked does. Do not change these paths.
 7. Do not widen the candidate filter of `sweepStalledRearm`.
+8. Park wait. The three skips of `handleGithubIssueEventSDK` in `cmd/pilot/handlers.go` (the live admission check, the label pilot-needs-human, the open pull request) call recordPark with the constant repickBackoffTopWait (16 minutes), also on the first skip. A short label state or pull request state then delays an issue for 16 minutes. Replace that constant with one park wait of 2 minutes in `cmd/pilot/repick_backoff.go`, and use it for the three skips and for the miss path of item 2. Remove repickBackoffTopWait when nothing uses it.
+9. The stop resets its count. In the stop branch of `handleGithubIssueEventSDK` (the branch that calls `stripPilotLabelAndCommentSDK`), when the stop took the issue out of the queue (item 10), set the claim-lost count of the key to 0, in memory and in the persisted row, with a new method of the tracker. Keep the consecutive drop count. Without this, a person who follows the comment of the stop is stopped again after one refused dispatch and not after three (`terminalDropPilotStripThreshold`).
+10. The comment of the stop is written only when the issue is out of the queue: the add of pilot-needs-human succeeded, or the removal of the trigger label succeeded. When both failed, `stripPilotLabelAndCommentSDK` writes no comment and returns the errors, and the count stays; the next refused dispatch tries the stop again. Today the comment is written in each case, so a token that can comment and cannot change labels repeats it without end. The removal of pilot-in-progress is tried in each case, as today.
 
 ## Tests
 
@@ -211,6 +214,9 @@ The issue named in the line "Blocked by" adds the tracker method recordPark (a w
   - The same with a newer event AND the label pilot-needs-human: a skip, the rows stay stalled.
   - A stalled row with no escalation prefix: "not done", and the mock server got no request.
   - No GitHub client: "not done", as today.
+- `cmd/pilot/repick_backoff_test.go`: the new reset method sets the claim-lost count to 0 in memory and in the persisted row and keeps the consecutive drop count.
+- `cmd/pilot/gh5072_needs_human_repick_backoff_test.go`: the first needs-human skip gives a wait of 2 minutes at most.
+- `cmd/pilot/github_sdk_terminal_drop_strip_test.go`: a mock server that refuses each label call and accepts comments gets no comment; a server that refuses only the add of pilot-needs-human gets one comment. After a stop that succeeded, the claim-lost count of the key is 0, and one more refused dispatch does not stop the issue again.
 - `internal/executor`: a table test of ClaimedRowIsEscalatedStall for the four prefixes, a stalled row with a different text, and a failed row.
 - `cmd/pilot/rearm_stalled_test.go`, `cmd/pilot/gh5272_stalled_rearm_test.go` and `cmd/pilot/gh5381_stalled_rearm_test.go` pass; change a case only where it asserts that `tryRearmStalled` re-arms an issue with pilot-needs-human.
 
@@ -222,12 +228,15 @@ The issue named in the line "Blocked by" adds the tracker method recordPark (a w
 - [ ] Remove the new call of tryRearmStalled from HasCompletedExecutionReason -> the test of the re-arm with the trigger label only fails
 - [ ] Remove the needs-human refusal from tryRearmStalled -> the test with the label pilot-needs-human fails
 - [ ] Make the miss path call recordClaimLostDrop -> the test of the claim-lost count fails
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'TerminalDrop|NeedsHuman|OpenPR|Admission'` passes; paste the output into the PR body.
+- [ ] Remove the reset of the count from the stop branch -> the test of one more refused dispatch after a stop fails
+- [ ] Write the comment also when both label changes failed -> the test with the server that refuses each label call fails
 - [ ] The PR body has the report of Scope item 6.
 - [ ] Do not re-run make build, make test or make lint as evidence.
 
 ## Out of scope
 
-The handler `handleGithubIssueEventSDK`. The stale-label cleaner. The retry route of the control API. The re-arm checks of canceled, superseded and needs_human rows. A change of the stalls of the three caps.
+Each other part of the handler `handleGithubIssueEventSDK`. The limit of the stop and the text of its comment. The stale-label cleaner. The retry route of the control API. The re-arm checks of canceled, superseded and needs_human rows. A change of the stalls of the three caps.
 
 ### LEG R3 — repo: qf-studio/pilot — title: fix(cleanup): the stale-label cleaner keeps pilot-blocked on a ticket that is parked for a person — an issue with pilot-needs-human or a stalled last row
 
