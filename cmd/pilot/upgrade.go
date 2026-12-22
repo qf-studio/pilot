@@ -670,11 +670,13 @@ func (c *liveWorkerTaskChecker) WaitForTasks(ctx context.Context, timeout time.D
 
 // bootstrapUpgradeMargin is added to executor.NavigatorBootstrapTimeLimit()
 // before the self-upgrade stops counting a running bootstrap row as live: the
-// session time limit starts after the row is written, and the bootstrap writes
-// its end event and finishes the row after the session returns. With the
-// 10-minute limit, a row of a dead bootstrap process holds an upgrade for 12
-// minutes at most (GH-7121).
-const bootstrapUpgradeMargin = 2 * time.Minute
+// session time limit starts after the row is written, and after the session
+// returns the bootstrap still copies the files back into the project, writes
+// its end event and removes its agent workspace (a process sweep and a remove
+// command, each with its own time limit) before the terminal write of the row
+// (GH-7176). With the 10-minute limit, a row of a dead bootstrap process holds
+// an upgrade for 14 minutes at most (GH-7121).
+const bootstrapUpgradeMargin = 4 * time.Minute
 
 // bootstrapUpgradePollInterval is how often bootstrapAwareTaskChecker re-reads
 // the running rows while it waits for a bootstrap session.

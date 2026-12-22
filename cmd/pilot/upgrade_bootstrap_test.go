@@ -78,7 +78,8 @@ func TestBootstrapAwareTaskChecker(t *testing.T) {
 		}{
 			{name: "inner ids only", inner: []string{"GH-1", "GH-2"}, want: []string{"GH-1", "GH-2"}},
 			{name: "one live bootstrap row is added", inner: []string{"GH-1"}, rows: []*memory.Execution{row("bootstrap-2026-12-15", "running", time.Minute)}, want: []string{"GH-1", "bootstrap-2026-12-15"}},
-			{name: "a bootstrap row of 13 minutes is not added", inner: []string{"GH-1"}, rows: []*memory.Execution{row("bootstrap-2026-12-15", "running", 13*time.Minute)}, want: []string{"GH-1"}},
+			{name: "a bootstrap row of 13 minutes is added", inner: []string{"GH-1"}, rows: []*memory.Execution{row("bootstrap-2026-12-15", "running", 13*time.Minute)}, want: []string{"GH-1", "bootstrap-2026-12-15"}},
+			{name: "a bootstrap row of 15 minutes is not added", inner: []string{"GH-1"}, rows: []*memory.Execution{row("bootstrap-2026-12-15", "running", 15*time.Minute)}, want: []string{"GH-1"}},
 			{name: "a running row with a different task id is not added", inner: []string{"GH-1"}, rows: []*memory.Execution{row("GH-7121", "running", time.Minute)}, want: []string{"GH-1"}},
 			{name: "a row with a start in the future is not added", inner: []string{"GH-1"}, rows: []*memory.Execution{row("bootstrap-2026-12-15", "running", -time.Minute)}, want: []string{"GH-1"}},
 			{name: "the same id from both sources appears one time", inner: []string{"bootstrap-2026-12-15"}, rows: []*memory.Execution{row("bootstrap-2026-12-15", "running", time.Minute)}, want: []string{"bootstrap-2026-12-15"}},
