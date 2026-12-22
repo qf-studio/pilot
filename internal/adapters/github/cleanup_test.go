@@ -876,6 +876,104 @@ func TestCleaner_Cleanup_StaleBlockedLabelsRemoved(t *testing.T) {
 	}
 }
 
+// GH-7190: a stale pilot-blocked label stays on a ticket that is parked for a
+// person. The stalled re-arm sweep finds its candidates by that label, so a
+// removal strands the ticket while the comment says that Pilot can retry.
+func TestCleaner_Cleanup_BlockedKeptOnParkedIssue(t *testing.T) {
+	tests := []struct {
+		name        string
+		extraLabels []Label
+		rowStatus   string // status of the latest execution; "" means no row
+		wantRemoved bool
+	}{
+		{name: "pilot-needs-human keeps the label", extraLabels: []Label{{Name: "pilot-needs-human"}}},
+		{name: "stalled last row keeps the label", rowStatus: "stalled"},
+		{name: "neither removes the label", rowStatus: "failed", wantRemoved: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := createTestStore(t)
+			defer func() { _ = store.Close() }()
+
+			if tt.rowStatus != "" {
+				if err := store.SaveExecution(&memory.Execution{
+					ID:     "exec-parked-001",
+					TaskID: "GH-790",
+					Status: tt.rowStatus,
+				}); err != nil {
+					t.Fatalf("Failed to save execution: %v", err)
+				}
+			}
+
+			issues := []*Issue{
+				{
+					Number:    790,
+					Title:     "Parked Blocked Issue",
+					Labels:    append([]Label{{Name: LabelBlocked}}, tt.extraLabels...),
+					UpdatedAt: time.Now().Add(-25 * time.Hour),
+				},
+			}
+
+			var (
+				mu                                sync.Mutex
+				removed, commented, callbackFired bool
+			)
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/owner/repo/issues":
+					_ = json.NewEncoder(w).Encode(issues)
+				case r.Method == http.MethodDelete && r.URL.Path == "/repos/owner/repo/issues/790/labels/"+LabelBlocked:
+					removed = true
+					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodPost && r.URL.Path == "/repos/owner/repo/issues/790/comments":
+					commented = true
+					_ = json.NewEncoder(w).Encode(&Comment{ID: 1, Body: "cleanup"})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			client := NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+			cleaner, err := NewCleaner(client, store, "owner/repo", &StaleLabelCleanupConfig{
+				Enabled:         true,
+				Interval:        30 * time.Minute,
+				Threshold:       1 * time.Hour,
+				FailedThreshold: 24 * time.Hour,
+			}, WithOnBlockedCleaned(func(int) {
+				mu.Lock()
+				callbackFired = true
+				mu.Unlock()
+			}))
+			if err != nil {
+				t.Fatalf("NewCleaner() error = %v", err)
+			}
+
+			if err := cleaner.Cleanup(context.Background()); err != nil {
+				t.Errorf("Cleanup() error = %v", err)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if removed != tt.wantRemoved {
+				t.Errorf("pilot-blocked removed = %v, want %v", removed, tt.wantRemoved)
+			}
+			if commented != tt.wantRemoved {
+				t.Errorf("cleanup comment posted = %v, want %v", commented, tt.wantRemoved)
+			}
+			if callbackFired != tt.wantRemoved {
+				t.Errorf("OnBlockedCleaned fired = %v, want %v", callbackFired, tt.wantRemoved)
+			}
+		})
+	}
+}
+
 func TestCleaner_Cleanup_RecentFailedIssuesSkipped(t *testing.T) {
 	store := createTestStore(t)
 	defer func() { _ = store.Close() }()

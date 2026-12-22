@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/qf-studio/pilot/internal/ghissue"
 	"github.com/qf-studio/pilot/internal/logging"
 	"github.com/qf-studio/pilot/internal/memory"
 )
@@ -310,6 +311,8 @@ func (c *Cleaner) Cleanup(ctx context.Context) error {
 	// GH-2402: Clean up stale pilot-blocked labels. Blocked issues are paused
 	// until human intervention, but the same staleness threshold as pilot-failed
 	// is applied as a safety net so a forgotten label doesn't strand work forever.
+	// GH-7190: the threshold does not apply to a ticket parked for a person
+	// (pilot-needs-human, or a stalled latest execution) — see cleanupLabel.
 	blockedCleaned, err := c.cleanupLabel(ctx, LabelBlocked, c.failedThreshold, activeTaskIDs)
 	if err != nil {
 		return fmt.Errorf("failed to cleanup blocked labels: %w", err)
@@ -349,7 +352,14 @@ func (c *Cleaner) isRunning(taskID string) bool {
 	return c.IsRunningChecker(taskID)
 }
 
-// cleanupLabel cleans up a specific label type and returns count of cleaned issues
+// cleanupLabel cleans up a specific label type and returns count of cleaned issues.
+//
+// GH-7190: a stale pilot-blocked label is kept (no removal, no comment) on a
+// ticket that is parked for a person, by either of two rules: the issue has
+// the label pilot-needs-human, or the latest execution of the task has the
+// status stalled. The stalled re-arm sweep (cmd/pilot sweepStalledRearm) finds
+// its candidates by pilot-blocked, and the poller does not run a stalled row
+// again, so a removal would strand the ticket.
 func (c *Cleaner) cleanupLabel(ctx context.Context, label string, threshold time.Duration, activeTaskIDs map[string]bool) (int, error) {
 	issues, err := c.client.ListIssues(ctx, c.owner, c.repo, &ListIssuesOptions{
 		Labels: []string{label},
@@ -447,6 +457,19 @@ func (c *Cleaner) cleanupLabel(ctx context.Context, label string, threshold time
 			}
 		}
 
+		// GH-7190: the two rules for a ticket parked for a person (see the
+		// function comment).
+		if label == LabelBlocked {
+			if reason := c.blockedKeepReason(issue, taskID); reason != "" {
+				c.logger.Debug("Issue is parked for a person, leaving pilot-blocked label alone",
+					slog.Int("issue", issue.Number),
+					slog.String("task_id", taskID),
+					slog.String("reason", reason),
+				)
+				continue
+			}
+		}
+
 		// Remove the stale label
 		c.logger.Info("Removing stale label",
 			slog.String("label", label),
@@ -504,6 +527,37 @@ func (c *Cleaner) cleanupLabel(ctx context.Context, label string, threshold time
 	}
 
 	return cleanedCount, nil
+}
+
+// blockedKeepReason reports why cleanupLabel must leave pilot-blocked on the
+// issue ("" means the label may be removed): the issue has pilot-needs-human,
+// or the latest execution of the task is stalled (GH-7190). Without a store
+// only the label rule applies. A failed lookup falls through to "", the same
+// as the pilot-in-progress staleness gate.
+func (c *Cleaner) blockedKeepReason(issue *Issue, taskID string) string {
+	if HasLabel(issue, ghissue.LabelNeedsHuman) {
+		return "issue has " + ghissue.LabelNeedsHuman
+	}
+	if c.store == nil {
+		return ""
+	}
+
+	// GH-5996: the exact lookup, so GH-15 never borrows the status of GH-150.
+	latest, err := c.store.GetLatestExecutionByExactTaskID(taskID, "")
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			c.logger.Warn("Failed to look up latest execution for pilot-blocked staleness gate",
+				slog.Int("issue", issue.Number),
+				slog.String("task_id", taskID),
+				slog.Any("error", err),
+			)
+		}
+		return ""
+	}
+	if latest.Status == "stalled" {
+		return "latest execution is stalled"
+	}
+	return ""
 }
 
 // cleanupClosedLabel removes the given label from issues that are CLOSED on

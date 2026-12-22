@@ -65,10 +65,14 @@ type PollingConfig struct {
 
 // StaleLabelCleanupConfig holds settings for auto-cleanup of stale pilot labels
 type StaleLabelCleanupConfig struct {
-	Enabled         bool          `yaml:"enabled"`
-	Interval        time.Duration `yaml:"interval"`         // How often to check for stale labels (default: 30m)
-	Threshold       time.Duration `yaml:"threshold"`        // How long before pilot-in-progress is stale (default: 1h)
-	FailedThreshold time.Duration `yaml:"failed_threshold"` // How long before pilot-failed is stale (default: 24h)
+	Enabled   bool          `yaml:"enabled"`
+	Interval  time.Duration `yaml:"interval"`  // How often to check for stale labels (default: 30m)
+	Threshold time.Duration `yaml:"threshold"` // How long before pilot-in-progress is stale (default: 1h)
+
+	// FailedThreshold is how long before pilot-failed or pilot-blocked is stale
+	// (default: 24h). pilot-blocked is kept past the threshold when the issue
+	// has pilot-needs-human or the latest execution of the task is stalled.
+	FailedThreshold time.Duration `yaml:"failed_threshold"`
 }
 
 // ProjectBoardConfig configures GitHub Projects V2 board sync.
