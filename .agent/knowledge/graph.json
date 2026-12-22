@@ -10946,6 +10946,19 @@
         ],
         "created": "2026-12-18",
         "last_validated": "2026-12-18"
+      },
+      "mem-368": {
+        "type": "pitfall",
+        "summary": "executor.default_model replaces the model of each helper when it has a value: the effort classifier (so effort_classifier.model is ignored), the complexity classifier, the subtask parser, the post-run summary and the contract evidence call. It also sets ANTHROPIC_MODEL for each Claude Code session, which is the only model pin of the bootstrap session and of chat turns (they pass no --model). It never replaces the routed model, the planning model or the review models. The answer of the effort classifier moves the tier of a ticket (high gives complex) and goes to --effort, so the classifier model changes how tickets are routed. Founder decision 2026-12-22: the key stays on the founder box (claude-sonnet-5-6); a removal saves about 15 seconds for each ticket and changes the routing. A removal needs ANTHROPIC_MODEL in the daemon wrapper first.",
+        "path": "memories/pitfalls/mem-368.md",
+        "confidence": 0.9,
+        "concepts": [
+          "classifier",
+          "config",
+          "executor"
+        ],
+        "created": "2026-12-22",
+        "last_validated": "2026-12-22"
       }
     }
   },
@@ -17062,7 +17075,8 @@
       "mem-209",
       "approver-identity-is-per-channel-approvers-by-channel",
       "TASK-631",
-      "mem-278"
+      "mem-278",
+      "mem-368"
     ],
     "config-push": [],
     "context": [
@@ -17835,7 +17849,8 @@
       "TASK-650",
       "mem-326",
       "mem-332",
-      "mem-338"
+      "mem-338",
+      "mem-368"
     ],
     "external-contributor": [
       "external-fork-pr-sweeps-stale-agent-state"
@@ -19301,7 +19316,8 @@
       "mem-205"
     ],
     "classifier": [
-      "mem-205"
+      "mem-205",
+      "mem-368"
     ],
     "gates": [
       "mem-205"
@@ -19672,11 +19688,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T10:09:30.639624+00:00",
+  "last_updated": "2026-12-22T15:01:58.683030+00:00",
   "stats": {
-    "total_nodes": 921,
+    "total_nodes": 922,
     "total_edges": 1123,
-    "memory_count": 504
+    "memory_count": 505
   },
   "metadata": {
     "last_updated": null
