@@ -98,8 +98,8 @@ func TestHandleGithubIssueEventSDK_NeedsHumanArmsAndSuppressesRepickBackoff(t *t
 		t.Errorf("after first call: claim-lost drops = %d (found=%v), want 0 in a persisted row", claimLostDrops, found)
 	}
 	remaining, _, _, _ := repickBackoff.gateDetail(backoffKey)
-	if remaining < repickBackoffTopWait-time.Minute || remaining > repickBackoffTopWait {
-		t.Errorf("after first call: wait = %v, want the top wait %v", remaining, repickBackoffTopWait)
+	if remaining <= 0 || remaining > 2*time.Minute {
+		t.Errorf("after first call: wait = %v, want more than 0 and 2 minutes at most", remaining)
 	}
 
 	// Second dispatch (simulating the next ~30s poll tick, still labeled

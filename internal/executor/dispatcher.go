@@ -2140,11 +2140,26 @@ func (d *Dispatcher) identicalInfraStreak(taskID, projectPath string) (int, stri
 // forever. Mirrors the ordering discipline the GH-4502 hard-cap check above
 // priorClaimWasStalled already established for exactly this class of bypass.
 func (d *Dispatcher) priorClaimWasEscalatedForOperatorAttention(taskID, projectPath string) (bool, string) {
-	_, execID, found, err := d.store.LatestClaimGeneration(taskID, projectPath)
+	return ClaimedRowIsEscalatedStall(d.store, taskID, projectPath)
+}
+
+// ClaimedRowIsEscalatedStall reports whether the execution row that the claim
+// ledger points at for (taskID, projectPath) is an escalated stall: status
+// "stalled" and a reason with one of the prefixes that the operator-attention
+// path writes (deterministic failure, identical failure streak, no-progress
+// cap, decline). The second value is that reason. A failed lookup reports
+// false.
+//
+// Exported for the GitHub poller's admission check in cmd/pilot (GH-7189):
+// the dispatcher refuses each dispatch of such a task, so the poller looks for
+// re-arm evidence before it offers the task. A stall with any other reason is
+// not one of these; the dispatcher may still grant it a new generation.
+func ClaimedRowIsEscalatedStall(store *memory.Store, taskID, projectPath string) (bool, string) {
+	_, execID, found, err := store.LatestClaimGeneration(taskID, projectPath)
 	if err != nil || !found {
 		return false, ""
 	}
-	exec, err := d.store.GetExecution(execID)
+	exec, err := store.GetExecution(execID)
 	if err != nil || exec == nil || exec.Status != string(ExecStatusStalled) {
 		return false, ""
 	}

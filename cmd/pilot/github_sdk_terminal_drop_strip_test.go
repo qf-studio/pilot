@@ -3,15 +3,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	sdkcore "github.com/qf-studio/studio-sdk/sdk/core"
 	githubSDK "github.com/qf-studio/studio-sdk/sdk/integrations/github"
 
+	"github.com/qf-studio/pilot/internal/executor"
+	"github.com/qf-studio/pilot/internal/memory"
 	"github.com/qf-studio/pilot/internal/testutil"
 )
 
@@ -170,8 +175,12 @@ var stripCallOrder = []string{"add pilot-needs-human", "remove pilot", "remove p
 func TestTerminalDropStop_StripPilotLabelAndCommentSDK_GH5300(t *testing.T) {
 	rec, client := newStripCallRecorder(t)
 
-	if err := stripPilotLabelAndCommentSDK(context.Background(), client, "owner", "repo", 5300, "pilot", 5); err != nil {
+	outOfQueue, err := stripPilotLabelAndCommentSDK(context.Background(), client, "owner", "repo", 5300, "pilot", 5)
+	if err != nil {
 		t.Fatalf("stripPilotLabelAndCommentSDK returned unexpected error: %v", err)
+	}
+	if !outOfQueue {
+		t.Error("outOfQueue = false, want true after a stop with no failed call")
 	}
 
 	calls, comments := rec.snapshot()
@@ -207,9 +216,12 @@ func TestTerminalDropStop_StripPilotLabelAndCommentSDK_LabelFailureSurfaces(t *t
 		t.Run(tt.fail, func(t *testing.T) {
 			rec, client := newStripCallRecorder(t, tt.fail)
 
-			err := stripPilotLabelAndCommentSDK(context.Background(), client, "owner", "repo", 5300, "pilot", 5)
+			outOfQueue, err := stripPilotLabelAndCommentSDK(context.Background(), client, "owner", "repo", 5300, "pilot", 5)
 			if err == nil {
 				t.Fatal("expected an error when a label call fails")
+			}
+			if !outOfQueue {
+				t.Error("outOfQueue = false, want true: one failed label change does not keep the issue in the queue")
 			}
 			calls, comments := rec.snapshot()
 			if !slices.Equal(calls, stripCallOrder) {
@@ -226,6 +238,201 @@ func TestTerminalDropStop_StripPilotLabelAndCommentSDK_LabelFailureSurfaces(t *t
 			}
 		})
 	}
+}
+
+// TestTerminalDropStop_CommentOnlyWhenOutOfQueue covers GH-7189: the comment
+// says that Pilot stopped, so it is written only when at least one of the two
+// changes that take the issue out of the queue was made. pilot-in-progress is
+// removed in each case.
+func TestTerminalDropStop_CommentOnlyWhenOutOfQueue(t *testing.T) {
+	tests := []struct {
+		name           string
+		fail           []string
+		wantOutOfQueue bool
+		wantComments   int
+	}{
+		{
+			name: "each label call refused",
+			fail: []string{"add pilot-needs-human", "remove pilot", "remove pilot-in-progress"},
+		},
+		{
+			name: "both queue changes refused",
+			fail: []string{"add pilot-needs-human", "remove pilot"},
+		},
+		{
+			name:           "only the add of pilot-needs-human refused",
+			fail:           []string{"add pilot-needs-human"},
+			wantOutOfQueue: true,
+			wantComments:   1,
+		},
+		{
+			name:           "only the removal of the trigger label refused",
+			fail:           []string{"remove pilot"},
+			wantOutOfQueue: true,
+			wantComments:   1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, client := newStripCallRecorder(t, tt.fail...)
+
+			outOfQueue, err := stripPilotLabelAndCommentSDK(context.Background(), client, "owner", "repo", 7189, "pilot", 3)
+			if err == nil {
+				t.Fatal("expected the errors of the refused label calls")
+			}
+			for _, call := range tt.fail {
+				label := call[strings.LastIndex(call, " ")+1:]
+				if !strings.Contains(err.Error(), "label "+label+":") {
+					t.Errorf("error %q does not name the refused call %q", err, call)
+				}
+			}
+			if outOfQueue != tt.wantOutOfQueue {
+				t.Errorf("outOfQueue = %v, want %v", outOfQueue, tt.wantOutOfQueue)
+			}
+			calls, comments := rec.snapshot()
+			if len(comments) != tt.wantComments {
+				t.Errorf("comments = %d, want %d", len(comments), tt.wantComments)
+			}
+			if !slices.Contains(calls, "remove pilot-in-progress") {
+				t.Errorf("calls = %v, want a removal of pilot-in-progress", calls)
+			}
+		})
+	}
+}
+
+// stopHandlerRig runs handleGithubIssueEventSDK for one open issue with the
+// trigger label whose claimed row is an escalated stall, so the dispatcher
+// refuses each dispatch (GH-7189).
+type stopHandlerRig struct {
+	t           *testing.T
+	store       *memory.Store
+	dispatcher  *executor.Dispatcher
+	taskID      string
+	projectPath string
+	key         string
+
+	mu       sync.Mutex
+	refuse   bool // the server refuses each label change
+	comments int
+	removes  int // removals of the trigger label that were tried
+}
+
+func newStopHandlerRig(t *testing.T, projectPath string, refuse bool) *stopHandlerRig {
+	t.Helper()
+	rig := &stopHandlerRig{t: t, taskID: "GH-7189", projectPath: projectPath, refuse: refuse}
+	rig.key = repickBackoffKey(projectPath, rig.taskID)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			if strings.HasSuffix(r.URL.Path, "/issues/7189") {
+				_, _ = w.Write([]byte(`{"number":7189,"title":"stop","body":"body","state":"open","labels":[{"name":"pilot"},{"name":"pilot-skip-spec-check"}],"user":{"login":"someone"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		rig.mu.Lock()
+		defer rig.mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/labels/pilot") {
+			rig.removes++
+		}
+		if strings.Contains(r.URL.Path, "/labels") && rig.refuse {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"message":"injected label failure"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/comments") {
+			rig.comments++
+		}
+		_, _ = w.Write([]byte(`{"id":1}`))
+	}))
+	t.Cleanup(srv.Close)
+	prev := githubTaskClientOpts
+	githubTaskClientOpts = []githubSDK.ClientOption{githubSDK.WithClientBaseURL(srv.URL)}
+	t.Cleanup(func() { githubTaskClientOpts = prev })
+
+	rig.dispatcher, rig.store = newOpenPRTestDispatcher(t)
+	t.Cleanup(func() { repickBackoff.recordSuccess(rig.key) })
+	seedClaimedStalledRow(t, rig.store, "exec-gh7189-stop", rig.taskID, projectPath, gh7189NoProgressStall, time.Now().Add(-time.Hour))
+	// One earlier drop: the stop must keep this count.
+	if err := rig.store.SetRepickBackoff(rig.key, 1, time.Time{}); err != nil {
+		t.Fatalf("SetRepickBackoff: %v", err)
+	}
+	return rig
+}
+
+// refusedDispatch opens the wait and runs the handler once.
+func (rig *stopHandlerRig) refusedDispatch() {
+	rig.t.Helper()
+	forceRepickBackoffReady(rig.key)
+	ev := sdkcore.IssueEvent{
+		SequenceID: rig.taskID, IssueID: "7189", Title: "stop",
+		Labels: []string{"pilot", "pilot-skip-spec-check"},
+	}
+	if _, err := handleGithubIssueEventSDK(context.Background(), openPRTestConfig(), ev, rig.projectPath, "acme/widgets", rig.dispatcher, nil, nil, nil, nil, nil, nil); err != nil && !errors.Is(err, executor.ErrDispatchGated) {
+		rig.t.Fatalf("handleGithubIssueEventSDK: %v", err)
+	}
+}
+
+// check compares the claim-lost count (in memory and persisted), the kept
+// consecutive drop count, the tried stops and the comments.
+func (rig *stopHandlerRig) check(when string, wantClaimLost, wantStops, wantComments int) {
+	rig.t.Helper()
+	_, drops, claimLost, _ := repickBackoff.gateDetail(rig.key)
+	if claimLost != wantClaimLost || drops != 1 {
+		rig.t.Errorf("%s: in memory claimLostDrops=%d consecutiveDrops=%d, want %d and 1", when, claimLost, drops, wantClaimLost)
+	}
+	persistedLost, _, err := rig.store.GetClaimLostDropCount(rig.key)
+	if err != nil {
+		rig.t.Fatalf("GetClaimLostDropCount: %v", err)
+	}
+	persistedDrops, _, _, err := rig.store.GetRepickBackoff(rig.key)
+	if err != nil {
+		rig.t.Fatalf("GetRepickBackoff: %v", err)
+	}
+	if persistedLost != wantClaimLost || persistedDrops != 1 {
+		rig.t.Errorf("%s: persisted claim_lost_drops=%d consecutive_drops=%d, want %d and 1", when, persistedLost, persistedDrops, wantClaimLost)
+	}
+	rig.mu.Lock()
+	defer rig.mu.Unlock()
+	if rig.removes != wantStops || rig.comments != wantComments {
+		rig.t.Errorf("%s: stops=%d comments=%d, want %d and %d", when, rig.removes, rig.comments, wantStops, wantComments)
+	}
+}
+
+// TestTerminalDropStop_ResetsCount covers GH-7189: the third refused dispatch
+// stops the issue and sets the claim-lost count to 0, so one more refused
+// dispatch after a person started the issue again does not stop it again.
+func TestTerminalDropStop_ResetsCount(t *testing.T) {
+	rig := newStopHandlerRig(t, "/nonexistent-gh7189-stop", false)
+
+	rig.refusedDispatch()
+	rig.refusedDispatch()
+	rig.check("after two refused dispatches", 2, 0, 0)
+
+	rig.refusedDispatch()
+	rig.check("after the stop", 0, 1, 1)
+
+	rig.refusedDispatch()
+	rig.check("after one more refused dispatch", 1, 1, 1)
+}
+
+// TestTerminalDropStop_RefusedLabelsKeepCount covers GH-7189: when GitHub
+// refuses each label change the issue is still in the queue. The count stays
+// and the next refused dispatch tries the stop again.
+func TestTerminalDropStop_RefusedLabelsKeepCount(t *testing.T) {
+	rig := newStopHandlerRig(t, "/nonexistent-gh7189-refused", true)
+
+	for range 3 {
+		rig.refusedDispatch()
+	}
+	rig.check("after the refused stop", 3, 1, 0)
+
+	rig.mu.Lock()
+	rig.refuse = false
+	rig.mu.Unlock()
+	rig.refusedDispatch()
+	rig.check("after the second try", 0, 2, 1)
 }
 
 // TestGithubHandlerSDK_TerminalDropStripWired is a source-level guard (mirrors
@@ -277,7 +484,7 @@ func TestGithubHandlerSDK_TerminalDropStripWired(t *testing.T) {
 	}
 
 	// GH-7188: the skips before the dispatch are parks, not lost claims.
-	if got := strings.Count(body, "repickBackoff.recordPark(backoffKey, repickBackoffTopWait)"); got != 3 {
+	if got := strings.Count(body, "repickBackoff.recordPark(backoffKey, repickParkWait)"); got != 3 {
 		t.Errorf("recordPark calls = %d, want 3 (live admission, needs-human, open PR)", got)
 	}
 	if strings.Contains(body, "repickBackoff.recordClaimLostDrop(") {

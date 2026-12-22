@@ -1048,7 +1048,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 				slog.String("reason", reason),
 			)
 			if dispatcher != nil {
-				repickBackoff.recordPark(backoffKey, repickBackoffTopWait)
+				repickBackoff.recordPark(backoffKey, repickParkWait)
 			}
 			return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: reason}, nil
 		}
@@ -1080,7 +1080,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 		// counts toward neither dispatcherRepickHardCap nor
 		// terminalDropPilotStripThreshold.
 		if dispatcher != nil {
-			repickBackoff.recordPark(backoffKey, repickBackoffTopWait)
+			repickBackoff.recordPark(backoffKey, repickParkWait)
 		}
 		return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: skipReasonNeedsHuman}, nil
 	}
@@ -1112,7 +1112,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 			// Same backoff arming as the needs-human park (GH-5072): the
 			// SDK bridge drops Skipped, so the poller re-picks every tick.
 			if dispatcher != nil {
-				repickBackoff.recordPark(backoffKey, repickBackoffTopWait)
+				repickBackoff.recordPark(backoffKey, repickParkWait)
 			}
 			return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: skipReasonOpenPR}, nil
 		}
@@ -1358,7 +1358,13 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 		_, _, claimLostDrops, _ := repickBackoff.gateDetail(backoffKey)
 		if shouldStripPilotAfterTerminalDrops(claimLostDrops, issueState, ev.Labels, pilotLabel) {
 			labelTracker.RecordAttempt()
-			if err := stripPilotLabelAndCommentSDK(ctx, specClient, repoOwner, repoName, issueNum, pilotLabel, claimLostDrops); err != nil {
+			outOfQueue, err := stripPilotLabelAndCommentSDK(ctx, specClient, repoOwner, repoName, issueNum, pilotLabel, claimLostDrops)
+			if outOfQueue {
+				// GH-7189: the stop is done, so its count starts again. A person
+				// who restarts the issue gets the full number of tries.
+				repickBackoff.resetClaimLostDrops(backoffKey)
+			}
+			if err != nil {
 				labelTracker.RecordFailure(map[string]string{"repo": repoOwner + "/" + repoName})
 				logging.WithComponent("github").Warn("Failed to strip pilot label after repeated terminal drops",
 					slog.String("task_id", taskID),
@@ -1669,7 +1675,13 @@ func shouldStripPilotAfterTerminalDrops(claimLostDrops int, issueState string, l
 // has it. A failed step does not end the stop: the next steps still run, the
 // comment names only the labels that did change, and the joined error goes to
 // the caller's log line.
-func stripPilotLabelAndCommentSDK(ctx context.Context, client *githubSDK.Client, owner, repo string, issueNum int, pilotLabel string, claimLostDrops int) error {
+//
+// GH-7189: outOfQueue reports whether pilot-needs-human was added or the
+// trigger label was removed; each of the two alone keeps the issue from a new
+// dispatch. When both failed the poller offers the issue again, so there is no
+// comment that says Pilot stopped, and the next refused dispatch tries the
+// stop again.
+func stripPilotLabelAndCommentSDK(ctx context.Context, client *githubSDK.Client, owner, repo string, issueNum int, pilotLabel string, claimLostDrops int) (outOfQueue bool, err error) {
 	var errs []error
 	var changed, failed []string
 	record := func(verb, pastVerb, label string, err error) {
@@ -1680,17 +1692,20 @@ func stripPilotLabelAndCommentSDK(ctx context.Context, client *githubSDK.Client,
 		}
 		changed = append(changed, fmt.Sprintf("%s `%s`", pastVerb, label))
 	}
-	record("add", "added", labelPilotNeedsHumanSDK,
-		client.AddLabels(ctx, owner, repo, issueNum, []string{labelPilotNeedsHumanSDK}))
-	record("remove", "removed", pilotLabel,
-		client.RemoveLabel(ctx, owner, repo, issueNum, pilotLabel))
+	addErr := client.AddLabels(ctx, owner, repo, issueNum, []string{labelPilotNeedsHumanSDK})
+	record("add", "added", labelPilotNeedsHumanSDK, addErr)
+	removeErr := client.RemoveLabel(ctx, owner, repo, issueNum, pilotLabel)
+	record("remove", "removed", pilotLabel, removeErr)
 	record("remove", "removed", githubSDK.LabelInProgress,
 		unwindGithubStartedLabel(ctx, client, owner, repo, issueNum))
 
+	if addErr != nil && removeErr != nil {
+		return false, errors.Join(errs...)
+	}
 	if _, err := client.AddComment(ctx, owner, repo, issueNum, terminalDropStopComment(pilotLabel, claimLostDrops, changed, failed)); err != nil {
 		errs = append(errs, fmt.Errorf("failed to post terminal-drop comment: %w", err))
 	}
-	return errors.Join(errs...)
+	return true, errors.Join(errs...)
 }
 
 // terminalDropStopComment is the comment of the stop (GH-7188). changed and
