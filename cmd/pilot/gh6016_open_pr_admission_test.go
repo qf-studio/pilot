@@ -304,13 +304,13 @@ func TestHandleGithubIssueEventSDK_OpenPRArmsRepickBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimLostDropCount: %v", err)
 	}
-	if !found || drops != 1 {
-		t.Errorf("after first call: claim-lost drops = %d (found=%v), want 1", drops, found)
+	if !found || drops != 0 {
+		t.Errorf("after first call: claim-lost drops = %d (found=%v), want 0 in a persisted row", drops, found)
 	}
 	_, _, hitsAfterFirst := srv.snapshot()
 
 	// Second event inside the cooldown: dropped by the allow check before any
-	// API call, and the drop counter is not grown again.
+	// API call. The skip is a park, so the drop counter stays 0 (GH-7188).
 	result2, err := handleGithubIssueEventSDK(context.Background(), openPRTestConfig(), ev, projectPath, owner+"/"+repo, dispatcher, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("second call error = %v, want nil", err)
@@ -325,7 +325,7 @@ func TestHandleGithubIssueEventSDK_OpenPRArmsRepickBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimLostDropCount (second): %v", err)
 	}
-	if drops2 != 1 {
-		t.Errorf("after second call: claim-lost drops = %d, want still 1", drops2)
+	if drops2 != 0 {
+		t.Errorf("after second call: claim-lost drops = %d, want still 0", drops2)
 	}
 }

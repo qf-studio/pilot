@@ -408,3 +408,90 @@ func TestShouldUnwindGithubInProgressLabel_LiveOwnerKept(t *testing.T) {
 		t.Error("a gated drop against a live owner must keep the label")
 	}
 }
+
+// TestRepickBackoffTracker_RecordParkSetsWaitKeepsCounts covers GH-7188: a
+// park sets the wait in memory and in the persisted row and changes neither
+// count, for a new key, for a key with counts, and right after a restart.
+func TestRepickBackoffTracker_RecordParkSetsWaitKeepsCounts(t *testing.T) {
+	const key = "proj|GH-7188"
+	const wait = 7 * time.Minute
+
+	tests := []struct {
+		name          string
+		persist       *fakeRepickBackoffPersister
+		setup         func(tr *repickBackoffTracker)
+		wantDrops     int
+		wantClaimLost int
+	}{
+		{name: "new key", persist: &fakeRepickBackoffPersister{}},
+		{
+			name:    "key with counts in memory",
+			persist: &fakeRepickBackoffPersister{},
+			setup: func(tr *repickBackoffTracker) {
+				tr.recordDrop(key)
+				tr.recordDrop(key)
+				tr.recordClaimLostDrop(key)
+			},
+			wantDrops:     2,
+			wantClaimLost: 1,
+		},
+		{
+			name: "counts only in the persisted row",
+			persist: &fakeRepickBackoffPersister{
+				consecutiveDrops: 4, found: true, claimLostDrops: 2, claimLostFound: true,
+			},
+			wantDrops:     4,
+			wantClaimLost: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newRepickBackoffTracker()
+			tr.setPersister(tt.persist)
+			if tt.setup != nil {
+				tt.setup(tr)
+			}
+
+			before := time.Now()
+			tr.recordPark(key, wait)
+			after := time.Now()
+
+			if tr.allow(key) {
+				t.Error("expected key to be blocked after a park")
+			}
+			next := tr.entries[key].nextAllowedAt
+			if next.Before(before.Add(wait)) || next.After(after.Add(wait)) {
+				t.Errorf("nextAllowedAt = %v, want now + %v", next, wait)
+			}
+			if !tt.persist.found || !tt.persist.nextAllowedAt.Equal(next) {
+				t.Errorf("persisted next_allowed_at = %v (found=%v), want %v", tt.persist.nextAllowedAt, tt.persist.found, next)
+			}
+			_, drops, claimLost, _ := tr.gateDetail(key)
+			if drops != tt.wantDrops || claimLost != tt.wantClaimLost {
+				t.Errorf("in memory: consecutiveDrops=%d claimLostDrops=%d, want %d and %d", drops, claimLost, tt.wantDrops, tt.wantClaimLost)
+			}
+			if tt.persist.consecutiveDrops != tt.wantDrops || tt.persist.claimLostDrops != tt.wantClaimLost {
+				t.Errorf("persisted: consecutive_drops=%d claim_lost_drops=%d, want %d and %d", tt.persist.consecutiveDrops, tt.persist.claimLostDrops, tt.wantDrops, tt.wantClaimLost)
+			}
+		})
+	}
+}
+
+// TestRepickBackoffTracker_FiveParksKeepClaimLostDrops covers GH-7188: parks
+// in a row never move a task toward the stop.
+func TestRepickBackoffTracker_FiveParksKeepClaimLostDrops(t *testing.T) {
+	tr := newRepickBackoffTracker()
+	persist := &fakeRepickBackoffPersister{}
+	tr.setPersister(persist)
+	key := "proj|GH-7188"
+
+	start := tr.recordClaimLostDrop(key)
+	for i := 0; i < 5; i++ {
+		tr.recordPark(key, repickBackoffTopWait)
+	}
+
+	_, _, claimLost, _ := tr.gateDetail(key)
+	if claimLost != start || persist.claimLostDrops != start {
+		t.Errorf("claimLostDrops after five parks = %d in memory, %d persisted, want %d", claimLost, persist.claimLostDrops, start)
+	}
+}

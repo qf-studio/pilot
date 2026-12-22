@@ -23,7 +23,10 @@ import (
 const (
 	repickBackoffBaseInterval = 30 * time.Second
 	// repickBackoffMaxShift caps backoff growth at base * 2^5 = base * 32.
-	repickBackoffMaxShift      = 5
+	repickBackoffMaxShift = 5
+	// repickBackoffTopWait is that cap as a duration (GH-7188): the wait
+	// recordPark sets for a deliberate skip.
+	repickBackoffTopWait       = repickBackoffBaseInterval << repickBackoffMaxShift
 	repickBackoffWarnThreshold = 5 // consecutive drops before escalating to WARN
 
 	// repickLoopBreakerThreshold is the consecutive-drop count (GH-4469) at
@@ -258,6 +261,33 @@ func (t *repickBackoffTracker) recordClaimLostDrop(key string) int {
 		}
 	}
 	return e.claimLostDrops
+}
+
+// recordPark sets the next try for key to now plus wait and changes no count
+// (GH-7188): neither claimLostDrops nor consecutiveDrops. It is for a
+// deliberate skip before the dispatch (the issue is parked, no longer
+// eligible, or has an open pull request). Such a skip is no lost claim: when
+// it grew claimLostDrops, a ticket parked for days reached a count far above
+// terminalDropPilotStripThreshold, and the first refused dispatch after a
+// person started it again fired the stop.
+func (t *repickBackoffTracker) recordPark(key string, wait time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.entries[key]
+	if !ok {
+		e = t.hydrateLocked(key)
+		if e == nil {
+			e = &repickBackoffEntry{}
+			t.entries[key] = e
+		}
+	}
+	e.nextAllowedAt = time.Now().Add(wait)
+	if t.persist != nil {
+		if err := t.persist.SetClaimLostBackoff(key, e.claimLostDrops, e.nextAllowedAt); err != nil {
+			logging.WithComponent("dispatch").Warn("failed to persist park backoff state",
+				slog.String("key", key), slog.Any("error", err))
+		}
+	}
 }
 
 // claimLostOwnerIsLive reports whether the execution row that won the claim is
