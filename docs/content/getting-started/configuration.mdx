@@ -307,6 +307,7 @@ executor:
 | `api_base_url` | string | `""` | Anthropic-compatible endpoint (e.g. Z.AI, OpenRouter). See [Custom Providers](/guides/custom-providers). |
 | `api_auth_token` | string | `""` | Auth token for the custom provider. Supports `${ENV_VAR}` expansion. |
 | `default_model` | string | `""` | Model name for the custom provider (e.g. `glm-4.6`). |
+| `session_model` | string | `""` | Model of chat turns and of the Navigator bootstrap, for each backend. It wins over `default_model` for these sessions; no ticket run, helper or review reads it. Empty: Claude Code selects its own model, other backends use `default_model`. The value goes to the agent program unchanged, so use a full model id. See [Effort routing](/features/effort-routing#the-model-of-chat-turns-and-the-navigator-bootstrap). |
 | `claude_code.command` | string | `"claude"` | Path to the Claude CLI binary |
 | `claude_code.extra_args` | []string | `[]` | Additional CLI arguments |
 | `claude_code.planning_timeout` | duration | `2m` | Maximum time for epic planning before fallback to direct execution. Affects Slack `/plan` and Telegram planning commands. |
