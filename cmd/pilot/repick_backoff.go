@@ -24,9 +24,12 @@ const (
 	repickBackoffBaseInterval = 30 * time.Second
 	// repickBackoffMaxShift caps backoff growth at base * 2^5 = base * 32.
 	repickBackoffMaxShift = 5
-	// repickBackoffTopWait is that cap as a duration (GH-7188): the wait
-	// recordPark sets for a deliberate skip.
-	repickBackoffTopWait       = repickBackoffBaseInterval << repickBackoffMaxShift
+	// repickParkWait is the wait recordPark sets for a deliberate skip
+	// (GH-7189). It is short, because the state behind such a skip (a label, an
+	// open pull request, no re-arm evidence yet) can end at any time, and it is
+	// longer than a poll tick, so a parked issue does not cost API calls on
+	// each one.
+	repickParkWait             = 2 * time.Minute
 	repickBackoffWarnThreshold = 5 // consecutive drops before escalating to WARN
 
 	// repickLoopBreakerThreshold is the consecutive-drop count (GH-4469) at
@@ -285,6 +288,30 @@ func (t *repickBackoffTracker) recordPark(key string, wait time.Duration) {
 	if t.persist != nil {
 		if err := t.persist.SetClaimLostBackoff(key, e.claimLostDrops, e.nextAllowedAt); err != nil {
 			logging.WithComponent("dispatch").Warn("failed to persist park backoff state",
+				slog.String("key", key), slog.Any("error", err))
+		}
+	}
+}
+
+// resetClaimLostDrops sets the claim-lost count of key to 0, in memory and in
+// the persisted row, and keeps the wait and consecutiveDrops (GH-7189). The
+// stop after terminalDropPilotStripThreshold refused dispatches calls it once
+// the issue is out of the queue: with the old count, the first refused
+// dispatch after a person started the issue again fired the stop again.
+func (t *repickBackoffTracker) resetClaimLostDrops(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.entries[key]
+	if !ok {
+		e = t.hydrateLocked(key)
+		if e == nil {
+			return
+		}
+	}
+	e.claimLostDrops = 0
+	if t.persist != nil {
+		if err := t.persist.SetClaimLostBackoff(key, 0, e.nextAllowedAt); err != nil {
+			logging.WithComponent("dispatch").Warn("failed to persist claim-lost count reset",
 				slog.String("key", key), slog.Any("error", err))
 		}
 	}

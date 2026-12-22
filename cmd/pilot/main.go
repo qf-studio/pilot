@@ -5080,6 +5080,15 @@ type terminalCompletionChecker struct {
 // superseded task still awaiting GH-5139/GH-5249 re-arm evidence, a
 // needs_human task still awaiting GH-5414 re-arm evidence, or a genuinely
 // completed execution) instead of a single generic message.
+//
+// GH-7189: a task that is not done can still be one that the dispatcher
+// refuses on each dispatch, because its claimed row is an escalated stall. For
+// such a task this function runs tryRearmStalled itself: the poller offers an
+// issue with the trigger label and no pilot-blocked, and sweepStalledRearm
+// never sees that issue. With evidence the task goes on as not done; without
+// it, or when the probe fails, the task is skipped and waits repickParkWait.
+// That skip is a park, not a lost claim, so it does not count toward
+// terminalDropPilotStripThreshold.
 func (c terminalCompletionChecker) HasCompletedExecutionReason(taskID, projectPath string) (bool, string, error) {
 	key := repickBackoffKey(projectPath, taskID)
 	if gated, shouldLog := repickBackoff.gateStatus(key); gated {
@@ -5116,6 +5125,20 @@ func (c terminalCompletionChecker) HasCompletedExecutionReason(taskID, projectPa
 		return done, "", err
 	}
 	if !done {
+		if c.ghClient != nil {
+			if escalated, _ := executor.ClaimedRowIsEscalatedStall(c.store, taskID, projectPath); escalated {
+				rearmed, probeErr := c.tryRearmStalled(taskID, projectPath, key)
+				if probeErr != nil {
+					logging.WithComponent("dispatch").Warn("GH-7189 stalled re-arm probe failed — treating the task as still stalled",
+						slog.String("task_id", taskID), slog.Any("error", probeErr))
+				}
+				if rearmed {
+					return false, "", nil
+				}
+				repickBackoff.recordPark(key, repickParkWait)
+				return true, "stalled: awaiting re-arm evidence", nil
+			}
+		}
 		// GH-5808: the daily ticket cap. Only a task that is not already done
 		// can be held, and Check only holds one with no row in today's window,
 		// so an already-counted retry still passes. Like the backoff above it
