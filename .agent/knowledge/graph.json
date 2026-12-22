@@ -3282,9 +3282,9 @@
         ]
       },
       "TASK-650": {
-        "path": ".agent/tasks/TASK-650-secret-exposure-hardening.md",
+        "path": ".agent/tasks/archive/TASK-650-secret-exposure-hardening.md",
         "title": "Secret exposure hardening \u2014 value-based redaction, leak detection, adapter canary tests, agent isolation",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "deployment",
           "database",
@@ -3462,9 +3462,9 @@
         ]
       },
       "TASK-656": {
-        "path": ".agent/tasks/TASK-656-run-process-cleanup.md",
+        "path": ".agent/tasks/archive/TASK-656-run-process-cleanup.md",
         "title": "Run process clean-up \u2014 the daemon stops every process that a run started; a gate that its time limit killed says so",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "markers",
@@ -3504,9 +3504,9 @@
         ]
       },
       "TASK-658": {
-        "path": ".agent/tasks/TASK-658-plane-integration-works-with-current-plane.md",
+        "path": ".agent/tasks/archive/TASK-658-plane-integration-works-with-current-plane.md",
         "title": "Plane integration works with a current Plane server \u2014 text priority on the SDK path, no lost tickets, webhook label match",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "authentication",
           "deployment",
@@ -3825,9 +3825,9 @@
         ]
       },
       "TASK-674": {
-        "path": ".agent/tasks/TASK-674-fix-tickets-keep-their-pull-request-through-the-queue.md",
+        "path": ".agent/tasks/archive/TASK-674-fix-tickets-keep-their-pull-request-through-the-queue.md",
         "title": "A fix ticket keeps its pull request through the queue \u2014 and a push that fails the same way three times stops",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "api",
@@ -3875,9 +3875,9 @@
         ]
       },
       "TASK-677": {
-        "path": ".agent/tasks/TASK-677-size-floor-threshold-from-config.md",
+        "path": ".agent/tasks/archive/TASK-677-size-floor-threshold-from-config.md",
         "title": "The limit of the size floor gate comes from config \u2014 a key with the default 500, and the value 1000 on the founder box",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "deployment",
@@ -3888,9 +3888,9 @@
         ]
       },
       "TASK-678": {
-        "path": ".agent/tasks/TASK-678-held-row-completes-when-its-branch-merges.md",
+        "path": ".agent/tasks/archive/TASK-678-held-row-completes-when-its-branch-merges.md",
         "title": "A held ticket that a person finishes is shown as done \u2014 the `needs_human` row becomes `completed` when the pull request of its branch merges",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "database",
@@ -3905,9 +3905,9 @@
         ]
       },
       "TASK-679": {
-        "path": ".agent/tasks/TASK-679-merge-gate-checks-ci-of-the-current-head.md",
+        "path": ".agent/tasks/archive/TASK-679-merge-gate-checks-ci-of-the-current-head.md",
         "title": "The merge gate checks the CI of the commit that it merges \u2014 a push after the CI pass sends the pull request back to the wait for CI",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "context",
@@ -3920,9 +3920,9 @@
         ]
       },
       "TASK-680": {
-        "path": ".agent/tasks/TASK-680-mcp-server-for-pilot.md",
+        "path": ".agent/tasks/archive/TASK-680-mcp-server-for-pilot.md",
         "title": "MCP server for Pilot \u2014 an agent on the operator's machine connects to a running daemon and reads its state through MCP tools; the roadmap to control tools",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "authentication",
           "database",
@@ -3967,9 +3967,9 @@
         ]
       },
       "TASK-682": {
-        "path": ".agent/tasks/TASK-682-web-chat-context-over-a-restart.md",
+        "path": ".agent/tasks/archive/TASK-682-web-chat-context-over-a-restart.md",
         "title": "A web chat conversation keeps its context over a daemon restart \u2014 the session of each conversation is stored, and the console gets a signal when a context is new",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "frontend",
           "database",
@@ -4024,9 +4024,9 @@
         ]
       },
       "TASK-685": {
-        "path": ".agent/tasks/TASK-685-upgrade-state-true-from-daemon-start.md",
+        "path": ".agent/tasks/archive/TASK-685-upgrade-state-true-from-daemon-start.md",
         "title": "The upgrade state of the daemon is true from its start \u2014 the state answer does not say \"off\" and the upgrade route does not answer \"not supported\" in the first minute",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "theory of mind",
           "context",
@@ -4036,9 +4036,9 @@
         ]
       },
       "TASK-686": {
-        "path": ".agent/tasks/TASK-686-write-token-for-the-daemon-api.md",
+        "path": ".agent/tasks/archive/TASK-686-write-token-for-the-daemon-api.md",
         "title": "A write token for the daemon API \u2014 the routes that change state need their own token, so the read token cannot approve, change the billing mode, or write a learning",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "deployment",
@@ -4049,9 +4049,9 @@
         ]
       },
       "TASK-687": {
-        "path": ".agent/tasks/TASK-687-a-run-that-just-started-keeps-its-real-status.md",
+        "path": ".agent/tasks/archive/TASK-687-a-run-that-just-started-keeps-its-real-status.md",
         "title": "A run that just started keeps its real status \u2014 the orphan sweep and the reconcile of a daemon start read the age of the row, and a bootstrap run writes its end event",
-        "status": "merged",
+        "status": "completed",
         "concepts": [
           "deployment",
           "api",
@@ -4068,9 +4068,9 @@
         ]
       },
       "TASK-688": {
-        "path": ".agent/tasks/TASK-688-control-tools-review-repairs.md",
+        "path": ".agent/tasks/archive/TASK-688-control-tools-review-repairs.md",
         "title": "Control tools, review repairs \u2014 an operator pause holds the self-upgrade, the upgrade call gives a true answer, and the admission tools say what they did",
-        "status": "released",
+        "status": "completed",
         "concepts": [
           "theory of mind",
           "knowledge",
@@ -4089,9 +4089,9 @@
         ]
       },
       "TASK-689": {
-        "path": ".agent/tasks/TASK-689-two-run-tests-use-worktree-isolation.md",
+        "path": ".agent/tasks/archive/TASK-689-two-run-tests-use-worktree-isolation.md",
         "title": "The tests of two runs at the same time use worktree isolation \u2014 no two runs create a branch in one clone, and the pre-push gate passes on macOS",
-        "status": "merged",
+        "status": "completed",
         "concepts": [
           "context",
           "testing",
@@ -4103,9 +4103,9 @@
         ]
       },
       "TASK-690": {
-        "path": ".agent/tasks/TASK-690-hosted-documents-engine-gates.md",
+        "path": ".agent/tasks/archive/TASK-690-hosted-documents-engine-gates.md",
         "title": "Hosted documents, engine gates \u2014 the Navigator files stay out of a customer pull request, the status answer counts the runs in progress, and the bootstrap works on a shallow clone",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "workflow"
@@ -4125,9 +4125,9 @@
         ]
       },
       "TASK-691": {
-        "path": ".agent/tasks/TASK-691-pre-pr-review-reads-the-repository-with-run-as-user.md",
+        "path": ".agent/tasks/archive/TASK-691-pre-pr-review-reads-the-repository-with-run-as-user.md",
         "title": "The pre-PR review reads the repository on a host with run_as_user \u2014 the review checkout works for the agent user, and a review of the diff only says so",
-        "status": "merged",
+        "status": "completed",
         "concepts": [
           "testing",
           "workflow"
@@ -4137,9 +4137,9 @@
         ]
       },
       "TASK-692": {
-        "path": ".agent/tasks/TASK-692-memory-graph-read-test-shows-the-real-error.md",
+        "path": ".agent/tasks/archive/TASK-692-memory-graph-read-test-shows-the-real-error.md",
         "title": "The memory graph read test shows the real read error \u2014 a failed read as the agent user names its cause",
-        "status": "dispatched",
+        "status": "completed",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7167"
         ],
@@ -4149,6 +4149,21 @@
           "testing",
           "knowledge",
           "context"
+        ]
+      },
+      "TASK-693": {
+        "path": ".agent/tasks/TASK-693-bootstrap-run-clean-finish-and-own-task-id.md",
+        "title": "A bootstrap run ends clean and has its own task id \u2014 no tripwire warning on each run, and two runs of one day are two entries",
+        "status": "dispatched",
+        "concepts": [
+          "theory of mind",
+          "testing",
+          "context",
+          "deployment",
+          "knowledge"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7174"
         ]
       }
     },
@@ -16487,6 +16502,26 @@
       "from": "TASK-692",
       "to": "knowledge",
       "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-693",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17185,7 +17220,8 @@
       "record-times-from-the-clock-and-probes-from-a-fresh-checkout",
       "TASK-691",
       "research-agent-experiments-need-a-cd-guard",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17548,7 +17584,8 @@
       "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
       "TASK-691",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18118,7 +18155,8 @@
       "TASK-687",
       "TASK-688",
       "TASK-690",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "labels": [
       "mem-100",
@@ -18766,7 +18804,8 @@
       "autopilot-merges-on-green-checks-a-draft-holds-the-review",
       "pre-pr-review-falls-back-to-the-diff-with-run-as-user",
       "git-staging-rules-three-traps-of-the-lint-amend",
-      "TASK-692"
+      "TASK-692",
+      "TASK-693"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19059,7 +19098,8 @@
       "TASK-683",
       "TASK-685",
       "TASK-688",
-      "TASK-690"
+      "TASK-690",
+      "TASK-693"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19584,10 +19624,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-18T08:36:52.319721+00:00",
+  "last_updated": "2026-12-22T08:27:34.054112+00:00",
   "stats": {
-    "total_nodes": 919,
-    "total_edges": 1114,
+    "total_nodes": 920,
+    "total_edges": 1118,
     "memory_count": 504
   },
   "metadata": {
