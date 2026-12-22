@@ -1,6 +1,6 @@
 # TASK-694: Claude 5.6 in the price table and as the default — a run on Sonnet 5.6 or Opus 5.6 has the right cost estimate, and the code default is Sonnet 5.6
 
-**Status**: 🚀 **M1 DISPATCHED 12-22 10:09Z → [pilot#7179](https://github.com/qf-studio/pilot/issues/7179) (`pilot` + `no-decompose`): the price rows for Sonnet 5.6 and Opus 5.6, and the default model Sonnet 5.6. Nothing is held; no draft hold.** Before: 🚧 **12-22 10:08Z: planned with the founder's word of 12-22 ("let's do a small ticket"). One ticket is ready for dispatch.**
+**Status**: ✅ **12-22 11:41Z: #7179 merged by PR 7181 and released in v2.346.0; the founder box runs it. Notes of the review of Pilot (minor, no ticket): the config reference `docs/content/getting-started/configuration.mdx` still shows the old default ids, and the dashboard example sets a key that no code reads. Open: the read of one Opus 5.6 run and one Sonnet 5.6 run after the release (estimated against reported cost).** Before: 🚀 **M1 DISPATCHED 12-22 10:09Z → [pilot#7179](https://github.com/qf-studio/pilot/issues/7179) (`pilot` + `no-decompose`): the price rows for Sonnet 5.6 and Opus 5.6, and the default model Sonnet 5.6. Nothing is held; no draft hold.** Before: 🚧 **12-22 10:08Z: planned with the founder's word of 12-22 ("let's do a small ticket"). One ticket is ready for dispatch.**
 **Created**: 2026-12-22
 **Assignee**: Pilot
 
@@ -40,7 +40,7 @@ A run on Sonnet 5.6 or Opus 5.6 gets its cost estimate from the list prices of t
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The price table has rows for Sonnet 5.6 and Opus 5.6, and the code default is Sonnet 5.6. (#7179)
+- [x] 1. The price table has rows for Sonnet 5.6 and Opus 5.6, and the code default is Sonnet 5.6. (#7179)
 
 ### Phase 2: The proof
 - [ ] 2. After a release: read `pilot_usage` for one Opus 5.6 run and one Sonnet 5.6 run on the box, and compare the estimated cost with the reported cost. (operator, needs 1)
