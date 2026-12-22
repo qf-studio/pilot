@@ -267,6 +267,31 @@ func TestCountDistinctTasksInWindow_ExcludesChatFiledTasks(t *testing.T) {
 	}
 }
 
+// TASK-693: a Navigator bootstrap run is not a ticket. Its rows, of the new
+// shape and of the old one, do not count toward the daily ticket cap.
+func TestCountDistinctTasksInWindow_ExcludesBootstrapRuns(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	start := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 1)
+	for _, e := range []*Execution{
+		{ID: "t", TaskID: "GH-1", ProjectPath: "/p", Status: "completed", CreatedAt: start.Add(time.Hour)},
+		{ID: "b1", TaskID: BootstrapTaskIDPrefix + "2026-12-22-1a2b3c4d", ProjectPath: "/p", Status: "completed", CreatedAt: start.Add(2 * time.Hour)},
+		{ID: "b2", TaskID: BootstrapTaskIDPrefix + "2026-12-22", ProjectPath: "/q", Status: "failed", CreatedAt: start.Add(3 * time.Hour)},
+	} {
+		if err := s.SaveExecution(e); err != nil {
+			t.Fatalf("SaveExecution(%s): %v", e.ID, err)
+		}
+	}
+	if got, err := s.CountDistinctTasksInWindow(start, end); err != nil || got != 1 {
+		t.Errorf("count = %d, %v, want 1 (bootstrap runs excluded)", got, err)
+	}
+}
+
 func TestTaskHasExecutionInWindow(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	if err != nil {

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/qf-studio/pilot/internal/memory"
 )
 
@@ -33,13 +35,27 @@ const (
 	navigatorBootstrapTimeout  = 10 * time.Minute
 
 	// navigatorBootstrapTaskIDPrefix starts the task id of each bootstrap
-	// row: "bootstrap-<date>".
+	// row: "bootstrap-<date>-<8 hex>" (newNavigatorBootstrapTaskID). Rows of
+	// before TASK-693 have "bootstrap-<date>". memory.BootstrapTaskIDPrefix
+	// holds the same text for the daily ticket cap.
 	navigatorBootstrapTaskIDPrefix = "bootstrap-"
 )
 
+// newNavigatorBootstrapTaskID returns the task id of one bootstrap run:
+// "bootstrap-<date>-<8 hex>", the date of now in the form 2006-01-02 and the
+// first 8 hex characters of a new random UUID.
+//
+// Decision (TASK-693): one id per run, not per day. The readers that key on
+// the task id alone (the dashboard history, the task routes of the gateway,
+// the worktree tripwire) merged two runs of one day into one entry.
+func newNavigatorBootstrapTaskID(now time.Time) string {
+	return navigatorBootstrapTaskIDPrefix + now.Format("2006-01-02") + "-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+}
+
 // IsBootstrapTaskID reports whether id is the task id of a Navigator
 // bootstrap row, from `pilot navigator bootstrap` or from the automatic run
-// of navigator.bootstrap auto (GH-7121).
+// of navigator.bootstrap auto (GH-7121). It is true for both shapes:
+// "bootstrap-<date>-<8 hex>" and the older "bootstrap-<date>".
 func IsBootstrapTaskID(id string) bool {
 	return strings.HasPrefix(id, navigatorBootstrapTaskIDPrefix)
 }
@@ -76,8 +92,8 @@ func NavigatorBootstrapTools() []string {
 
 // NavigatorBootstrapResult is the outcome of ExecuteNavigatorBootstrap.
 type NavigatorBootstrapResult struct {
-	// TaskID is "bootstrap-<date>"; ExecutionID the executions row (empty
-	// without a log store).
+	// TaskID is "bootstrap-<date>-<8 hex>", one per run; ExecutionID the
+	// executions row (empty without a log store).
 	TaskID      string
 	ExecutionID string
 	SessionID   string
@@ -114,14 +130,16 @@ type NavigatorBootstrapResult struct {
 }
 
 // ExecuteNavigatorBootstrap runs one bootstrap session on projectPath through
-// the backend chokepoint and records it as an executions row with task id
-// bootstrap-<date>. It scaffolds the Navigator directory first when missing.
+// the backend chokepoint and records it as an executions row with its own task
+// id bootstrap-<date>-<8 hex>. It scaffolds the Navigator directory first when
+// missing.
 //
 // GH-7096: with claude_code.run_as_user set the model runs as the agent user,
 // who cannot write the project clone of the daemon user. The session then runs
 // in an agent workspace (prepareNavigatorBootstrapWorkspace) and its .agent
 // results come back to the project through the no-follow copy-back; the
-// workspace is removed at the end, also after an error. Without the option the
+// workspace is removed before the terminal write of the row, also after an
+// error. Without the option the
 // session runs in projectPath as before.
 func (r *Runner) ExecuteNavigatorBootstrap(ctx context.Context, projectPath string) (*NavigatorBootstrapResult, error) {
 	return r.executeNavigatorBootstrap(ctx, projectPath, runAsSettingsNow() != nil)
@@ -137,7 +155,7 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 	now := time.Now()
 	date := now.Format("2006-01-02")
 	out := &NavigatorBootstrapResult{
-		TaskID:    navigatorBootstrapTaskIDPrefix + date,
+		TaskID:    newNavigatorBootstrapTaskID(now),
 		KeySource: KeySourceFromEnv(),
 	}
 
@@ -152,12 +170,15 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 	// GH-7096: the work place exists before any spawn; when it cannot be made
 	// the run stops here and no token is spent.
 	sessionPath := projectPath
+	removeWS := func() {}
 	if inWorkspace {
-		ws, removeWS, err := prepareNavigatorBootstrapWorkspace(ctx, projectPath, out.TaskID)
+		ws, remove, err := prepareNavigatorBootstrapWorkspace(ctx, projectPath, out.TaskID)
 		if err != nil {
 			return nil, err
 		}
-		defer removeWS()
+		// The defer covers each early return; the removal runs once.
+		defer remove()
+		removeWS = remove
 		sessionPath = ws
 	}
 
@@ -298,6 +319,11 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 	out.NoEffectWrites = navigatorNoEffectWrites(sessionPath, paths, out.FilesWritten)
 	out.PlaceholdersRemain = navigatorReadmeHasPlaceholder(projectPath)
 
+	// TASK-693: the work place is gone before the terminal write. Persist runs
+	// the finish tripwires, and the worktree tripwire reports an agent
+	// workspace of the task that is still on the disk.
+	removeWS()
+
 	execResult := &ExecutionResult{
 		TaskID:                   out.TaskID,
 		Success:                  runErr == nil,
@@ -349,8 +375,8 @@ func bootstrapEndEvent(runErr error, partial bool, projectPath string) (memory.S
 }
 
 // beginBootstrapExecution creates the executions row (running) with key_source
-// like any execution. A repeat run on the same day claims the next
-// generation. Returns "" when there is no store or the claim was lost.
+// like any execution. Each run has its own task id (TASK-693), so the claim is
+// generation 0; the lookup stays for a row of the same id that already exists. Returns "" when there is no store or the claim was lost.
 //
 // GH-7097: the row gets a bootstrap_started event at once, its heartbeat for
 // the orphan-running sweep of a daemon (whose dispatcher never holds this
@@ -410,7 +436,7 @@ const navigatorBootstrapBranchPrefix = "pilot/"
 // the workspace root, the name is one the workspace sweep knows, and the
 // copy-back (copyNavigatorBackNoFollow) needs a git repository in the
 // workspace to list its tracked paths. Its one need a bootstrap lacks is a
-// branch: a branch of the workspace alone, pilot/bootstrap-<date>, on HEAD.
+// branch: a branch of the workspace alone, pilot/bootstrap-<date>-<8 hex>, on HEAD.
 func prepareNavigatorBootstrapWorkspace(ctx context.Context, projectPath, taskID string) (string, func(), error) {
 	m := NewWorktreeManager(projectPath)
 	ws, _, err := m.createAgentWorkspace(ctx, taskID, navigatorBootstrapBranchPrefix+taskID, "HEAD")
