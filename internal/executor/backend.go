@@ -1611,12 +1611,13 @@ func DefaultBackendConfig() *BackendConfig {
 // DefaultSonnetModel is the single source of truth for the default Sonnet model
 // id. It feeds the model routing defaults, the OpenCode default (with an
 // "anthropic/" provider prefix), and the orchestrator default in
-// internal/config and the setup/onboard wizards.
-const DefaultSonnetModel = "claude-sonnet-5-5"
+// internal/config and the setup/onboard wizards. memory.DefaultModel mirrors it;
+// change both together.
+const DefaultSonnetModel = "claude-sonnet-5-6"
 
 // DefaultModelRoutingConfig returns default model routing configuration.
 // Model routing is enabled by default: Haiku for trivial tasks (speed) and
-// Sonnet 5.5 for simple, medium and complex tasks. Opus is planning-only
+// Sonnet 5.6 for simple, medium and complex tasks. Opus is planning-only
 // (GH-2432) and is never selected by complexity routing.
 //
 // Complexity detection criteria:

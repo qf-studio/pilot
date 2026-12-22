@@ -117,8 +117,9 @@ type FailureReason struct {
 
 // DefaultModel is the model the dashboard prices a token delta at when the
 // update carries no model name. It mirrors executor.DefaultSonnetModel (memory
-// cannot import executor); GH-5505 retired the "claude-opus-4-6" default.
-const DefaultModel = "claude-sonnet-5-5"
+// cannot import executor); TestDefaultSonnetModel_MatchesMemoryDefaultModel in
+// the executor package fails when the two differ.
+const DefaultModel = "claude-sonnet-5-6"
 
 // EstimateCost calculates estimated cost from token usage. The rates live in
 // internal/pricing (GH-6355); cache tokens are not part of this signature.

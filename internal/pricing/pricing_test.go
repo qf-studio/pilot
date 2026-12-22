@@ -25,6 +25,13 @@ func TestModelRatesAndCacheReadRate(t *testing.T) {
 		{"opus 5.5 with date suffix", "claude-opus-5-5-20261101", 4.00, 20.00, 0.20},
 		{"opus 5.5 upper case", "Claude-OPUS-5-5", 4.00, 20.00, 0.20},
 		{"sonnet 5.5 with provider prefix and date suffix", "anthropic/claude-sonnet-5-5-20261101", 2.00, 10.00, 0.10},
+		// Rates of GH-7179. The 5.6 ids must not fall to the opus-5 / sonnet-5 row.
+		{"opus 5.6", "claude-opus-5-6", 4.00, 20.00, 0.20},
+		{"opus 5.6 with provider prefix", "us.anthropic.claude-opus-5-6", 4.00, 20.00, 0.20},
+		{"opus 5.6 with date suffix", "claude-opus-5-6-20261215", 4.00, 20.00, 0.20},
+		{"sonnet 5.6", "claude-sonnet-5-6", 2.00, 10.00, 0.10},
+		{"sonnet 5.6 with provider prefix", "us.anthropic.claude-sonnet-5-6", 2.00, 10.00, 0.10},
+		{"sonnet 5.6 with date suffix", "claude-sonnet-5-6-20261215", 2.00, 10.00, 0.10},
 		// Rows moved from the executor table.
 		{"fable 5.1", "claude-fable-5-1", 10.00, 50.00, 0.25},
 		{"fable 5 (no explicit cache read)", "claude-fable-5", 10.00, 50.00, 1.00},
@@ -81,6 +88,13 @@ func TestCost(t *testing.T) {
 			name: "sonnet 5.5 all five token kinds", model: "claude-sonnet-5-5",
 			input: 100_000, output: 50_000, cacheRead: 1_000_000, cw5m: 200_000, cw1h: 100_000,
 			want: 1.70,
+		},
+		{
+			// Tokens of a real run (GH-7179):
+			// (14*4 + 5184*20 + 323598*0.20) / 1M = (56 + 103680 + 64719.6) / 1M
+			name: "opus 5.6 real run without a cache write", model: "claude-opus-5-6",
+			input: 14, output: 5_184, cacheRead: 323_598,
+			want: 0.1684556,
 		},
 		{
 			name: "1-hour cache write is 2x input", model: "claude-sonnet-4-6",
