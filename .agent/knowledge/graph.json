@@ -4168,9 +4168,9 @@
         ]
       },
       "TASK-694": {
-        "path": ".agent/tasks/TASK-694-claude-5-6-price-rows-and-default-model.md",
+        "path": ".agent/tasks/archive/TASK-694-claude-5-6-price-rows-and-default-model.md",
         "title": "Claude 5.6 in the price table and as the default \u2014 a run on Sonnet 5.6 or Opus 5.6 has the right cost estimate, and the code default is Sonnet 5.6",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "theory of mind",
@@ -11011,6 +11011,21 @@
         ],
         "created": "2026-12-22",
         "last_validated": "2026-12-22"
+      },
+      "mem-370": {
+        "type": "pitfall",
+        "summary": "Models of the Claude Code CLI, tested on the founder box on 2026-12-22 (CLI 2.1.299): the short name claude-haiku is refused (\"It may not exist or you may not have access to it\"), so a model value must be a full id; --model wins over the variable ANTHROPIC_MODEL; with neither, the CLI picks a default that differs by host and account (Fable 5.1 on the founder box, Opus 5 on the hosted canary); the cost that the CLI reports for claude-opus-5-6 is half of the list price (it equals the Sonnet 5.6 price), so read estimatedCostUSD and not reportedCostUSD for that model. The engine passes a model value unchanged. Chat turns and the Navigator bootstrap get no --model until executor.session_model (TASK-696, pilot#7197).",
+        "path": "memories/pitfalls/mem-370.md",
+        "confidence": 0.9,
+        "concepts": [
+          "claude-code-integration",
+          "config",
+          "pricing",
+          "chat",
+          "bootstrap"
+        ],
+        "created": "2026-12-22",
+        "last_validated": "2026-12-22"
       }
     }
   },
@@ -16689,6 +16704,11 @@
       "from": "TASK-696",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "mem-370",
+      "to": "TASK-696",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -17125,7 +17145,9 @@
       "TASK-384",
       "mem-048"
     ],
-    "bootstrap": [],
+    "bootstrap": [
+      "mem-370"
+    ],
     "canary": [
       "TASK-379",
       "mem-154"
@@ -17167,7 +17189,8 @@
       "mem-077",
       "mem-080",
       "stream-reader-silent-exit-on-oversized-line",
-      "executor-session-ends-turn-awaiting-background-test-no-commit"
+      "executor-session-ends-turn-awaiting-background-test-no-commit",
+      "mem-370"
     ],
     "concurrency": [
       "mem-101",
@@ -17189,7 +17212,8 @@
       "approver-identity-is-per-channel-approvers-by-channel",
       "TASK-631",
       "mem-278",
-      "mem-368"
+      "mem-368",
+      "mem-370"
     ],
     "config-push": [],
     "context": [
@@ -19577,7 +19601,8 @@
     "chat": [
       "spec-rerouting-a-platform-must-rewrite-composed-tests-of-the-old-flow",
       "chat-filed-issues-cite-untracked-agent-scaffold",
-      "allowedtools-inert-under-dangerously-skip-permissions"
+      "allowedtools-inert-under-dangerously-skip-permissions",
+      "mem-370"
     ],
     "wire-contract": [],
     "escalateandhold": [
@@ -19655,7 +19680,8 @@
     ],
     "pricing": [
       "mem-265",
-      "mem-266"
+      "mem-266",
+      "mem-370"
     ],
     "navigator": [
       "mem-263",
@@ -19818,11 +19844,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T18:23:42.422816+00:00",
+  "last_updated": "2026-12-22T19:12:26.112602+00:00",
   "stats": {
-    "total_nodes": 925,
-    "total_edges": 1135,
-    "memory_count": 506
+    "total_nodes": 926,
+    "total_edges": 1136,
+    "memory_count": 507
   },
   "metadata": {
     "last_updated": null
