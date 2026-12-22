@@ -36,8 +36,9 @@ func newNavigatorBootstrapCmd() *cobra.Command {
 and writes the Key Components, Key Files and Project Structure sections of
 .agent/DEVELOPMENT-README.md, an architecture note, pattern memories and the
 knowledge graph. Writes are restricted to the .agent/ directory; no tracked
-file is touched and no PR is opened. The run is recorded as an execution with
-task id bootstrap-<date>.
+file is touched and no PR is opened. Each run is recorded as an execution with
+its own task id bootstrap-<date>-<8 hex>; a bootstrap run does not count
+toward the daily ticket cap.
 
 With claude_code.run_as_user set the session runs as the agent user in an
 agent workspace of the project, and its .agent results are copied back into

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -176,6 +177,78 @@ func TestNavigatorBootstrap_RunAsUserDeliversIntoTheProject(t *testing.T) {
 			}
 			if res.NoEffectWrites != 0 {
 				t.Errorf("NoEffectWrites = %d, want 0", res.NoEffectWrites)
+			}
+		})
+	}
+}
+
+// TASK-693: with run_as_user set and a store, Persist runs the finish
+// tripwires. The agent workspace of the run is gone before that terminal
+// write, so the worktree tripwire writes no violation line, for a run that
+// succeeds and for a run whose backend fails. The log is the proof: after the
+// return the defer of the removal already ran.
+func TestNavigatorBootstrap_RunAsUserWorkspaceGoneBeforeTerminalWrite(t *testing.T) {
+	tests := []struct {
+		name       string
+		fail       bool
+		wantStatus string
+	}{
+		{name: "a run that succeeds", wantStatus: "completed"},
+		{name: "a run whose backend fails", fail: true, wantStatus: "failed"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newAgentWorkspaceEnv(t)
+			project := e.repo
+			scaffoldEmbedded(t, project)
+			store, cleanup := setupTestStore(t)
+			defer cleanup()
+
+			logPath := filepath.Join(t.TempDir(), "pilot.log")
+			prevSlog := slog.Default()
+			if err := logging.Init(&logging.Config{Level: "warn", Format: "text", Output: logPath}); err != nil {
+				t.Fatalf("logging.Init: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = logging.Init(nil)
+				slog.SetDefault(prevSlog)
+			})
+
+			b := &runAsBootstrapBackend{script: deliveringScript(filledReadme(t, project)), fail: tc.fail}
+			r := newBootstrapRunner(b, "")
+			r.SetLogStore(store)
+
+			res, err := r.ExecuteNavigatorBootstrap(context.Background(), project)
+			if tc.fail != (err != nil) {
+				t.Fatalf("err = %v, want an error: %v", err, tc.fail)
+			}
+			if res == nil || res.ExecutionID == "" {
+				t.Fatalf("result = %+v, want an executions row", res)
+			}
+			if dirs := b.sessionDirs(); len(dirs) != 1 || dirs[0] == project {
+				t.Fatalf("sessions ran in %q, want once in an agent workspace", dirs)
+			}
+			row, gerr := store.GetExecution(res.ExecutionID)
+			if gerr != nil {
+				t.Fatalf("GetExecution: %v", gerr)
+			}
+			// The terminal status shows that Persist, and with it the
+			// tripwire sweep, ran.
+			if row.Status != tc.wantStatus {
+				t.Errorf("status = %q, want %q", row.Status, tc.wantStatus)
+			}
+
+			raw, rerr := os.ReadFile(logPath)
+			if rerr != nil && !os.IsNotExist(rerr) {
+				t.Fatalf("read the log: %v", rerr)
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				if strings.Contains(line, "finish tripwire violation") {
+					t.Errorf("the terminal write found a leftover of the run:\n%s", line)
+				}
+			}
+			if names := e.rootEntries(t); len(names) != 0 {
+				t.Errorf("the workspace root holds %q after the run", names)
 			}
 		})
 	}

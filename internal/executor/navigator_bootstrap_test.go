@@ -467,51 +467,84 @@ func TestNavigatorBootstrap_Mode(t *testing.T) {
 	}
 }
 
+// TASK-693: each run has its own task id, "bootstrap-<date>-<8 hex>": two runs
+// of one project on one day are two ids and two rows, and so are runs of two
+// projects. Each row is read by its execution id.
 func TestNavigatorBootstrap_RecordsExecutionRow(t *testing.T) {
 	t.Setenv(KeySourceEnv, "platform")
 	store, cleanup := setupTestStore(t)
 	defer cleanup()
 	dir := fixtureClone(t)
-	b := &bootstrapFakeBackend{script: fillingScript(t, dir)}
-	r := newBootstrapRunner(b, "")
+	r := newBootstrapRunner(&bootstrapFakeBackend{script: fillingScript(t, dir)}, "")
 	r.SetLogStore(store)
 
-	res, err := r.ExecuteNavigatorBootstrap(context.Background(), dir)
-	if err != nil {
-		t.Fatalf("ExecuteNavigatorBootstrap: %v", err)
-	}
-	wantID := "bootstrap-" + time.Now().Format("2006-01-02")
-	if res.TaskID != wantID {
-		t.Errorf("TaskID = %q, want %q", res.TaskID, wantID)
-	}
-	row, err := store.GetLatestExecutionByTaskID(wantID, dir)
-	if err != nil {
-		t.Fatalf("no executions row for %s: %v", wantID, err)
-	}
-	if row.KeySource != "platform" {
-		t.Errorf("key_source = %q, want platform", row.KeySource)
-	}
-	if row.Status != "completed" {
-		t.Errorf("status = %q, want completed", row.Status)
+	idShape := regexp.MustCompile(`^` + regexp.QuoteMeta(navigatorBootstrapTaskIDPrefix+time.Now().Format("2006-01-02")) + `-[0-9a-f]{8}$`)
+	run := func(r *Runner, project string) *NavigatorBootstrapResult {
+		t.Helper()
+		res, err := r.ExecuteNavigatorBootstrap(context.Background(), project)
+		if err != nil {
+			t.Fatalf("ExecuteNavigatorBootstrap(%s): %v", project, err)
+		}
+		if !idShape.MatchString(res.TaskID) {
+			t.Errorf("TaskID = %q, want the prefix, the date and 8 hex characters", res.TaskID)
+		}
+		if !IsBootstrapTaskID(res.TaskID) {
+			t.Errorf("IsBootstrapTaskID(%q) = false", res.TaskID)
+		}
+		if res.ExecutionID == "" {
+			t.Fatalf("no execution id for %s", res.TaskID)
+		}
+		row, err := store.GetExecution(res.ExecutionID)
+		if err != nil {
+			t.Fatalf("no executions row %s: %v", res.ExecutionID, err)
+		}
+		if row.TaskID != res.TaskID || row.ProjectPath != project {
+			t.Errorf("row %s has task %q project %q, want %q %q", row.ID, row.TaskID, row.ProjectPath, res.TaskID, project)
+		}
+		if row.KeySource != "platform" {
+			t.Errorf("key_source = %q, want platform", row.KeySource)
+		}
+		if row.Status != "completed" {
+			t.Errorf("status = %q, want completed", row.Status)
+		}
+		// GH-7097: the row carries its start event, the heartbeat the orphan
+		// sweep reads.
+		events, err := store.ListExecutionEvents(row.ID)
+		if err != nil {
+			t.Fatalf("ListExecutionEvents: %v", err)
+		}
+		if len(events) == 0 || events[0].Stage != memory.StageBootstrapStarted {
+			t.Errorf("first event = %+v, want %s", events, memory.StageBootstrapStarted)
+		}
+		return res
 	}
 
-	// GH-7097: the row carries its start event, the heartbeat the orphan
-	// sweep reads.
-	events, err := store.ListExecutionEvents(row.ID)
-	if err != nil {
-		t.Fatalf("ListExecutionEvents: %v", err)
+	res := run(r, dir)
+	// A second run of the same project on the same day is a new id and a new
+	// row.
+	res2 := run(r, dir)
+	if res2.TaskID == res.TaskID {
+		t.Errorf("two runs of one project share the task id %q", res.TaskID)
 	}
-	if len(events) == 0 || events[0].Stage != memory.StageBootstrapStarted {
-		t.Errorf("first event = %+v, want %s", events, memory.StageBootstrapStarted)
+	if res2.ExecutionID == res.ExecutionID {
+		t.Errorf("two runs of one project share the execution row %q", res.ExecutionID)
 	}
 
-	// A second run the same day claims the next generation instead of failing.
-	res2, err := r.ExecuteNavigatorBootstrap(context.Background(), dir)
-	if err != nil {
-		t.Fatalf("second run: %v", err)
+	// A second project gets its own id too.
+	dir2 := fixtureClone(t)
+	r2 := newBootstrapRunner(&bootstrapFakeBackend{script: fillingScript(t, dir2)}, "")
+	r2.SetLogStore(store)
+	res3 := run(r2, dir2)
+	if res3.TaskID == res.TaskID || res3.TaskID == res2.TaskID {
+		t.Errorf("the second project has the task id %q of the first", res3.TaskID)
 	}
-	if res2.ExecutionID == "" || res2.ExecutionID == res.ExecutionID {
-		t.Errorf("second run execution id = %q (first %q), want a new row", res2.ExecutionID, res.ExecutionID)
+}
+
+// TASK-693: the memory package cannot import this one, so the daily ticket cap
+// holds its own copy of the prefix.
+func TestNavigatorBootstrap_TaskIDPrefixMatchesMemory(t *testing.T) {
+	if memory.BootstrapTaskIDPrefix != navigatorBootstrapTaskIDPrefix {
+		t.Errorf("memory.BootstrapTaskIDPrefix = %q, want %q", memory.BootstrapTaskIDPrefix, navigatorBootstrapTaskIDPrefix)
 	}
 }
 
@@ -876,6 +909,7 @@ func TestIsBootstrapTaskID(t *testing.T) {
 		want bool
 	}{
 		{name: "real bootstrap id", id: "bootstrap-2026-12-15", want: true},
+		{name: "bootstrap id with a run suffix", id: "bootstrap-2026-12-22-1a2b3c4d", want: true},
 		{name: "different id", id: "GH-7121", want: false},
 		{name: "empty text", id: "", want: false},
 	}

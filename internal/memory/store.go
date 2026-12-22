@@ -1377,7 +1377,8 @@ const (
 	StagePreflightSelfHeal Stage = "executor.preflight_self_heal"
 	// StageBootstrapStarted records (GH-7097) that a Navigator bootstrap
 	// session began: the first event of the bootstrap row (task id
-	// "bootstrap-<date>"), its heartbeat for the orphan-running sweep and the
+	// "bootstrap-<date>-<8 hex>", one per run; "bootstrap-<date>" before
+	// TASK-693), its heartbeat for the orphan-running sweep and the
 	// start of its run story. Detail names the project path.
 	StageBootstrapStarted Stage = "bootstrap_started"
 )
@@ -2835,9 +2836,15 @@ func (s *Store) GetUsageSince(since time.Time, projectPath string) (rows []Usage
 // and do not count toward the daily ticket cap (GH-5808).
 const TaskSourceAdapterChat = "chat"
 
+// BootstrapTaskIDPrefix starts the task id of each Navigator bootstrap row
+// (executor.IsBootstrapTaskID). A bootstrap run is not a ticket and does not
+// count toward the daily ticket cap (TASK-693). It must equal the prefix of
+// the executor package; a test there compares the two.
+const BootstrapTaskIDPrefix = "bootstrap-"
+
 // CountDistinctTasksInWindow returns how many distinct task ids have at least
-// one execution row created in [start, end) (canary and chat-filed rows
-// excluded). The store is the org scope: there is no per-org column, one
+// one execution row created in [start, end) (canary, chat-filed and Navigator
+// bootstrap rows excluded). The store is the org scope: there is no per-org column, one
 // ledger belongs to one org.
 //
 // Decision: the window is an instant range, not a calendar day. The caller
@@ -2854,7 +2861,8 @@ func (s *Store) CountDistinctTasksInWindow(start, end time.Time) (int, error) {
 		SELECT COUNT(DISTINCT task_id) FROM executions
 		WHERE created_at >= ? AND created_at < ? AND COALESCE(is_canary, 0) = 0
 		  AND COALESCE(task_source_adapter, '') <> ?
-	`, start.UTC(), end.UTC(), TaskSourceAdapterChat).Scan(&n)
+		  AND substr(task_id, 1, ?) <> ?
+	`, start.UTC(), end.UTC(), TaskSourceAdapterChat, len(BootstrapTaskIDPrefix), BootstrapTaskIDPrefix).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count distinct tasks in window: %w", err)
 	}
