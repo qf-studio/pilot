@@ -753,6 +753,11 @@ executor:
   # api_auth_token: "${ZAI_API_KEY}"                  # ${ENV_VAR} is expanded on load
   # default_model: "glm-4.6"                          # model name for the configured provider
 
+  # Model of chat turns and of the Navigator bootstrap only (TASK-696). It wins
+  # over default_model for these sessions; no ticket, helper or review reads it.
+  # Empty: Claude Code selects its own model for them. Use a full model id.
+  # session_model: "claude-sonnet-5-6"
+
   # OpenAI-compatible direct HTTP backend (GH-2382)
   # Use type: "openai-api" to drive Pilot with any OpenAI /v1/chat/completions provider
   # without a CLI wrapper. Supports OpenAI, Synthetic, OpenRouter, Groq, Together,

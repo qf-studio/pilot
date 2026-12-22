@@ -358,9 +358,23 @@ func (r *Runner) executeChatTurn(ctx context.Context, turn ChatTurn, onProgress 
 	return out, nil
 }
 
-// chatTurnModel mirrors resolveSelectedModel without a Task: Claude Code
+// sessionModel returns executor.session_model with spaces trimmed, empty when
+// the key has no value.
+func (r *Runner) sessionModel() string {
+	if r.config == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.config.SessionModel)
+}
+
+// chatTurnModel returns the model of a chat turn and of the Navigator
+// bootstrap: executor.session_model when it has a value, for each backend.
+// With no value it mirrors resolveSelectedModel without a Task: Claude Code
 // keeps its own model configuration, other backends use the runner default.
 func (r *Runner) chatTurnModel() string {
+	if model := r.sessionModel(); model != "" {
+		return model
+	}
 	if r.config == nil || r.config.Type == BackendTypeClaudeCode {
 		return ""
 	}

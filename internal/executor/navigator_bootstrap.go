@@ -286,6 +286,9 @@ func (r *Runner) executeNavigatorBootstrap(ctx context.Context, projectPath stri
 		}
 	}
 	if model == "" {
+		model = r.sessionModel()
+	}
+	if model == "" {
 		model = r.fallbackModelName()
 	}
 	out.Model = model

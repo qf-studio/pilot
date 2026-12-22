@@ -134,6 +134,28 @@ func TestChatTurn_ResumePassedToBackend(t *testing.T) {
 	}
 }
 
+// GH-7197: the backend gets executor.session_model on the first turn and on a
+// resumed one, and a turn whose stream names no model is recorded with it.
+func TestChatTurn_SessionModelPassedToBackend(t *testing.T) {
+	b := &chatFakeBackend{output: "ok"}
+	r := newChatRunner(b)
+	r.config = &BackendConfig{Type: BackendTypeClaudeCode, DefaultModel: "default-model", SessionModel: "session-model"}
+	dir := t.TempDir()
+
+	for i, resume := range []string{"", "sess-1"} {
+		res, err := r.ExecuteChatTurn(context.Background(), ChatTurn{ProjectPath: dir, Text: "hi", ResumeSessionID: resume}, nil)
+		if err != nil {
+			t.Fatalf("turn %d: %v", i, err)
+		}
+		if got := b.call(i).Model; got != "session-model" {
+			t.Errorf("turn %d: Model = %q, want session-model", i, got)
+		}
+		if res.Model != "session-model" {
+			t.Errorf("turn %d: result Model = %q, want session-model", i, res.Model)
+		}
+	}
+}
+
 func TestChatTurn_FirstTurnUsesChatPrompt(t *testing.T) {
 	b := &chatFakeBackend{output: "ok"}
 	_, err := newChatRunner(b).ExecuteChatTurn(context.Background(), ChatTurn{ProjectPath: t.TempDir(), Text: "where is the router?"}, nil)

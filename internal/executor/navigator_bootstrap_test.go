@@ -305,6 +305,45 @@ func TestNavigatorBootstrap_FillsContextSections(t *testing.T) {
 	}
 }
 
+// GH-7197: the backend gets executor.session_model. The fake stream names no
+// model, so the recorded name is the session model, and with no key the name
+// of fallbackModelName.
+func TestNavigatorBootstrap_SessionModel(t *testing.T) {
+	tests := []struct {
+		name         string
+		sessionModel string
+		wantPassed   string
+		wantRecorded string
+	}{
+		{name: "with the key", sessionModel: "session-model", wantPassed: "session-model", wantRecorded: "session-model"},
+		{name: "with no key", wantPassed: "", wantRecorded: "default-model"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := fixtureClone(t)
+			b := &bootstrapFakeBackend{script: fillingScript(t, dir)}
+			r := newBootstrapRunner(b, "")
+			r.config.Type = BackendTypeClaudeCode
+			r.config.DefaultModel = "default-model"
+			r.config.SessionModel = tt.sessionModel
+
+			res, err := r.ExecuteNavigatorBootstrap(context.Background(), dir)
+			if err != nil {
+				t.Fatalf("ExecuteNavigatorBootstrap: %v", err)
+			}
+			if n := b.callCount(); n != 1 {
+				t.Fatalf("bootstrap calls = %d, want 1", n)
+			}
+			if got := b.calls[0].Model; got != tt.wantPassed {
+				t.Errorf("Model passed to the backend = %q, want %q", got, tt.wantPassed)
+			}
+			if res.Model != tt.wantRecorded {
+				t.Errorf("recorded Model = %q, want %q", res.Model, tt.wantRecorded)
+			}
+		})
+	}
+}
+
 func TestNavigatorBootstrap_AutoDoesNotRunTwice(t *testing.T) {
 	dir := fixtureClone(t)
 	b := &bootstrapFakeBackend{script: fillingScript(t, dir)}

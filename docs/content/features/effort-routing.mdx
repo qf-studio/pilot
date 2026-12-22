@@ -112,3 +112,7 @@ Precedence for Claude Code backend:
 Precedence for other backends (OpenCode, etc.):
 1. `model_routing` result (when non-empty)
 2. `default_model` (fallback when router returns empty or routing is disabled)
+
+## The Model of Chat Turns and the Navigator Bootstrap
+
+Chat turns and the Navigator bootstrap are not tickets, so `model_routing` does not apply to them. Set `executor.session_model` to pin their model: it covers these two sessions only, on each backend, and wins over `default_model` for them. No ticket run, helper or review reads the key. With no value, Claude Code gets no `--model` and selects its own default (`ANTHROPIC_MODEL`, which Pilot sets from `default_model`, or the default of the host and account). Do not use `default_model` as the pin for these sessions: it also replaces the model of the helpers (the effort classifier, the complexity classifier, the subtask parser and small summary calls), and the answer of the effort classifier can change the tier of a ticket.

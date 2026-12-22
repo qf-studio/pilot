@@ -1161,6 +1161,34 @@ func TestExpandPath(t *testing.T) {
 	}
 }
 
+// GH-7197: executor.session_model fills BackendConfig.SessionModel and leaves
+// DefaultModel alone.
+func TestLoad_ExecutorSessionModel(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	content := `
+version: "1.0"
+executor:
+  type: "claude-code"
+  session_model: "session-model"
+`
+	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
+		t.Fatalf("Failed to write test config: %v", err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Executor == nil {
+		t.Fatal("Executor = nil")
+	}
+	if cfg.Executor.SessionModel != "session-model" {
+		t.Errorf("SessionModel = %q, want session-model", cfg.Executor.SessionModel)
+	}
+	if cfg.Executor.DefaultModel != "" {
+		t.Errorf("DefaultModel = %q, want empty", cfg.Executor.DefaultModel)
+	}
+}
+
 // TestLoad_DashboardMetricsScopePath is the GH-4829 config round-trip test:
 // metrics_scope_path parses when present (with ~ expansion, matching
 // default_project) and defaults to "" (fleet-wide) when absent.

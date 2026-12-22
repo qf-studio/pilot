@@ -579,6 +579,12 @@ type BackendConfig struct {
 	// When empty, existing Anthropic defaults are used.
 	DefaultModel string `yaml:"default_model,omitempty"`
 
+	// SessionModel is the model of chat turns and of the Navigator bootstrap
+	// (TASK-696). It wins over DefaultModel for these sessions. No ticket run,
+	// helper or review reads it. When empty, these sessions behave as without
+	// the key: Claude Code selects its own model, other backends use DefaultModel.
+	SessionModel string `yaml:"session_model,omitempty"`
+
 	// APIBaseURL overrides the Anthropic API base URL for all direct API calls.
 	// Used by effort classifier, intent judge, subtask parser, release summary.
 	// Example: "https://api.z.ai/api/anthropic" for Z.AI provider.
