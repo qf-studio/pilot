@@ -1447,6 +1447,9 @@ type Runner struct {
 	// so the once-per-day log/alert state is process-wide. See DailyCapGate.
 	dailyCapGate *DailyCapGate
 	dailyCapOnce sync.Once
+
+	// chatClones holds the clone updates before chat turns (TASK-697).
+	chatClones chatCloneUpdates
 }
 
 // SetRepoAllowlist injects the allowlist used by the sub-issue creation

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/qf-studio/pilot/internal/testutil"
 )
 
 // setupSyncTestRepos builds a bare "origin" repo and a "local" clone with an
@@ -230,5 +232,28 @@ func TestSyncMainBranch_MasterBranch_Works(t *testing.T) {
 	after := headSHA(t, local)
 	if before == after {
 		t.Fatalf("expected master HEAD to advance, still at %s", before[:8])
+	}
+}
+
+// TASK-697: the fetch carries the credentials, as the fetch for a ticket
+// worktree does.
+func TestSyncMainBranch_FetchCarriesCredentials(t *testing.T) {
+	local, origin := optionEmptyRepoWithRemote(t)
+	calls := 0
+	SetGitCredentialProvider(func(context.Context) (string, error) {
+		calls++
+		return testutil.FakeGitHubToken, nil
+	})
+	pushExtraCommitFromSecondClone(t, origin, "main", "remote new")
+	before := headSHA(t, local)
+
+	if err := newSyncTestRunner().syncMainBranch(context.Background(), local); err != nil {
+		t.Fatalf("syncMainBranch returned error: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("token provider calls = %d, want 1", calls)
+	}
+	if headSHA(t, local) == before {
+		t.Error("the clone did not move")
 	}
 }

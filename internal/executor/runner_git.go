@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // syncMainBranch syncs the local main branch with origin after task completion.
@@ -48,27 +50,201 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 
 	// Fetch the matching remote ref.
 	fetchCmd := gitCommandIn(ctx, repoPath, "fetch", "origin", currentBranch)
+	withGitCredentials(ctx, fetchCmd)
 	if output, err := fetchCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to fetch %s: %w: %s", remoteRef, err, output)
 	}
 
 	// GH-3018: --ff-only prevents silent commit loss when local is ahead of origin.
 	// Fails safely on: (a) local ahead, (b) divergence, (c) dirty working tree.
-	mergeCmd := gitCommandIn(ctx, repoPath, "merge", "--ff-only", remoteRef)
-	output, mergeErr := mergeCmd.CombinedOutput()
+	output, mergeErr := fastForwardClone(ctx, repoPath, remoteRef)
 	if mergeErr != nil {
 		// All failure modes are safe to skip. Raw git output lets operators
 		// distinguish local-ahead vs. divergence vs. dirty tree.
 		log.Warn("Skipped main sync — fast-forward not possible (non-fatal)",
 			slog.String("branch", currentBranch),
 			slog.String("remote_ref", remoteRef),
-			slog.String("git_output", strings.TrimSpace(string(output))),
+			slog.String("git_output", output),
 			slog.String("hint", "To sync manually: cd <repo> && git fetch && git merge --ff-only "+remoteRef),
 		)
 		return nil
 	}
 
 	log.Info("Synced main branch with origin", slog.String("branch", currentBranch))
+	return nil
+}
+
+// fastForwardClone moves the current branch of repoPath to ref with
+// `git merge --ff-only` and returns the trimmed output of git. It never loses
+// local work: git refuses the merge when the clone is diverged or a changed
+// file is in the way.
+func fastForwardClone(ctx context.Context, repoPath, ref string) (string, error) {
+	output, err := gitCommandIn(ctx, repoPath, "merge", "--ff-only", ref).CombinedOutput()
+	return strings.TrimSpace(string(output)), err
+}
+
+const (
+	// defaultChatCloneTimeout bounds the whole update of the clone before a
+	// chat turn, the wait for the update of another turn included.
+	defaultChatCloneTimeout = 15 * time.Second
+	// defaultChatCloneInterval is the minimum gap between the starts of two
+	// updates of one clone.
+	defaultChatCloneInterval = 60 * time.Second
+)
+
+// chatCloneUpdates is the in-memory state of refreshCloneForChat. The zero
+// value is ready to use; tests set the limits and the clock.
+type chatCloneUpdates struct {
+	timeout  time.Duration    // defaultChatCloneTimeout when zero
+	interval time.Duration    // defaultChatCloneInterval when zero
+	now      func() time.Time // time.Now when nil
+
+	mu     sync.Mutex
+	clones map[string]*chatCloneState
+}
+
+// chatCloneState is the state of one clone.
+type chatCloneState struct {
+	// lock holds one token while an update runs. A channel and not a mutex,
+	// so that the wait for it can end with a context.
+	lock chan struct{}
+	// lastStart is the start of the last try, failed or not; guarded by lock.
+	lastStart time.Time
+}
+
+// state returns the state of the clone at path.
+func (u *chatCloneUpdates) state(path string) *chatCloneState {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	path = filepath.Clean(path)
+	st := u.clones[path]
+	if st == nil {
+		st = &chatCloneState{lock: make(chan struct{}, 1)}
+		if u.clones == nil {
+			u.clones = map[string]*chatCloneState{}
+		}
+		u.clones[path] = st
+	}
+	return st
+}
+
+// refreshCloneForChat fetches the default branch of the project clone and
+// fast-forwards the clone to it, so that a chat turn reads the newest merged
+// code (TASK-697). It starts at most one update per clone in the interval and
+// returns within the timeout. It returns no error: a problem gives one Warn
+// line and the turn runs with the clone as it is.
+func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
+	log := r.log.With(slog.String("project", projectPath))
+	skip := func(reason string) {
+		log.Debug("Chat: clone update skipped", slog.String("reason", reason))
+	}
+	if !r.config.EffectiveUseWorktree() {
+		skip("use_worktree is false, a ticket run works in the clone itself")
+		return
+	}
+	if projectPath == "" {
+		skip("no project path")
+		return
+	}
+	// The .git entry of the path itself: a plain folder below some other
+	// repository must not move that repository.
+	if _, err := os.Stat(filepath.Join(projectPath, ".git")); err != nil {
+		skip("not a git repository")
+		return
+	}
+
+	u := &r.chatClones
+	timeout, interval, now := u.timeout, u.interval, u.now
+	if timeout == 0 {
+		timeout = defaultChatCloneTimeout
+	}
+	if interval == 0 {
+		interval = defaultChatCloneInterval
+	}
+	if now == nil {
+		now = time.Now
+	}
+
+	limitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	warn := func(err error) {
+		if ctx.Err() != nil {
+			skip("the turn was cancelled")
+			return
+		}
+		if limitCtx.Err() != nil {
+			err = fmt.Errorf("time limit of %s reached", timeout)
+		}
+		log.Warn("Chat: clone not updated, the turn runs with the clone as it is", slog.Any("reason", err))
+	}
+
+	st := u.state(projectPath)
+	select {
+	case st.lock <- struct{}{}:
+		defer func() { <-st.lock }()
+	case <-limitCtx.Done():
+		warn(limitCtx.Err())
+		return
+	}
+	start := now()
+	if !st.lastStart.IsZero() && start.Sub(st.lastStart) < interval {
+		skip("the last update started less than " + interval.String() + " ago")
+		return
+	}
+	st.lastStart = start
+
+	// In a goroutine: a child of a killed git can hold the output pipe open,
+	// and the wait for it must not outlive the time limit.
+	done := make(chan error, 1)
+	go func() { done <- updateChatClone(limitCtx, log, projectPath, timeout) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			warn(err)
+		}
+	case <-limitCtx.Done():
+		warn(limitCtx.Err())
+	}
+}
+
+// updateChatClone is one update of refreshCloneForChat. It changes nothing
+// when the clone is not on the default branch.
+func updateChatClone(ctx context.Context, log *slog.Logger, repoPath string, mergeTimeout time.Duration) error {
+	current, err := NewGitOperations(repoPath).GetCurrentBranch(ctx)
+	if err != nil {
+		return err
+	}
+	if current == "" {
+		current = "detached HEAD"
+	}
+	branch := detectOriginDefaultBranch(ctx, repoPath)
+	if branch == "" {
+		if current != "main" && current != "master" {
+			return fmt.Errorf("the default branch of origin is not known and the clone is on %q, not on main or master", current)
+		}
+		branch = current
+	}
+	if current != branch {
+		return fmt.Errorf("the clone is on %q, not on the default branch %q", current, branch)
+	}
+
+	ref, err := fetchOriginBranchForWorktree(ctx, repoPath, branch, slog.LevelDebug)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Decision: the end of the turn or of the time limit does not kill a merge
+	// that has started. A killed merge leaves index.lock and a half-written
+	// tree, and each later update of the clone fails. It has its own limit.
+	mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeTimeout)
+	defer cancel()
+	output, err := fastForwardClone(mergeCtx, repoPath, ref)
+	if err != nil {
+		return fmt.Errorf("fast-forward to %s not possible: %w: %s", ref, err, output)
+	}
+	log.Debug("Chat: clone is up to date with origin", slog.String("branch", branch), slog.String("git_output", output))
 	return nil
 }
 

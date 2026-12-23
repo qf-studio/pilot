@@ -713,8 +713,15 @@ func fetchHeadWasWritten(output string) bool {
 // branch is the repository's base branch (see WorktreeManager.resolveBaseBranch),
 // not necessarily "main"; a branch that does not exist on the remote is a hard
 // failure (step 4), never a fallback to some other branch.
-func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string) (string, error) {
+//
+// failLevel is the level of the log lines about a failed fetch, Warn when not
+// given; a caller that reports the returned error itself gives a lower one.
+func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, failLevel ...slog.Level) (string, error) {
 	baseRef := "origin/" + branch
+	level := slog.LevelWarn
+	if len(failLevel) > 0 {
+		level = failLevel[0]
+	}
 
 	runFetch := func() (output string, headWritten bool, err error) {
 		fetchCmd := gitCommandIn(ctx, repoDir, "fetch", "origin", branch)
@@ -728,7 +735,7 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string) (
 		return baseRef, nil
 	}
 
-	slog.Warn(fmt.Sprintf("Failed to fetch %s before worktree creation", baseRef),
+	slog.Log(ctx, level, fmt.Sprintf("Failed to fetch %s before worktree creation", baseRef),
 		slog.Any("error", err),
 		slog.String("output", output),
 	)
@@ -746,7 +753,7 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string) (
 		return baseRef, nil
 	}
 	if headWritten {
-		slog.Warn(fmt.Sprintf("Retried fetch of %s also failed but wrote FETCH_HEAD, using it as base", baseRef),
+		slog.Log(ctx, level, fmt.Sprintf("Retried fetch of %s also failed but wrote FETCH_HEAD, using it as base", baseRef),
 			slog.Any("error", err),
 			slog.String("output", output),
 		)
