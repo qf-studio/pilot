@@ -484,8 +484,8 @@ func TestGithubHandlerSDK_TerminalDropStripWired(t *testing.T) {
 	}
 
 	// GH-7188: the skips before the dispatch are parks, not lost claims.
-	if got := strings.Count(body, "repickBackoff.recordPark(backoffKey, repickParkWait)"); got != 3 {
-		t.Errorf("recordPark calls = %d, want 3 (live admission, needs-human, open PR)", got)
+	if got := strings.Count(body, "repickBackoff.recordGrowingPark(backoffKey)"); got != 3 {
+		t.Errorf("recordGrowingPark calls = %d, want 3 (live admission, needs-human, open PR)", got)
 	}
 	if strings.Contains(body, "repickBackoff.recordClaimLostDrop(") {
 		t.Error("a skip before the dispatch must not grow claimLostDrops")

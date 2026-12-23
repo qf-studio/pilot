@@ -497,6 +497,59 @@ func TestRepickBackoffTracker_FiveParksKeepClaimLostDrops(t *testing.T) {
 	}
 }
 
+// TestRepickBackoffTracker_GrowingPark covers GH-7200: the wait of a parked
+// issue doubles up to 16 minutes, starts again after recordSuccess and after a
+// pause of more than 30 minutes, and changes no drop count.
+func TestRepickBackoffTracker_GrowingPark(t *testing.T) {
+	const key = "proj|GH-7200"
+	tr := newRepickBackoffTracker()
+	persist := &fakeRepickBackoffPersister{}
+	tr.setPersister(persist)
+	tr.recordDrop(key)
+	tr.recordClaimLostDrop(key)
+
+	// park records one park and checks its wait, in memory and persisted.
+	park := func(step string, wantMinutes int) {
+		t.Helper()
+		want := time.Duration(wantMinutes) * time.Minute
+		before := time.Now()
+		got := tr.recordGrowingPark(key)
+		after := time.Now()
+		if got != want {
+			t.Errorf("%s: wait = %v, want %v", step, got, want)
+		}
+		next := tr.entries[key].nextAllowedAt
+		if next.Before(before.Add(want)) || next.After(after.Add(want)) {
+			t.Errorf("%s: nextAllowedAt = %v, want now + %v", step, next, want)
+		}
+		if !persist.nextAllowedAt.Equal(next) {
+			t.Errorf("%s: persisted next_allowed_at = %v, want %v", step, persist.nextAllowedAt, next)
+		}
+	}
+	// endedAgo moves the end of the last wait into the past.
+	endedAgo := func(d time.Duration) { tr.entries[key].nextAllowedAt = time.Now().Add(-d) }
+
+	for i, want := range []int{2, 4, 8, 16, 16} {
+		park(fmt.Sprintf("park %d", i+1), want)
+		endedAgo(time.Minute) // the next offer comes soon after the wait
+	}
+	if _, drops, claimLost, _ := tr.gateDetail(key); drops != 1 || claimLost != 1 {
+		t.Errorf("consecutiveDrops=%d claimLostDrops=%d after five parks, want both still 1", drops, claimLost)
+	}
+	if persist.consecutiveDrops != 1 || persist.claimLostDrops != 1 {
+		t.Errorf("persisted: consecutive_drops=%d claim_lost_drops=%d, want both still 1", persist.consecutiveDrops, persist.claimLostDrops)
+	}
+
+	endedAgo(29 * time.Minute)
+	park("a pause of 29 minutes", 16)
+	endedAgo(31 * time.Minute)
+	park("a pause of 31 minutes", 2)
+	park("the park after it", 4)
+
+	tr.recordSuccess(key)
+	park("after recordSuccess", 2)
+}
+
 // TestRepickBackoffTracker_ResetClaimLostDrops covers GH-7189: the reset after
 // a stop sets the claim-lost count to 0 in memory and in the persisted row,
 // and keeps the consecutive drop count and the wait.

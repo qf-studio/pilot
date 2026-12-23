@@ -5086,9 +5086,14 @@ type terminalCompletionChecker struct {
 // such a task this function runs tryRearmStalled itself: the poller offers an
 // issue with the trigger label and no pilot-blocked, and sweepStalledRearm
 // never sees that issue. With evidence the task goes on as not done; without
-// it, or when the probe fails, the task is skipped and waits repickParkWait.
-// That skip is a park, not a lost claim, so it does not count toward
-// terminalDropPilotStripThreshold.
+// it, or when the probe fails, the task is skipped.
+//
+// GH-7200: that skip counts as a miss of the sweep (recordStalledRearmMiss), so
+// after terminalDropPilotStripThreshold checks in a row the issue gets one
+// comment and pilot-needs-human. An issue that has that label, is closed or has
+// no trigger label waits for a person: its skip is a park of repickParkWait and
+// counts nothing. The probe reads the rows with the path of the claimed row,
+// which can differ from projectPath by a symlink; the backoff key does not.
 func (c terminalCompletionChecker) HasCompletedExecutionReason(taskID, projectPath string) (bool, string, error) {
 	key := repickBackoffKey(projectPath, taskID)
 	if gated, shouldLog := repickBackoff.gateStatus(key); gated {
@@ -5126,8 +5131,8 @@ func (c terminalCompletionChecker) HasCompletedExecutionReason(taskID, projectPa
 	}
 	if !done {
 		if c.ghClient != nil {
-			if escalated, _ := executor.ClaimedRowIsEscalatedStall(c.store, taskID, projectPath); escalated {
-				rearmed, probeErr := c.tryRearmStalled(taskID, projectPath, key)
+			if escalated, exec := executor.ClaimedRowIsEscalatedStall(c.store, taskID, projectPath); escalated {
+				rearmed, parked, probeErr := c.tryRearmStalled(taskID, exec.ProjectPath, key)
 				if probeErr != nil {
 					logging.WithComponent("dispatch").Warn("GH-7189 stalled re-arm probe failed — treating the task as still stalled",
 						slog.String("task_id", taskID), slog.Any("error", probeErr))
@@ -5135,7 +5140,11 @@ func (c terminalCompletionChecker) HasCompletedExecutionReason(taskID, projectPa
 				if rearmed {
 					return false, "", nil
 				}
-				repickBackoff.recordPark(key, repickParkWait)
+				if parked {
+					repickBackoff.recordPark(key, repickParkWait)
+				} else {
+					c.recordEscalatedStallMiss(exec, taskID, key)
+				}
 				return true, "stalled: awaiting re-arm evidence", nil
 			}
 		}

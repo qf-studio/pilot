@@ -1048,7 +1048,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 				slog.String("reason", reason),
 			)
 			if dispatcher != nil {
-				repickBackoff.recordPark(backoffKey, repickParkWait)
+				repickBackoff.recordGrowingPark(backoffKey)
 			}
 			return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: reason}, nil
 		}
@@ -1074,13 +1074,15 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 		)
 		// GH-5072: arm the backoff so a re-pick within the cooldown window is
 		// caught by the allow() check above instead of repeating this skip's
-		// cost every poll tick. recordPark (GH-7188), not recordDrop or
-		// recordClaimLostDrop: this is a deliberate park, not a failed
+		// cost every poll tick. A park (GH-7188), not recordDrop or
+		// recordClaimLostDrop: this is a deliberate skip, not a failed
 		// dispatch attempt and not a lost claim, so it sets the wait and
 		// counts toward neither dispatcherRepickHardCap nor
-		// terminalDropPilotStripThreshold.
+		// terminalDropPilotStripThreshold. The wait grows (GH-7200), because
+		// the pre-flight judge ran before this handler: each offer of a
+		// parked issue costs a model call.
 		if dispatcher != nil {
-			repickBackoff.recordPark(backoffKey, repickParkWait)
+			repickBackoff.recordGrowingPark(backoffKey)
 		}
 		return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: skipReasonNeedsHuman}, nil
 	}
@@ -1112,7 +1114,7 @@ func handleGithubIssueEventSDK(ctx context.Context, cfg *config.Config, ev sdkco
 			// Same backoff arming as the needs-human park (GH-5072): the
 			// SDK bridge drops Skipped, so the poller re-picks every tick.
 			if dispatcher != nil {
-				repickBackoff.recordPark(backoffKey, repickParkWait)
+				repickBackoff.recordGrowingPark(backoffKey)
 			}
 			return &sdkcore.IssueResult{Success: false, Skipped: true, SkipReason: skipReasonOpenPR}, nil
 		}

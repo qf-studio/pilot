@@ -25,11 +25,18 @@ const (
 	// repickBackoffMaxShift caps backoff growth at base * 2^5 = base * 32.
 	repickBackoffMaxShift = 5
 	// repickParkWait is the wait recordPark sets for a deliberate skip
-	// (GH-7189). It is short, because the state behind such a skip (a label, an
-	// open pull request, no re-arm evidence yet) can end at any time, and it is
-	// longer than a poll tick, so a parked issue does not cost API calls on
-	// each one.
-	repickParkWait             = 2 * time.Minute
+	// (GH-7189), and the first wait of recordGrowingPark. It is short, because
+	// the state behind such a skip (a label, an open pull request) can end at
+	// any time, and it is longer than a poll tick, so a parked issue does not
+	// cost API calls on each one.
+	repickParkWait = 2 * time.Minute
+	// repickParkMaxShift caps the wait of recordGrowingPark at
+	// repickParkWait * 2^3 = 16 minutes (GH-7200).
+	repickParkMaxShift = 3
+	// repickParkResetAfter is the pause after the last wait of a key that
+	// starts the wait of recordGrowingPark again at repickParkWait (GH-7200):
+	// nothing offered the issue in that time, so the next park is a new one.
+	repickParkResetAfter       = 30 * time.Minute
 	repickBackoffWarnThreshold = 5 // consecutive drops before escalating to WARN
 
 	// repickLoopBreakerThreshold is the consecutive-drop count (GH-4469) at
@@ -58,6 +65,10 @@ type repickBackoffEntry struct {
 	// 2) — set by gateStatus, cleared once nextAllowedAt passes so the next
 	// window logs exactly once again.
 	gateLogged bool
+	// parks counts the skips that recordGrowingPark recorded in a row
+	// (GH-7200). It is no drop count and is not persisted: after a daemon start
+	// the wait begins again at repickParkWait.
+	parks int
 }
 
 // repickBackoffPersister durably mirrors the tracker's in-memory entries
@@ -99,10 +110,12 @@ func newRepickBackoffTracker() *repickBackoffTracker {
 }
 
 // setPersister wires (or rewires) the durable backing store. Safe to call
-// repeatedly — handleIssueGeneric calls it on every invocation with the
-// current deps.Dispatcher, which is idempotent for the common case (the same
-// dispatcher instance for the process lifetime) and correctly picks up a new
-// dispatcher in tests that construct a fresh one per test.
+// repeatedly — newPollerExecutionChecker calls it with the store before a
+// GitHub poller starts (GH-7200), and handleIssueGeneric calls it on every
+// invocation with the current deps.Dispatcher (the same table), which is
+// idempotent for the common case (the same dispatcher instance for the process
+// lifetime) and correctly picks up a new dispatcher in tests that construct a
+// fresh one per test.
 func (t *repickBackoffTracker) setPersister(p repickBackoffPersister) {
 	t.mu.Lock()
 	t.persist = p
@@ -276,14 +289,48 @@ func (t *repickBackoffTracker) recordClaimLostDrop(key string) int {
 func (t *repickBackoffTracker) recordPark(key string, wait time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	e, ok := t.entries[key]
-	if !ok {
-		e = t.hydrateLocked(key)
-		if e == nil {
-			e = &repickBackoffEntry{}
-			t.entries[key] = e
-		}
+	t.parkLocked(key, t.entryLocked(key), wait)
+}
+
+// recordGrowingPark is recordPark with a wait that grows (GH-7200):
+// repickParkWait for the first park of key, twice the last wait for each next
+// one, 16 minutes at most. It is for a skip in the handler, after the pre-flight
+// judge ran: with a flat wait a parked issue cost a model call every two
+// minutes for as long as it stayed parked. It returns the wait.
+//
+// The wait starts again at repickParkWait after recordSuccess, and when the last
+// wait of key ended more than repickParkResetAfter ago. A wait that openWait
+// ended has no end time and counts as one that ended long ago.
+func (t *repickBackoffTracker) recordGrowingPark(key string) time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.entryLocked(key)
+	if time.Since(e.nextAllowedAt) > repickParkResetAfter {
+		e.parks = 0
 	}
+	wait := repickParkWait << min(e.parks, repickParkMaxShift)
+	e.parks++
+	t.parkLocked(key, e, wait)
+	return wait
+}
+
+// entryLocked returns the entry of key: the one in memory, else the persisted
+// one, else a new one. Must be called with t.mu held.
+func (t *repickBackoffTracker) entryLocked(key string) *repickBackoffEntry {
+	if e, ok := t.entries[key]; ok {
+		return e
+	}
+	if e := t.hydrateLocked(key); e != nil {
+		return e
+	}
+	e := &repickBackoffEntry{}
+	t.entries[key] = e
+	return e
+}
+
+// parkLocked sets the next try of e, the entry of key, to now plus wait and
+// persists it with the counts unchanged. Must be called with t.mu held.
+func (t *repickBackoffTracker) parkLocked(key string, e *repickBackoffEntry, wait time.Duration) {
 	e.nextAllowedAt = time.Now().Add(wait)
 	if t.persist != nil {
 		if err := t.persist.SetClaimLostBackoff(key, e.claimLostDrops, e.nextAllowedAt); err != nil {

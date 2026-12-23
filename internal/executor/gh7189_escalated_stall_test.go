@@ -32,13 +32,16 @@ func TestClaimedRowIsEscalatedStall(t *testing.T) {
 			if tt.want {
 				wantReason = tt.reason
 			}
-			got, reason := ClaimedRowIsEscalatedStall(store, task.ID, task.ProjectPath)
-			if got != tt.want || reason != wantReason {
-				t.Errorf("ClaimedRowIsEscalatedStall = %v, %q, want %v, %q", got, reason, tt.want, wantReason)
+			got, exec := ClaimedRowIsEscalatedStall(store, task.ID, task.ProjectPath)
+			if got != tt.want || (exec != nil) != tt.want {
+				t.Fatalf("ClaimedRowIsEscalatedStall = %v, row %v, want %v and a row only with true", got, exec, tt.want)
+			}
+			if exec != nil && (exec.Error != wantReason || exec.ProjectPath != task.ProjectPath) {
+				t.Errorf("claimed row: Error=%q ProjectPath=%q, want %q and %q", exec.Error, exec.ProjectPath, wantReason, task.ProjectPath)
 			}
 			dispatcher := NewDispatcher(store, NewRunner(), nil)
-			if d, r := dispatcher.priorClaimWasEscalatedForOperatorAttention(task.ID, task.ProjectPath); d != got || r != reason {
-				t.Errorf("priorClaimWasEscalatedForOperatorAttention = %v, %q, want %v, %q", d, r, got, reason)
+			if d, r := dispatcher.priorClaimWasEscalatedForOperatorAttention(task.ID, task.ProjectPath); d != tt.want || r != wantReason {
+				t.Errorf("priorClaimWasEscalatedForOperatorAttention = %v, %q, want %v, %q", d, r, tt.want, wantReason)
 			}
 		})
 	}
@@ -46,8 +49,8 @@ func TestClaimedRowIsEscalatedStall(t *testing.T) {
 	t.Run("no claim", func(t *testing.T) {
 		store, cleanup := setupTestStore(t)
 		defer cleanup()
-		if got, reason := ClaimedRowIsEscalatedStall(store, "GH-7189", "/project-gh-7189"); got || reason != "" {
-			t.Errorf("ClaimedRowIsEscalatedStall with no claim = %v, %q, want false and no reason", got, reason)
+		if got, exec := ClaimedRowIsEscalatedStall(store, "GH-7189", "/project-gh-7189"); got || exec != nil {
+			t.Errorf("ClaimedRowIsEscalatedStall with no claim = %v, row %v, want false and no row", got, exec)
 		}
 	})
 }

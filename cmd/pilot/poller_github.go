@@ -750,6 +750,17 @@ func resolveRepoMetrics(deps *PollerDeps, repoFullName string) *autopilot.Metric
 	return nil
 }
 
+// newPollerExecutionChecker returns checker for a poller and wires the shared
+// repick tracker to its store (GH-7200). The poller and the stalled sweep start
+// after this call and can clear a repick row before the first issue is handled;
+// handleIssueGeneric, which wires the dispatcher, runs only then. Without the
+// store, recordSuccess of a re-arm cleared the memory and left the stored
+// counts, and the restarted task went back to the hard cap.
+func newPollerExecutionChecker(checker terminalCompletionChecker) terminalCompletionChecker {
+	repickBackoff.setPersister(storeRepickBackoffPersister{store: checker.store})
+	return checker
+}
+
 // startGithubSDKPollerForRepo constructs and starts one SDK poller for target.
 // The shared client is already resolved and verified by the caller. Returns
 // false (and logs) without starting when the repo cannot be driven safely
@@ -944,14 +955,14 @@ func startGithubSDKPollerForRepo(ctx context.Context, deps *PollerDeps, log *slo
 		// GH-5139: ghClient/repoOwner/repoName/triggerLabel let
 		// terminalCompletionChecker probe GitHub for a genuine post-cancel
 		// relabel/reopen and re-arm the task-id — see its doc comment.
-		execChecker = terminalCompletionChecker{
+		execChecker = newPollerExecutionChecker(terminalCompletionChecker{
 			store:        deps.Store,
 			ghClient:     newGitHubClient(deps.Cfg),
 			repoOwner:    repoOwner,
 			repoName:     repoName,
 			triggerLabel: pilotLabel,
 			capGate:      deps.Runner.DailyCapGate(), // GH-5808: nil-safe, nil = no cap
-		}
+		})
 		pollerDeps.ExecutionChecker = execChecker
 		// GH-7061: the retry route applies its label gesture with the same
 		// client, repo and trigger label that these probes read.
