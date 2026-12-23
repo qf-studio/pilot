@@ -252,6 +252,11 @@ func TestChatClone_LocalStateIsKept(t *testing.T) {
 		{"changed tracked file", func(t *testing.T, f *chatCloneFixture) {
 			writeChatCloneFile(t, f.clone, "base.txt", "local")
 		}, "base.txt", "fast-forward to origin/main not possible"},
+		{"ignored file that the remote starts to track", func(t *testing.T, f *chatCloneFixture) {
+			writeChatCloneFile(t, filepath.Join(f.clone, ".git", "info"), "exclude", "/notes.txt\n")
+			writeChatCloneFile(t, f.clone, "notes.txt", "local")
+			f.push(t, "notes.txt", "from the remote")
+		}, "notes.txt", "fast-forward to origin/main not possible"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -418,6 +423,42 @@ func TestChatClone_BlockedUpdateEndsAtItsTimeLimit(t *testing.T) {
 		t.Errorf("the backend saw new.txt = %q, want the old files", f.seen[0])
 	}
 	f.wantOneWarn(t, "time limit of 1s reached")
+
+	// The update is over: the next turn does not wait for what is left of it.
+	started = time.Now()
+	f.turn(t)
+	if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
+		t.Errorf("the next turn took %v, want no wait", elapsed)
+	}
+}
+
+// A merge that outlives the time limit keeps the lock: the next turn waits
+// for its end. The post-merge hook holds the merge and marks its end.
+// mutation pin: release the lock when refreshCloneForChat returns -> this test fails
+func TestChatClone_NextTurnWaitsForRunningMerge(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a shell script")
+	}
+	f := newChatCloneFixture(t, "main")
+	f.push(t, "new.txt", "one")
+	marker := filepath.Join(t.TempDir(), "merged")
+	hooks := t.TempDir()
+	hook := fmt.Sprintf("#!/bin/sh\nsleep 3\necho done > '%s'\n", marker)
+	if err := os.WriteFile(filepath.Join(hooks, "post-merge"), []byte(hook), 0o755); err != nil { //nolint:gosec // hook must be executable
+		t.Fatal(err)
+	}
+	chatCloneGit(t, f.clone, "config", "core.hooksPath", hooks)
+	f.runner.chatClones.timeout = 2 * time.Second
+
+	f.turn(t)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the merge ended before the time limit: the test shows nothing")
+	}
+	f.turn(t)
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the second turn did not wait for the merge: %v", err)
+	}
+	f.wantOneWarn(t, "time limit of 2s reached")
 }
 
 // A cancelled turn ends as before and its update is no problem to report.

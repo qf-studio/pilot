@@ -75,11 +75,13 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 }
 
 // fastForwardClone moves the current branch of repoPath to ref with
-// `git merge --ff-only` and returns the trimmed output of git. It never loses
-// local work: git refuses the merge when the clone is diverged or a changed
-// file is in the way.
-func fastForwardClone(ctx context.Context, repoPath, ref string) (string, error) {
-	output, err := gitCommandIn(ctx, repoPath, "merge", "--ff-only", ref).CombinedOutput()
+// `git merge --ff-only` and returns the trimmed output of git. Git refuses the
+// merge when the clone is diverged or a changed or untracked file is in the
+// way. A file that git ignores is overwritten, unless options holds
+// --no-overwrite-ignore.
+func fastForwardClone(ctx context.Context, repoPath, ref string, options ...string) (string, error) {
+	args := append([]string{"merge", "--ff-only"}, options...)
+	output, err := gitCommandIn(ctx, repoPath, append(args, ref)...).CombinedOutput()
 	return strings.TrimSpace(string(output)), err
 }
 
@@ -181,22 +183,25 @@ func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
 	st := u.state(projectPath)
 	select {
 	case st.lock <- struct{}{}:
-		defer func() { <-st.lock }()
 	case <-limitCtx.Done():
 		warn(limitCtx.Err())
 		return
 	}
 	start := now()
 	if !st.lastStart.IsZero() && start.Sub(st.lastStart) < interval {
+		<-st.lock
 		skip("the last update started less than " + interval.String() + " ago")
 		return
 	}
 	st.lastStart = start
 
-	// In a goroutine: a child of a killed git can hold the output pipe open,
-	// and the wait for it must not outlive the time limit.
+	// The goroutine and not this function releases the lock: a merge that has
+	// started can outlive the time limit, and the next turn waits for it.
 	done := make(chan error, 1)
-	go func() { done <- updateChatClone(limitCtx, log, projectPath, timeout) }()
+	go func() {
+		defer func() { <-st.lock }()
+		done <- updateChatClone(limitCtx, log, projectPath, timeout)
+	}()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -228,9 +233,22 @@ func updateChatClone(ctx context.Context, log *slog.Logger, repoPath string, mer
 		return fmt.Errorf("the clone is on %q, not on the default branch %q", current, branch)
 	}
 
-	ref, err := fetchOriginBranchForWorktree(ctx, repoPath, branch, slog.LevelDebug)
-	if err != nil {
-		return err
+	// In a goroutine: a child of a killed fetch can hold the output pipe open,
+	// and the wait for it must not hold the lock of the clone.
+	var ref string
+	fetched := make(chan error, 1)
+	go func() {
+		fetchedRef, err := fetchOriginBranchForWorktree(ctx, repoPath, branch, slog.LevelDebug)
+		ref = fetchedRef
+		fetched <- err
+	}()
+	select {
+	case err := <-fetched:
+		if err != nil {
+			return err
+		}
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -240,7 +258,7 @@ func updateChatClone(ctx context.Context, log *slog.Logger, repoPath string, mer
 	// tree, and each later update of the clone fails. It has its own limit.
 	mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeTimeout)
 	defer cancel()
-	output, err := fastForwardClone(mergeCtx, repoPath, ref)
+	output, err := fastForwardClone(mergeCtx, repoPath, ref, "--no-overwrite-ignore")
 	if err != nil {
 		return fmt.Errorf("fast-forward to %s not possible: %w: %s", ref, err, output)
 	}
