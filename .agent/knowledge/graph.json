@@ -4218,6 +4218,21 @@
           "https://github.com/qf-studio/pilot/issues/7196",
           "https://github.com/qf-studio/pilot/issues/7197"
         ]
+      },
+      "TASK-697": {
+        "path": ".agent/tasks/TASK-697-chat-answers-from-the-newest-main.md",
+        "title": "A chat turn answers from the newest main \u2014 the engine fetches and fast-forwards the project clone before the turn",
+        "status": "dispatched",
+        "concepts": [
+          "testing",
+          "context",
+          "knowledge",
+          "deployment",
+          "theory of mind"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7210"
+        ]
       }
     },
     "memories": {
@@ -16709,6 +16724,26 @@
       "from": "mem-370",
       "to": "TASK-696",
       "type": "learned-from"
+    },
+    {
+      "from": "TASK-697",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-697",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-697",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-697",
+      "to": "deployment",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17418,7 +17453,8 @@
       "TASK-693",
       "TASK-694",
       "TASK-695",
-      "TASK-696"
+      "TASK-696",
+      "TASK-697"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17785,7 +17821,8 @@
       "TASK-693",
       "TASK-694",
       "TASK-695",
-      "TASK-696"
+      "TASK-696",
+      "TASK-697"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18361,7 +18398,8 @@
       "TASK-693",
       "TASK-694",
       "TASK-695",
-      "TASK-696"
+      "TASK-696",
+      "TASK-697"
     ],
     "labels": [
       "mem-100",
@@ -19017,7 +19055,8 @@
       "TASK-693",
       "TASK-694",
       "TASK-695",
-      "TASK-696"
+      "TASK-696",
+      "TASK-697"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19314,7 +19353,8 @@
       "TASK-690",
       "TASK-693",
       "TASK-694",
-      "TASK-696"
+      "TASK-696",
+      "TASK-697"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19844,10 +19884,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-22T19:12:26.112602+00:00",
+  "last_updated": "2026-12-23T16:18:45.494920+00:00",
   "stats": {
-    "total_nodes": 926,
-    "total_edges": 1136,
+    "total_nodes": 927,
+    "total_edges": 1140,
     "memory_count": 507
   },
   "metadata": {
