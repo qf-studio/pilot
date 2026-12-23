@@ -4204,9 +4204,9 @@
         ]
       },
       "TASK-696": {
-        "path": ".agent/tasks/TASK-696-session-model-key-and-working-haiku-name.md",
+        "path": ".agent/tasks/archive/TASK-696-session-model-key-and-working-haiku-name.md",
         "title": "The model of chat and bootstrap is a config key, and the default model of trivial tickets works",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "theory of mind",
           "knowledge",

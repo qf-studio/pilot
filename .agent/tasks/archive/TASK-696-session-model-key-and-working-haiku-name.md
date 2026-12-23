@@ -1,6 +1,6 @@
 # TASK-696: The model of chat and bootstrap is a config key, and the default model of trivial tickets works
 
-**Status**: ✅ **12-23 07:18Z: both tickets are merged (#7196 by PR 7202, #7197 by [PR 7203](https://github.com/qf-studio/pilot/pull/7203)) and released in v2.347.0; the founder box runs it. Open: the console session sets `executor.session_model` on the canary and reads the model of a chat turn. KNOWN LIMIT (no ticket): the backend `opencode` ignores the key, and the docs say "each backend".** Before: 🚧 **12-22 19:48Z: #7196 is merged ([PR 7202](https://github.com/qf-studio/pilot/pull/7202), 19:29Z). #7197 has [PR 7203](https://github.com/qf-studio/pilot/pull/7203): session review with no fault for the backend `claude-code`, set to merge on green checks. KNOWN LIMIT (no ticket): the backend `opencode` ignores `executor.session_model` (it reads only `executor.opencode.model`), and with the key set there a bootstrap or a chat turn whose answer names no model is recorded and priced under the wrong name; the docs say "each backend". The release is `v2.347.0`, after #7200 of TASK-695.** Before: 🚀 **TWO TICKETS DISPATCHED 12-22 18:23Z (each `pilot` + `no-decompose`): [pilot#7196](https://github.com/qf-studio/pilot/issues/7196) the default model of trivial tickets is a full id; [pilot#7197](https://github.com/qf-studio/pilot/issues/7197) the key `executor.session_model` for the chat and the bootstrap (blocked by #7196). The pull request of #7197 is held as a draft for a session review.** Before: 🚧 **12-22 18:23Z: planned with the founder's word of 12-22 ("ok" to both recommendations). Two tickets are ready for dispatch.**
+**Status**: ✅ **COMPLETE 12-23 15:40Z, archived: released in v2.347.0, and the proof on the canary passes (report of the console session, not checked here): `executor.session_model: claude-opus-5-6` is applied since 12-23 10:46Z, and the usage row of one real chat turn (completed 14:13:23Z) names `claude-opus-5-6`; before the key the chat rows named `claude-opus-5`. Not proved on a hosted box: the bootstrap with the key (no new project there; the engine test on the founder box used the environment variable, not the key). KNOWN LIMIT (no ticket): the backend `opencode` ignores the key, and the docs say "each backend".** Before: ✅ **12-23 07:18Z: both tickets are merged (#7196 by PR 7202, #7197 by [PR 7203](https://github.com/qf-studio/pilot/pull/7203)) and released in v2.347.0; the founder box runs it. Open: the console session sets `executor.session_model` on the canary and reads the model of a chat turn. KNOWN LIMIT (no ticket): the backend `opencode` ignores the key, and the docs say "each backend".** Before: 🚧 **12-22 19:48Z: #7196 is merged ([PR 7202](https://github.com/qf-studio/pilot/pull/7202), 19:29Z). #7197 has [PR 7203](https://github.com/qf-studio/pilot/pull/7203): session review with no fault for the backend `claude-code`, set to merge on green checks. KNOWN LIMIT (no ticket): the backend `opencode` ignores `executor.session_model` (it reads only `executor.opencode.model`), and with the key set there a bootstrap or a chat turn whose answer names no model is recorded and priced under the wrong name; the docs say "each backend". The release is `v2.347.0`, after #7200 of TASK-695.** Before: 🚀 **TWO TICKETS DISPATCHED 12-22 18:23Z (each `pilot` + `no-decompose`): [pilot#7196](https://github.com/qf-studio/pilot/issues/7196) the default model of trivial tickets is a full id; [pilot#7197](https://github.com/qf-studio/pilot/issues/7197) the key `executor.session_model` for the chat and the bootstrap (blocked by #7196). The pull request of #7197 is held as a draft for a session review.** Before: 🚧 **12-22 18:23Z: planned with the founder's word of 12-22 ("ok" to both recommendations). Two tickets are ready for dispatch.**
 **Created**: 2026-12-22
 **Assignee**: Pilot
 
@@ -42,7 +42,7 @@ A trivial ticket runs with the engine default. An operator or the hosted console
 - [x] 2. A config key sets the model of the chat and of the bootstrap. (#7197, needs 1)
 
 ### Phase 2: The proof
-- [ ] 3. After a release: send the release number and the key name to the console session; it sets the key on the canary and reads the model of a chat turn. (operator, needs 2)
+- [x] 3. After a release: send the release number and the key name to the console session; it sets the key on the canary and reads the model of a chat turn. (operator, needs 2)
 
 ---
 
@@ -76,7 +76,7 @@ go test -race -count=1 ./internal/executor/ -run 'ModelRouting|ChatTurn|Navigato
 ## Done
 
 - [x] Both tickets are merged and released.
-- [ ] The console session read the set model in a usage row of a chat turn on the canary.
+- [x] The console session read the set model in a usage row of a chat turn on the canary.
 
 ---
 
