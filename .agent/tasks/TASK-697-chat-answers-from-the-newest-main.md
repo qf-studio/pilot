@@ -1,6 +1,6 @@
 # TASK-697: A chat turn answers from the newest main — the engine fetches and fast-forwards the project clone before the turn
 
-**Status**: 🚧 **12-24 09:06Z: #7210 is merged ([PR 7212](https://github.com/qf-studio/pilot/pull/7212)); the session review found seven faults of the update (the merge is killed at 15 seconds, hooks run, a shared FETCH_HEAD, the configured base branch is ignored, a held lock, a slow fetch never ends, the GitHub token goes to each host). Founder decision (12-24, option A): one repair ticket, dispatched as [pilot#7213](https://github.com/qf-studio/pilot/issues/7213) (`pilot` + `no-decompose`, draft hold). It must merge BEFORE the scheduled release of this repository (each day 16:00 Berlin = 15:00Z). KNOWN LIMITS (no ticket): the files can change while a second chat reads them; the update stops when a team commits its own `.agent` folder over the copies of Pilot.** Before: 🚀 **DISPATCHED 12-23 16:18Z → [pilot#7210](https://github.com/qf-studio/pilot/issues/7210) (`pilot` + `no-decompose`): the project clone is fetched and fast-forwarded before a chat turn. The pull request is held as a draft for a session review.** Before: 🚧 **12-23: planned with the founder's word of 12-23 ("yes"). One ticket is ready for dispatch.**
+**Status**: 🚧 **12-24 10:07Z: #7213 is merged ([PR 7215](https://github.com/qf-studio/pilot/pull/7215), 10:06Z), before the scheduled release of 15:00Z. The session review confirmed the repair (seven mutations, each one fails a test) and found three rarer cases: a merge that is stopped at its 5 minutes leaves half-written files, a restart can cut a merge that outlives its turn, and git can ask for a login on the daemon terminal. Founder decision (12-24, option A): merge, and one more ticket, dispatched as [pilot#7216](https://github.com/qf-studio/pilot/issues/7216) (`pilot` + `no-decompose`, draft hold); the release does not wait for it. KNOWN LIMITS (no ticket): two projects that share one repository can get the wrong base branch; a git alias as the origin URL gets no token; a host with "github" in its name gets the token.** Before: 🚧 **12-24 09:06Z: #7210 is merged ([PR 7212](https://github.com/qf-studio/pilot/pull/7212)); the session review found seven faults of the update (the merge is killed at 15 seconds, hooks run, a shared FETCH_HEAD, the configured base branch is ignored, a held lock, a slow fetch never ends, the GitHub token goes to each host). Founder decision (12-24, option A): one repair ticket, dispatched as [pilot#7213](https://github.com/qf-studio/pilot/issues/7213) (`pilot` + `no-decompose`, draft hold). It must merge BEFORE the scheduled release of this repository (each day 16:00 Berlin = 15:00Z). KNOWN LIMITS (no ticket): the files can change while a second chat reads them; the update stops when a team commits its own `.agent` folder over the copies of Pilot.** Before: 🚀 **DISPATCHED 12-23 16:18Z → [pilot#7210](https://github.com/qf-studio/pilot/issues/7210) (`pilot` + `no-decompose`): the project clone is fetched and fast-forwarded before a chat turn. The pull request is held as a draft for a session review.** Before: 🚧 **12-23: planned with the founder's word of 12-23 ("yes"). One ticket is ready for dispatch.**
 **Created**: 2026-12-23
 **Assignee**: Pilot
 
@@ -42,7 +42,9 @@ A chat turn on a box with worktree isolation reads the newest state of the defau
 ### Phase 1: The repair
 - [x] 1. The engine updates the project clone before a chat turn, and the present sync fetches with credentials. (#7210)
 
-- [ ] 3. The update is safe: no hooks, no wrong commit, no broken copy, the right branch, and no token for a different host. (#7213, needs 1)
+- [x] 3. The update is safe: no hooks, no wrong commit, no broken copy, the right branch, and no token for a different host. (#7213, needs 1)
+
+- [ ] 4. A slow merge is never stopped halfway, a restart waits for it, and no login prompt opens on the daemon terminal. (#7216, needs 3)
 
 ### Phase 2: The proof
 - [ ] 2. After a release: the console session asks the canary chat about code that merged after the last ticket run of that box. (operator, needs 1, 3)
@@ -215,15 +217,72 @@ The host rule of `withGitCredentials` for pushes and ticket fetches. The files o
 
 ---
 
+### LEG C3 — repo: qf-studio/pilot — title: fix(chat): a slow merge of the project clone is never stopped halfway — no kill at the limit, a restart waits for it, and no login prompt on the daemon terminal
+
+probe: present qf-studio/pilot func[[:space:]]fastForwardClone\(
+probe: present qf-studio/pilot chatCloneMergeTimeout[[:space:]]*=
+probe: present qf-studio/pilot gitNoPromptEnv[[:space:]]*=
+probe: present qf-studio/pilot func[[:space:]]beginRunInFlight\(
+probe: absent  qf-studio/pilot chatCloneMergeWarnAfte[r][[:space:]]*=
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-697. Since the pull request for issue 7213, `fastForwardClone` in `internal/executor/runner_git.go` runs `git merge --ff-only` in the project clone with an own limit of 5 minutes, for a chat turn (`refreshCloneForChat`) and for `syncMainBranch`. The review found three faults:
+
+A. At the limit git gets SIGTERM. It removes index.lock, but the files that it already wrote stay, and HEAD stays at the old commit. Reproduced with git: `git status` then shows changed, deleted and untracked files, and each later fast-forward fails with "Your local changes to the following files would be overwritten by merge". The clone stays broken until a person cleans it.
+B. The merge can go on after its chat turn has ended, but only the turn is counted by `beginRunInFlight` (`internal/executor/runs_in_flight.go`). The self-upgrade waits for that counter, so it can restart the daemon during the merge, with the same result as A.
+C. The fetch of the chat update and the fetch of `syncMainBranch` set GIT_TERMINAL_PROMPT=0 only for an origin that is no GitHub host. For a GitHub host `withGitCredentials` sets it only when it has a token. With no token provider, or when the token could not be made, git can ask for a login on the terminal of the daemon, for up to 5 minutes, with the lock of the clone held.
+
+## Scope
+
+1. (A) No code stops a merge that has started: no context, no limit and no signal ends the git process. Remove the SIGTERM and the time limit from `fastForwardClone`. Do not add a clean-up of the files: no reset, checkout, clean or restore in the clone, because it can hold the work of a person.
+2. (A) Replace chatCloneMergeTimeout with a constant chatCloneMergeWarnAfter of 5 minutes, a value that a test can set. When a merge still runs after it, write one Warn line with the path of the clone that says that the merge still runs. The merge goes on.
+3. (A) For the chat update: the lock of the clone is held until the git process has ended, as today. While a merge runs longer than chatCloneMergeWarnAfter, a new chat turn does not wait the 15 seconds for the lock: it writes the Warn line that an earlier update still runs and goes on at once with the clone as it is.
+4. (A) For `syncMainBranch`: it waits for the merge at most chatCloneMergeWarnAfter and then returns nil after its Warn line, so that a ticket run never hangs on it. The merge goes on in the background. The cancelled context of the run ends the wait in the same way, and not the merge.
+5. (A) Keep the WaitDelay of 10 seconds for a child that holds the output pipe after git itself has ended (exec.ErrWaitDelay counts as a good end, as today). WaitDelay also starts when the process has ended, so it needs no context. When git itself waits for a child, the merge runs on; items 2 to 4 cover it.
+6. (B) `fastForwardClone` counts the merge: it calls `beginRunInFlight` before git starts, and ends it when the git process has ended, for both callers. The fetch is not counted: a stopped fetch leaves the files of the clone as they are. Update the comments of the counter in `internal/executor/runs_in_flight.go` and in `cmd/pilot/upgrade.go` that list what counts. The max wait time of the upgrade stays as it is.
+7. (C) The chat fetch and the fetch of `syncMainBranch` always have GIT_TERMINAL_PROMPT=0 in their environment: for each host, with a token, without a provider, and after a failed token. Use `appendGitEnv` after `withGitCredentials`. Do not change `withGitCredentials`, and do not change the fetch for a ticket worktree.
+8. Update the comments that describe the limit of the merge and the SIGTERM.
+
+## Tests
+
+Use the fixtures of `internal/executor/chat_clone_test.go`, with no GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE in the environment of each git command. Each test waits for the end of its background merge before its folders are removed.
+
+- A: a smudge filter holds the merge longer than chatCloneMergeWarnAfter (set short): one Warn line says that the merge still runs, the merge ends well, the clone is at the new commit, `git status` is empty, and there is no index.lock.
+- A: during that merge a second chat turn returns at once, much earlier than the limit of its wait, with the Warn line that an earlier update still runs.
+- A: `syncMainBranch` with the same filter returns after chatCloneMergeWarnAfter with nil, and the merge ends well later. The same test with a cancelled context: it returns at once, and the merge ends well later.
+- B: `RunsInFlight` is one higher than before while the merge runs after its chat turn has returned, and it is back at the old value after the merge. The same for `syncMainBranch`.
+- C: the environment of the two fetches holds GIT_TERMINAL_PROMPT=0 for a GitHub host with no provider, for a GitHub host with a provider that fails, and for a different host. A wrapper of the upload-pack program can write its environment to a file.
+- The case "git waits for the child" of TestChatClone_ChildOfTheMergeKeepsNoLock asserts the old limit: change it to the new rule. The other tests of issue 7213 pass with no change of what they assert.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'ChatTurn|ChatClone|SyncMain|GitCredentials|RunsInFlight'` passes; paste the output into the PR body.
+- [ ] Stop the merge with SIGTERM at chatCloneMergeWarnAfter -> the test with the slow merge fails
+- [ ] Let a chat turn wait its full time during an overdue merge -> the test with the second chat turn fails
+- [ ] Remove beginRunInFlight from fastForwardClone -> the test of the counter fails
+- [ ] Remove GIT_TERMINAL_PROMPT=0 for a GitHub host with no provider -> the test of the environment fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Two projects of the config that share one repository. A git alias (insteadOf) as the origin URL. The rule of `isGitHubHost`. A login prompt of ssh. A restart of the daemon by a person or by the operating system during a merge. The repair of a clone that is already broken.
+
+---
+
 ## Refs
 
 - The report of the console session of 12-23 (the canary chat turn).
 
 ---
 
-**Last Updated**: 2026-12-23
+**Last Updated**: 2026-12-24
 
 ## Refs
 
 - C1 → https://github.com/qf-studio/pilot/issues/7210
 - C2 → https://github.com/qf-studio/pilot/issues/7213
+- C3 → https://github.com/qf-studio/pilot/issues/7216
