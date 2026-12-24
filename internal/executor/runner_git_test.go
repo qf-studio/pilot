@@ -2,11 +2,13 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -252,6 +254,52 @@ func TestSyncMainBranch_FetchCarriesCredentials(t *testing.T) {
 			}
 			if headSHA(t, local) == before {
 				t.Error("the clone did not move")
+			}
+		})
+	}
+}
+
+// The hooks of the clone run for a fetch with no token, as they did before the
+// chat update came, and never for one with the token.
+// mutation pin: secretpatterns.HooksOffArgs on each fetch of syncMainBranch -> this test fails
+func TestSyncMainBranch_FetchHooks(t *testing.T) {
+	for name, tt := range map[string]struct {
+		provider bool
+		url      string
+		wantHook bool
+	}{
+		"no token provider":         {false, originHostCases["GitHub host"].url, true},
+		"token, GitHub host":        {true, originHostCases["GitHub host"].url, false},
+		"no token for a local path": {true, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local, origin := optionEmptyRepoWithRemote(t)
+			if !tt.provider {
+				SetGitCredentialProvider(nil)
+			}
+			setOriginHost(t, local, origin, tt.url)
+			pushExtraCommitFromSecondClone(t, origin, "main", "remote new")
+			before := headSHA(t, local)
+			// The hook gets the refs on stdin; the merge moves no ref of origin.
+			hooks, refs := t.TempDir(), filepath.Join(t.TempDir(), "refs")
+			body := fmt.Sprintf("#!/bin/sh\ncat >> '%s'\n", refs)
+			if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte(body), 0o755); err != nil { //nolint:gosec // hook must be executable
+				t.Fatal(err)
+			}
+			runGit(t, local, "config", "core.hooksPath", hooks)
+
+			if err := newSyncTestRunner().syncMainBranch(context.Background(), local); err != nil {
+				t.Fatalf("syncMainBranch returned error: %v", err)
+			}
+			if headSHA(t, local) == before {
+				t.Error("the clone did not move")
+			}
+			raw, err := os.ReadFile(refs)
+			if err != nil {
+				t.Fatalf("the hook did not run for the merge: %v", err)
+			}
+			if got := strings.Contains(string(raw), "refs/remotes/origin/main"); got != tt.wantHook {
+				t.Errorf("the hook ran for the fetch = %v, want %v; refs:\n%s", got, tt.wantHook, raw)
 			}
 		})
 	}

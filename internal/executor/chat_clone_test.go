@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,20 +187,34 @@ var originHostCases = map[string]struct {
 	url       string // empty: the local path of the remote
 	wantToken bool
 }{
-	"GitHub host":    {"https://github.com/acme/app.git", true},
-	"different host": {"https://gitlab.example.com/acme/app.git", false},
+	"GitHub host":    {"git@github.com:acme/app.git", true},
+	"different host": {"git@gitlab.example.com:acme/app.git", false},
 	"local path":     {"", false},
 }
 
-// setOriginHost gives the clone the origin url, which git rewrites to the
-// local remote.
+// setOriginHost gives the clone the ssh origin url and puts an ssh first on
+// PATH that serves the local remote for each host.
 func setOriginHost(t *testing.T, clone, remote, url string) {
 	t.Helper()
 	if url == "" {
 		return
 	}
+	fakeSSH(t, fmt.Sprintf("exec git-upload-pack '%s'", remote))
 	chatCloneGit(t, clone, "remote", "set-url", "origin", url)
-	chatCloneGit(t, clone, "config", "url."+remote+".insteadOf", url)
+}
+
+// fakeSSH puts an ssh with the shell script body first on PATH.
+func fakeSSH(t *testing.T, body string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ssh is a shell script")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { //nolint:gosec // script must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_SSH_COMMAND", "ssh")
 }
 
 // countTokenCalls installs a provider of a fake GitHub token and returns the
@@ -800,5 +815,274 @@ func TestChatClone_CancelledTurn(t *testing.T) {
 	}
 	if lines := f.logs.aboveDebug(); len(lines) != 0 {
 		t.Errorf("lines above Debug: %q", lines)
+	}
+}
+
+// lateFetch leaves the clone with a fetched commit that is not merged: the
+// fetch of the turn takes longer than the turn waits for it.
+func (f *chatCloneFixture) lateFetch(t *testing.T) {
+	t.Helper()
+	f.countUpdates(t, "1")
+	f.runner.chatClones.timeout = 500 * time.Millisecond
+	if got := f.turn(t); got != "" {
+		t.Fatalf("the backend saw new.txt = %q, want the old files", got)
+	}
+	f.waitIdle(t)
+	f.runner.chatClones.timeout = 0
+	if got := chatCloneGit(t, f.clone, "rev-parse", "origin/main"); got != f.remoteHead(t) {
+		t.Fatal("the late fetch did not update origin/main: the test shows nothing")
+	}
+}
+
+// A due merge that fails one time is not lost: inside the interval the next
+// turn tries it again, and after the interval the same turn goes on with its
+// own fetch.
+// mutation pin: a failed due merge clears mergeDue or ends the update before its due fetch -> this test fails
+func TestChatClone_FailedDueMergeIsNotLost(t *testing.T) {
+	for name, tt := range map[string]struct {
+		interval time.Duration
+		// want is new.txt in the turn of the failed merge and in the next one.
+		want [2]string
+	}{
+		"inside the interval": {time.Hour, [2]string{"", "one"}},
+		"after the interval":  {time.Nanosecond, [2]string{"two", "two"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.runner.chatClones.interval = tt.interval
+			f.push(t, "new.txt", "one")
+			f.lateFetch(t)
+
+			// The untracked file is in the way of the first merge only: the
+			// fetch after it removes it, or else the test.
+			blocker := filepath.Join(f.clone, "new.txt")
+			writeChatCloneFile(t, f.clone, "new.txt", "in the way")
+			f.uploadPack(t, fmt.Sprintf("grep -q 'in the way' '%[1]s' && rm '%[1]s'\nexec git-upload-pack \"$@\"", blocker))
+			if tt.want[0] != "" {
+				f.push(t, "new.txt", tt.want[0])
+			}
+			got := f.turn(t)
+			if tt.want[0] == "" {
+				if got != "in the way" {
+					t.Errorf("the backend saw new.txt = %q, want the file in the way", got)
+				}
+				if err := os.Remove(blocker); err != nil {
+					t.Fatal(err)
+				}
+			} else if got != tt.want[0] {
+				t.Errorf("the backend saw new.txt = %q, want %q from the fetch of the same turn", got, tt.want[0])
+			}
+			f.logs.want(t, "fast-forward to origin/main not possible")
+
+			if got := f.turn(t); got != tt.want[1] {
+				t.Errorf("the backend of the next turn saw new.txt = %q, want %q", got, tt.want[1])
+			}
+			f.wantMerged(t)
+		})
+	}
+}
+
+// slowMergeTurn starts a turn whose merge runs until the returned function is
+// called, and returns when the merge runs. end is closed when the turn is over.
+func (f *chatCloneFixture) slowMergeTurn(t *testing.T, ctx context.Context) (release func(), end <-chan struct{}) {
+	t.Helper()
+	dir := t.TempDir()
+	started, free := filepath.Join(dir, "started"), filepath.Join(dir, "free")
+	f.smudge(t, fmt.Sprintf("echo x > '%s'\nwhile [ ! -e '%s' ]; do sleep 0.05; done\ncat", started, free))
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		_, _ = f.runner.ExecuteChatTurn(ctx, ChatTurn{ProjectPath: f.clone, Text: "q"}, nil)
+	}()
+	release = func() { writeChatCloneFile(t, dir, "free", "") }
+	for limit := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			return release, over
+		}
+		if time.Now().After(limit) {
+			release()
+			t.Fatal("the merge did not start")
+		}
+	}
+}
+
+// A merge that outlives its turn counts in RunsInFlight until it has ended,
+// after the time limit of the wait and after a cancel.
+// mutation pin: refreshCloneForChat without beginRunInFlight for the update in the background -> this test fails
+func TestChatClone_UpdateInTheBackgroundIsInFlight(t *testing.T) {
+	for name, cancelled := range map[string]bool{"time limit of the wait": false, "cancelled turn": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			if !cancelled {
+				f.runner.chatClones.timeout = 2 * time.Second
+			}
+			before := RunsInFlight()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			release, end := f.slowMergeTurn(t, ctx)
+			if got := RunsInFlight() - before; got != 1 {
+				t.Errorf("while the turn waits: RunsInFlight() - before = %d, want 1", got)
+			}
+			if cancelled {
+				cancel()
+			}
+			<-end
+			if got := RunsInFlight() - before; got != 1 {
+				t.Errorf("after the turn, with the merge open: RunsInFlight() - before = %d, want 1", got)
+			}
+			release()
+			f.waitIdle(t)
+			for limit := time.Now().Add(5 * time.Second); RunsInFlight() != before; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(limit) {
+					t.Fatalf("after the merge: RunsInFlight() - before = %d, want 0", RunsInFlight()-before)
+				}
+			}
+			f.wantMerged(t)
+		})
+	}
+}
+
+// The merge of a cancelled turn goes on, and its failure gives a Warn line.
+// mutation pin: no reader of done after a cancelled turn -> this test fails
+func TestChatClone_FailedMergeOfACancelledTurnIsLogged(t *testing.T) {
+	f := newChatCloneFixture(t, "main")
+	f.push(t, "new.txt", "one")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release, end := f.slowMergeTurn(t, ctx)
+	cancel()
+	<-end
+	if lines := f.logs.aboveDebug(); len(lines) != 0 {
+		t.Errorf("lines above Debug before the end of the merge: %q", lines)
+	}
+	// A lock of the branch: git cannot write the new head at the end.
+	lock := filepath.Join(f.clone, ".git", "refs", "heads", "main.lock")
+	writeChatCloneFile(t, filepath.Dir(lock), filepath.Base(lock), "")
+	release()
+	f.waitIdle(t)
+	f.logs.want(t, "the clone update in the background failed")
+	f.wantOneWarn(t, "fast-forward to origin/main not possible")
+}
+
+// A fetch from a GitHub host never prompts on the terminal: with a token, with
+// no token provider and after a failed token.
+// mutation pin: chatCloneUpdate.fetch without noPrompt -> this test fails
+func TestChatClone_FetchNeverPrompts(t *testing.T) {
+	for name, provider := range map[string]GitTokenProvider{
+		"token":        func(context.Context) (string, error) { return testutil.FakeGitHubToken, nil },
+		"no provider":  nil,
+		"failed token": func(context.Context) (string, error) { return "", errors.New("no token") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			SetGitCredentialProvider(provider)
+			t.Cleanup(func() { SetGitCredentialProvider(nil) })
+			t.Setenv("GIT_TERMINAL_PROMPT", "1")
+			seen := filepath.Join(t.TempDir(), "prompt")
+			chatCloneGit(t, f.clone, "remote", "set-url", "origin", "git@github.com:acme/app.git")
+			fakeSSH(t, fmt.Sprintf("printf '%%s' \"$GIT_TERMINAL_PROMPT\" > '%s'\nexec git-upload-pack '%s'", seen, f.remote))
+
+			if got := f.turn(t); got != "one" {
+				t.Errorf("the backend saw new.txt = %q, want the pushed content", got)
+			}
+			if raw, err := os.ReadFile(seen); err != nil || string(raw) != "0" {
+				t.Errorf("GIT_TERMINAL_PROMPT of the fetch = %q, %v, want 0", raw, err)
+			}
+		})
+	}
+}
+
+// The host that git connects to decides about the token, not the configured
+// URL.
+// mutation pin: originOnGitHub reads the raw URL of originURL -> this test fails
+func TestOriginOnGitHub_ReadsTheRewrittenURL(t *testing.T) {
+	for name, tt := range map[string]struct {
+		url, base, insteadOf string
+		want                 bool
+	}{
+		"GitHub host, no rewrite":        {"https://github.com/acme/app.git", "", "", true},
+		"different host, no rewrite":     {"https://gitlab.example.com/acme/app.git", "", "", false},
+		"GitHub host to a different one": {"https://github.com/acme/app.git", "https://mirror.example.com/", "https://github.com/", false},
+		"GitHub host to a local path":    {"https://github.com/acme/app.git", "/srv/mirror/", "https://github.com/", false},
+		"shorthand of GitHub":            {"gh:acme/app", "https://github.com/", "gh:", true},
+		"shorthand of a different host":  {"gl:acme/app", "https://gitlab.example.com/", "gl:", false},
+		"no origin":                      {"", "", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			chatCloneGit(t, dir, "init", "-q")
+			if tt.url != "" {
+				chatCloneGit(t, dir, "remote", "add", "origin", tt.url)
+			}
+			if tt.base != "" {
+				chatCloneGit(t, dir, "config", "url."+tt.base+".insteadOf", tt.insteadOf)
+			}
+			if got := originOnGitHub(context.Background(), dir); got != tt.want {
+				t.Errorf("originOnGitHub = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// On the agent route the limit of a merge stops git through sudo: the daemon
+// may signal neither sudo nor git. SIGTERM first, on which git removes its
+// lock file, and SIGKILL for a group that does not end on it.
+// mutation pin: cmd.Cancel of fastForwardClone signals only cmd.Process -> this test fails
+func TestFastForwardClone_AgentRouteStopsTheGroup(t *testing.T) {
+	for name, tt := range map[string]struct {
+		run         string // how the fake sudo, which never ends on TERM, runs git
+		wantSignals []string
+	}{
+		"git ends on SIGTERM":  {`"$@"`, []string{"TERM"}},
+		"the group ignores it": {`(trap '' TERM; "$@"; sleep 20)`, []string{"TERM", "KILL"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			chatCloneGit(t, f.clone, "fetch", "-q", "origin")
+			f.smudge(t, "exec sleep 20")
+			signals := filepath.Join(t.TempDir(), "signals")
+			fakeSudo := t.TempDir()
+			body := fmt.Sprintf(`#!/bin/sh
+shift 3
+if [ "$1" = kill ]; then
+  echo "$3" >> '%s'
+  shift
+  kill "$@"
+  exit
+fi
+while [ "$1" != -- ]; do shift; done
+shift
+trap : TERM
+%s &
+while kill -0 $! 2>/dev/null; do wait $!; done
+`, signals, tt.run)
+			if err := os.WriteFile(filepath.Join(fakeSudo, "sudo"), []byte(body), 0o755); err != nil { //nolint:gosec // mock must be executable
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", fakeSudo+string(os.PathListSeparator)+os.Getenv("PATH"))
+			stubRunAsGOOS(t)
+			setRunAsStateForTest(t, gitRouteSettings(t, filepath.Dir(f.clone)), "")
+
+			started := time.Now()
+			_, err := fastForwardClone(context.Background(), f.clone, "origin/main", cloneMergeOptions{timeout: 2 * time.Second, waitDelay: 3 * time.Second})
+			if err == nil || !strings.Contains(err.Error(), "the merge reached its time limit of 2s") {
+				t.Errorf("err = %v, want the time limit of the merge", err)
+			}
+			if elapsed := time.Since(started); elapsed > 12*time.Second {
+				t.Errorf("the merge ended after %v, want its limit and the wait delay", elapsed)
+			}
+			raw, err := os.ReadFile(signals)
+			if err != nil || !slices.Equal(strings.Fields(string(raw)), tt.wantSignals) {
+				t.Errorf("signals through sudo = %q, %v, want %v", raw, err, tt.wantSignals)
+			}
+			if len(tt.wantSignals) == 1 {
+				if _, err := os.Stat(filepath.Join(f.clone, ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("index.lock: %v, want no such file", err)
+				}
+			}
+		})
 	}
 }
