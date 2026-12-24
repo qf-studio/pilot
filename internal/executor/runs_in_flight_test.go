@@ -281,6 +281,46 @@ func TestRunsInFlight_PostMergeReview(t *testing.T) {
 	}
 }
 
+// TestRunsInFlight_CloneMerge covers GH-7216: a merge of the project clone
+// counts until it has ended, also after the return of its caller.
+// mutation pin: fastForwardClone without beginRunInFlight -> this test fails
+func TestRunsInFlight_CloneMerge(t *testing.T) {
+	for name, tt := range map[string]struct {
+		start, wait func(t *testing.T, f *chatCloneFixture)
+	}{
+		"chat turn": {
+			start: func(t *testing.T, f *chatCloneFixture) { f.turn(t) },
+			wait:  func(t *testing.T, f *chatCloneFixture) { f.waitIdle(t) },
+		},
+		"syncMainBranch": {
+			start: func(t *testing.T, f *chatCloneFixture) { f.startSync(t, context.Background()) },
+			wait:  func(t *testing.T, f *chatCloneFixture) { f.waitSynced(t) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := RunsInFlight()
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			held, release := f.holdMerge(t)
+			t.Cleanup(func() { release(); tt.wait(t, f) })
+			f.runner.chatClones.timeout = time.Second
+			f.runner.chatClones.mergeWarnAfter = time.Second
+
+			tt.start(t, f)
+			waitDone(t, held)
+			if got := RunsInFlight() - before; got != 1 {
+				t.Errorf("while the merge runs: RunsInFlight() - before = %d, want 1", got)
+			}
+			release()
+			tt.wait(t, f)
+			if got := RunsInFlight() - before; got != 0 {
+				t.Errorf("after the merge: RunsInFlight() - before = %d, want 0", got)
+			}
+			f.wantMerged(t)
+		})
+	}
+}
+
 // TestRunsInFlight_EndTakesOffOnce covers GH-7148: a second call of the
 // returned function takes nothing off, so the number never drops below the
 // runs that are open.

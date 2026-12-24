@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,6 +168,71 @@ func (f *chatCloneFixture) smudge(t *testing.T, body string) {
 	}
 	writeChatCloneFile(t, filepath.Join(f.clone, ".git", "info"), "attributes", "new.txt filter=hold\n")
 	chatCloneGit(t, f.clone, "config", "filter.hold.smudge", script)
+}
+
+// holdMerge makes the next merge of new.txt wait in its filter until the
+// returned function runs; held is closed when the filter waits.
+func (f *chatCloneFixture) holdMerge(t *testing.T) (held <-chan struct{}, release func()) {
+	t.Helper()
+	dir := t.TempDir()
+	started, released := filepath.Join(dir, "started"), filepath.Join(dir, "released")
+	// The loop ends by itself after about a minute, so no process stays.
+	f.smudge(t, fmt.Sprintf("echo started > '%s'\ni=0\nwhile [ ! -e '%s' ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\ncat", started, released))
+	running := make(chan struct{})
+	go func() {
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(started); err == nil {
+				close(running)
+				return
+			}
+		}
+	}()
+	release = func() { writeChatCloneFile(t, dir, "released", "") }
+	// Before the folders go away, also when the test fails early.
+	t.Cleanup(func() {
+		release()
+		f.waitIdle(t)
+	})
+	return running, release
+}
+
+// waitOverdue waits until the merge of the running update is overdue.
+func (f *chatCloneFixture) waitOverdue(t *testing.T) {
+	t.Helper()
+	merge := f.runner.chatClones.state(f.clone).merge.Load()
+	if merge == nil {
+		t.Fatal("no merge runs")
+	}
+	select {
+	case <-merge.overdue:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the merge is not overdue")
+	}
+}
+
+// startSync runs syncMainBranch, which must return nil, and returns how long it
+// took.
+func (f *chatCloneFixture) startSync(t *testing.T, ctx context.Context) time.Duration {
+	t.Helper()
+	started := time.Now()
+	if err := f.runner.syncMainBranch(ctx, f.clone); err != nil {
+		t.Fatalf("syncMainBranch returned error: %v", err)
+	}
+	return time.Since(started)
+}
+
+// waitSynced waits for the good end of the merge of startSync.
+func (f *chatCloneFixture) waitSynced(t *testing.T) {
+	t.Helper()
+	f.logs.want(t, "Synced main branch with origin")
+}
+
+// wantClean checks that the clone has no changed and no untracked file.
+func (f *chatCloneFixture) wantClean(t *testing.T) {
+	t.Helper()
+	if got := chatCloneGit(t, f.clone, "status", "--porcelain"); got != "" {
+		t.Errorf("git status of the clone:\n%s\nwant nothing", got)
+	}
 }
 
 // wantMerged checks that the clone is at the newest commit of the remote and
@@ -611,44 +677,161 @@ func TestChatClone_SlowMergeEndsWell(t *testing.T) {
 	f.wantOneWarn(t, "time limit of 3s reached")
 }
 
-// A child of the merge that holds the output pipe does not hold the lock of
-// the clone, whether git waits for it or not.
+// A merge that is slower than chatCloneMergeWarnAfter gives one Warn line and
+// goes on to its good end.
+// mutation pin: SIGTERM to the merge at chatCloneMergeWarnAfter -> this test fails
+func TestChatClone_OverdueMergeEndsWell(t *testing.T) {
+	f := newChatCloneFixture(t, "main")
+	f.push(t, "new.txt", "one")
+	held, release := f.holdMerge(t)
+	f.runner.chatClones.timeout = time.Second
+	f.runner.chatClones.mergeWarnAfter = 1500 * time.Millisecond
+	before := f.head(t)
+
+	f.turn(t)
+	waitDone(t, held)
+	f.waitOverdue(t)
+	if got := f.head(t); got != before {
+		t.Fatal("the merge ended before it was overdue: the test shows nothing")
+	}
+	release()
+	f.waitIdle(t)
+
+	f.wantMerged(t)
+	f.wantClean(t)
+	lines := f.logs.aboveDebug()
+	if len(lines) != 2 || !strings.Contains(lines[0], "time limit of 1s reached") {
+		t.Fatalf("lines above Debug = %q, want the Warn of the turn and the one of the merge", lines)
+	}
+	for _, want := range []string{"level=WARN", f.clone, "The merge of the clone still runs"} {
+		if !strings.Contains(lines[1], want) {
+			t.Errorf("line %q lacks %q", lines[1], want)
+		}
+	}
+}
+
+// A turn does not wait for the lock that an overdue merge holds.
+// mutation pin: a turn that waits its full time during an overdue merge -> this test fails
+func TestChatClone_NoWaitForAnOverdueMerge(t *testing.T) {
+	f := newChatCloneFixture(t, "main")
+	f.push(t, "new.txt", "one")
+	held, release := f.holdMerge(t)
+	f.runner.chatClones.timeout = time.Second
+	f.runner.chatClones.mergeWarnAfter = 1500 * time.Millisecond
+	f.turn(t)
+	waitDone(t, held)
+	f.waitOverdue(t)
+
+	f.runner.chatClones.timeout = 10 * time.Second
+	started := time.Now()
+	f.turn(t)
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Errorf("the second turn took %v, want no wait for the 10s limit", elapsed)
+	}
+	lines := f.logs.aboveDebug()
+	if len(lines) != 3 || !strings.Contains(lines[2], "level=WARN") || !strings.Contains(lines[2], "an earlier update of the clone still runs") {
+		t.Errorf("lines above Debug = %q, want a third Warn that an update still runs", lines)
+	}
+
+	// After the merge a turn takes the lock again.
+	release()
+	f.waitIdle(t)
+	if got := f.turn(t); got != "one" {
+		t.Errorf("the backend saw new.txt = %q, want the pushed content", got)
+	}
+	f.wantMerged(t)
+}
+
+// syncMainBranch stops waiting for a slow merge, which goes on to its good end.
+func TestSyncMainBranch_SlowMergeEndsWell(t *testing.T) {
+	for name, tt := range map[string]struct {
+		warnAfter time.Duration
+		cancelled bool // the context of the run ends during the merge
+		wantWarn  string
+	}{
+		"overdue":           {time.Second, false, "The merge of the clone still runs"},
+		"cancelled context": {time.Minute, true, "the merge of the clone goes on in the background"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			held, release := f.holdMerge(t)
+			t.Cleanup(func() { release(); f.waitSynced(t) })
+			f.runner.chatClones.mergeWarnAfter = tt.warnAfter
+			before := f.head(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.cancelled {
+				go func() {
+					<-held
+					cancel()
+				}()
+			}
+
+			elapsed := f.startSync(t, ctx)
+			waitDone(t, held)
+			if !tt.cancelled && elapsed < tt.warnAfter {
+				t.Errorf("syncMainBranch took %v, want a wait of %v for the merge", elapsed, tt.warnAfter)
+			}
+			if elapsed > 10*time.Second {
+				t.Errorf("syncMainBranch took %v, want no wait for the end of the merge", elapsed)
+			}
+			if got := f.head(t); got != before {
+				t.Fatal("the merge ended before syncMainBranch returned: the test shows nothing")
+			}
+			f.wantOneWarn(t, tt.wantWarn)
+
+			release()
+			f.waitSynced(t)
+			f.wantMerged(t)
+			f.wantClean(t)
+		})
+	}
+}
+
+// A child of the merge that holds the output pipe after git has ended does not
+// hold the lock of the clone. When git itself waits for the child, the merge
+// runs on: the lock is held, and no turn waits for it once it is overdue.
 // mutation pin: fastForwardClone without the WaitDelay -> this test fails
 func TestChatClone_ChildOfTheMergeKeepsNoLock(t *testing.T) {
 	for name, tt := range map[string]struct {
 		smudge  string
-		merged  bool
-		wantLog string
+		overdue bool
 	}{
-		"git waits for the child": {"sleep 20 &\ncat", false, "the merge reached its time limit of 2s"},
-		"git ends before it":      {"sleep 20 >/dev/null &\ncat", true, "clone is up to date with origin"},
+		"git waits for the child": {"sleep 8 &\ncat", true},
+		"git ends before it":      {"sleep 20 >/dev/null &\ncat", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newChatCloneFixture(t, "main")
 			f.push(t, "new.txt", "one")
 			f.smudge(t, tt.smudge)
 			f.runner.chatClones.timeout = time.Second
-			f.runner.chatClones.mergeTimeout = 2 * time.Second
+			f.runner.chatClones.mergeWarnAfter = 2 * time.Second
 			f.runner.chatClones.mergeWaitDelay = 2 * time.Second
 
+			wantNoWait := func() {
+				t.Helper()
+				started := time.Now()
+				f.turn(t)
+				if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
+					t.Errorf("the next turn took %v, want no wait", elapsed)
+				}
+			}
 			started := time.Now()
 			f.turn(t)
+			if tt.overdue {
+				f.waitOverdue(t)
+				wantNoWait()
+				f.logs.want(t, "an earlier update of the clone still runs")
+			}
 			f.waitIdle(t)
-			if elapsed := time.Since(started); elapsed > 10*time.Second {
-				t.Errorf("the lock was free after %v, want the limit of the merge and the wait delay", elapsed)
+			if elapsed := time.Since(started); !tt.overdue && elapsed > 10*time.Second {
+				t.Errorf("the lock was free after %v, want the wait delay after the end of git", elapsed)
 			}
-			f.logs.want(t, tt.wantLog)
-			if _, err := os.Stat(filepath.Join(f.clone, ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("index.lock: %v, want no such file", err)
-			}
-			if tt.merged {
-				f.wantMerged(t)
-			}
-			started = time.Now()
-			f.turn(t)
-			if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
-				t.Errorf("the next turn took %v, want no wait", elapsed)
-			}
+			f.logs.want(t, "clone is up to date with origin")
+			f.wantMerged(t)
+			f.wantClean(t)
+			wantNoWait()
 		})
 	}
 }
@@ -771,6 +954,57 @@ func TestChatClone_TokenOnlyForGitHubHost(t *testing.T) {
 				t.Errorf("token provider called = %v, want %v", got, tt.wantToken)
 			}
 		})
+	}
+}
+
+// The fetch of a chat turn and the one of syncMainBranch never ask for a login
+// on the terminal of the daemon.
+// mutation pin: no GIT_TERMINAL_PROMPT=0 for a GitHub host with no provider -> this test fails
+func TestChatClone_FetchNeverPrompts(t *testing.T) {
+	const gitHub, other = "https://github.com/acme/app.git", "https://gitlab.example.com/acme/app.git"
+	token := func(context.Context) (string, error) { return testutil.FakeGitHubToken, nil }
+	fails := func(context.Context) (string, error) { return "", errors.New("no token for this test") }
+	for name, tt := range map[string]struct {
+		url      string
+		provider GitTokenProvider
+	}{
+		"GitHub host with no provider":    {gitHub, nil},
+		"GitHub host with a failed token": {gitHub, fails},
+		"GitHub host with a token":        {gitHub, token},
+		"different host with no provider": {other, nil},
+		"different host with a provider":  {other, token},
+	} {
+		for caller, fetch := range map[string]func(t *testing.T, f *chatCloneFixture){
+			"chat turn": func(t *testing.T, f *chatCloneFixture) { f.turn(t) },
+			"syncMainBranch": func(t *testing.T, f *chatCloneFixture) {
+				if err := f.runner.syncMainBranch(context.Background(), f.clone); err != nil {
+					t.Fatalf("syncMainBranch returned error: %v", err)
+				}
+			},
+		} {
+			t.Run(name+"/"+caller, func(t *testing.T) {
+				// The environment of the test itself may hold the value 0.
+				t.Setenv("GIT_TERMINAL_PROMPT", "1")
+				f := newChatCloneFixture(t, "main")
+				f.push(t, "new.txt", "one")
+				setOriginHost(t, f.clone, f.remote, tt.url)
+				env := filepath.Join(t.TempDir(), "env")
+				f.uploadPack(t, fmt.Sprintf("env > '%s'\nexec git-upload-pack \"$@\"", env))
+				SetGitCredentialProvider(tt.provider)
+				t.Cleanup(func() { SetGitCredentialProvider(nil) })
+
+				fetch(t, f)
+
+				f.wantMerged(t)
+				raw, err := os.ReadFile(env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(strings.Split(string(raw), "\n"), "GIT_TERMINAL_PROMPT=0") {
+					t.Error("the environment of the fetch lacks GIT_TERMINAL_PROMPT=0")
+				}
+			})
+		}
 	}
 }
 

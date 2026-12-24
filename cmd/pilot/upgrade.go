@@ -116,9 +116,10 @@ type runningTaskIDsSource interface {
 // daemon process has in flight (GH-7148): the larger of
 // executor.RunsInFlight (a ticket, one for a ticket with its nested sessions
 // and its automatic bootstrap; a chat task, question, research or plan run; a
-// web chat turn; a review of a merged pull request) and the task ids in the
-// workers of the dispatcher (a ticket between its pick-up by a worker and the
-// call of Execute is in this number only). A run of a different process (a
+// web chat turn; a review of a merged pull request; a fast-forward merge of a
+// project clone, also after the end of its turn or ticket) and the task ids in
+// the workers of the dispatcher (a ticket between its pick-up by a worker and
+// the call of Execute is in this number only). A run of a different process (a
 // `pilot task` or bootstrap command of the command line) and the short
 // classifier and judge calls are not in the number.
 //
