@@ -39,7 +39,9 @@ func SetSecretGateAlertProcessor(p AlertEventProcessor) {
 
 // SecretGateProject is one project's settings for the push gate.
 type SecretGateProject struct {
-	// DefaultBranch is the project's configured default branch (the push base).
+	// DefaultBranch is the project's configured base branch (branch_from, else
+	// default_branch): the push base, and the branch of the clone update
+	// before a chat turn (chatCloneUpdate.baseBranch).
 	DefaultBranch string
 	// AllowPaths are globs of files that may show secret shapes (never values).
 	AllowPaths []string

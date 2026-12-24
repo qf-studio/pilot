@@ -132,7 +132,7 @@ type ChatTurnResult struct {
 // branch or worktree, no quality gates, no PR. It therefore passes a nil task
 // to backendExecute, for which the worktree-isolation guard never fires.
 //
-// Before the session it fast-forwards the project clone to the newest default
+// Before the session it fast-forwards the project clone to the newest base
 // branch (refreshCloneForChat); the timeout of the turn starts after that.
 func (r *Runner) ExecuteChatTurn(ctx context.Context, turn ChatTurn, onProgress func(message string)) (ChatTurnResult, error) {
 	defer beginRunInFlight()() // GH-7148

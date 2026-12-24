@@ -1,14 +1,21 @@
 package executor
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/executor/secretpatterns"
 )
 
 // syncMainBranch syncs the local main branch with origin after task completion.
@@ -48,22 +55,28 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 
 	remoteRef := "origin/" + currentBranch
 
-	// Fetch the matching remote ref.
-	fetchCmd := gitCommandIn(ctx, repoPath, "fetch", "origin", currentBranch)
-	withGitCredentials(ctx, fetchCmd)
+	// Fetch the matching remote ref. The hooks are off as in a fetch with the
+	// token, and only a GitHub host gets the token.
+	fetchCmd := gitCommandIn(ctx, repoPath, append(secretpatterns.HooksOffArgs(), "fetch", "origin", currentBranch)...)
+	if originOnGitHub(ctx, repoPath) {
+		withGitCredentials(ctx, fetchCmd)
+	} else {
+		appendGitEnv(fetchCmd, gitNoPromptEnv)
+	}
 	if output, err := fetchCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to fetch %s: %w: %s", remoteRef, err, output)
 	}
 
 	// GH-3018: --ff-only prevents silent commit loss when local is ahead of origin.
 	// Fails safely on: (a) local ahead, (b) divergence, (c) dirty working tree.
-	output, mergeErr := fastForwardClone(ctx, repoPath, remoteRef)
+	output, mergeErr := fastForwardClone(ctx, repoPath, remoteRef, r.chatClones.mergeLimits())
 	if mergeErr != nil {
 		// All failure modes are safe to skip. Raw git output lets operators
 		// distinguish local-ahead vs. divergence vs. dirty tree.
 		log.Warn("Skipped main sync — fast-forward not possible (non-fatal)",
 			slog.String("branch", currentBranch),
 			slog.String("remote_ref", remoteRef),
+			slog.Any("error", mergeErr),
 			slog.String("git_output", output),
 			slog.String("hint", "To sync manually: cd <repo> && git fetch && git merge --ff-only "+remoteRef),
 		)
@@ -74,44 +87,125 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 	return nil
 }
 
+// gitNoPromptEnv keeps a fetch with the ambient git login from a prompt on the
+// terminal of the daemon, as withGitCredentials does for one with the token.
+const gitNoPromptEnv = "GIT_TERMINAL_PROMPT=0"
+
+// originOnGitHub reports whether the origin of the clone at dir is on a GitHub
+// host, the only host that gets the GitHub token. A local path is none.
+func originOnGitHub(ctx context.Context, dir string) bool {
+	return isGitHubHost(parseRemoteHost(originURL(ctx, dir)))
+}
+
+// cloneMergeOptions are the limits and the arguments of fastForwardClone.
+type cloneMergeOptions struct {
+	timeout   time.Duration // the merge gets SIGTERM after it
+	waitDelay time.Duration // SIGKILL this long after the SIGTERM
+	gitArgs   []string      // arguments of git before "merge"
+	options   []string      // arguments of the merge
+}
+
 // fastForwardClone moves the current branch of repoPath to ref with
 // `git merge --ff-only` and returns the trimmed output of git. Git refuses the
 // merge when the clone is diverged or a changed or untracked file is in the
-// way. A file that git ignores is overwritten, unless options holds
+// way. A file that git ignores is overwritten, unless m.options holds
 // --no-overwrite-ignore.
-func fastForwardClone(ctx context.Context, repoPath, ref string, options ...string) (string, error) {
-	args := append([]string{"merge", "--ff-only"}, options...)
-	output, err := gitCommandIn(ctx, repoPath, append(args, ref)...).CombinedOutput()
-	return strings.TrimSpace(string(output)), err
+//
+// Decision: the end of ctx does not stop a merge. A killed merge leaves
+// index.lock and a half-written tree, and each later update of the clone
+// fails. The merge has its own limit, and at its end SIGTERM, on which git
+// removes its lock files.
+func fastForwardClone(ctx context.Context, repoPath, ref string, m cloneMergeOptions) (string, error) {
+	mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.timeout)
+	defer cancel()
+	cmd := gitCommandIn(mergeCtx, repoPath, slices.Concat(m.gitArgs, []string{"merge", "--ff-only"}, m.options, []string{ref})...)
+	if !gitRouteFailed(cmd) {
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = m.waitDelay
+	}
+	raw, err := cmd.CombinedOutput()
+	output := strings.TrimSpace(string(raw))
+	switch {
+	case errors.Is(err, exec.ErrWaitDelay):
+		// Git ended well and only a child of it still holds the output pipe.
+		err = nil
+	case err != nil && mergeCtx.Err() != nil:
+		err = fmt.Errorf("the merge reached its time limit of %s: %w", m.timeout, err)
+	}
+	return output, err
 }
 
 const (
-	// defaultChatCloneTimeout bounds the whole update of the clone before a
-	// chat turn, the wait for the update of another turn included.
+	// defaultChatCloneTimeout is how long a chat turn waits for the update of
+	// the clone, its own or the one of another turn. It ends the wait and not
+	// the update: the fetch and the merge have their own limits below.
 	defaultChatCloneTimeout = 15 * time.Second
 	// defaultChatCloneInterval is the minimum gap between the starts of two
-	// updates of one clone.
+	// fetches of one clone.
 	defaultChatCloneInterval = 60 * time.Second
+	// chatCloneFetchTimeout bounds the fetch: a slow first fetch goes on after
+	// the turn has stopped waiting for it.
+	chatCloneFetchTimeout = 5 * time.Minute
+	// chatCloneFetchRetryDelay is the pause before the second fetch when the
+	// first one lost a ref lock.
+	chatCloneFetchRetryDelay = time.Second
+	// chatCloneMergeTimeout bounds the merge; git gets SIGTERM at its end.
+	chatCloneMergeTimeout = 5 * time.Minute
+	// chatCloneMergeWaitDelay is the time from the SIGTERM to the SIGKILL, and
+	// the wait for a child of an ended merge that holds the output pipe.
+	chatCloneMergeWaitDelay = 10 * time.Second
 )
+
+var (
+	// errChatCloneLimit is the cause of the context of an update when the turn
+	// has waited its time. Each other cause is the end of the turn itself.
+	errChatCloneLimit = errors.New("the turn stopped waiting for the clone update")
+	// errChatTurnCancelled is the error of an update that ended before its
+	// merge because its turn was cancelled.
+	errChatTurnCancelled = errors.New("the turn was cancelled")
+)
+
+// chatTurnCancelled reports whether ctx, the context of an update, ended with
+// the turn and not at the time limit of the wait.
+func chatTurnCancelled(ctx context.Context) bool {
+	return ctx.Err() != nil && !errors.Is(context.Cause(ctx), errChatCloneLimit)
+}
 
 // chatCloneUpdates is the in-memory state of refreshCloneForChat. The zero
 // value is ready to use; tests set the limits and the clock.
 type chatCloneUpdates struct {
-	timeout  time.Duration    // defaultChatCloneTimeout when zero
-	interval time.Duration    // defaultChatCloneInterval when zero
-	now      func() time.Time // time.Now when nil
+	timeout         time.Duration    // defaultChatCloneTimeout when zero
+	interval        time.Duration    // defaultChatCloneInterval when zero
+	fetchTimeout    time.Duration    // chatCloneFetchTimeout when zero
+	fetchRetryDelay time.Duration    // chatCloneFetchRetryDelay when zero
+	mergeTimeout    time.Duration    // chatCloneMergeTimeout when zero
+	mergeWaitDelay  time.Duration    // chatCloneMergeWaitDelay when zero
+	now             func() time.Time // time.Now when nil
 
 	mu     sync.Mutex
 	clones map[string]*chatCloneState
 }
 
-// chatCloneState is the state of one clone.
+// chatCloneState is the state of one clone. The fields below lock are guarded
+// by it.
 type chatCloneState struct {
 	// lock holds one token while an update runs. A channel and not a mutex,
 	// so that the wait for it can end with a context.
 	lock chan struct{}
-	// lastStart is the start of the last try, failed or not; guarded by lock.
+	// lastStart is the start of the last try to fetch, failed or not. A try
+	// that ended because its turn was cancelled does not count.
 	lastStart time.Time
+	// mergeDue is true when a fetch ended well after its turn had stopped
+	// waiting: the next turn merges what it fetched.
+	mergeDue bool
+}
+
+// mergeLimits returns the limits of a merge in a project clone.
+func (u *chatCloneUpdates) mergeLimits() cloneMergeOptions {
+	return cloneMergeOptions{
+		timeout:   cmp.Or(u.mergeTimeout, chatCloneMergeTimeout),
+		waitDelay: cmp.Or(u.mergeWaitDelay, chatCloneMergeWaitDelay),
+	}
 }
 
 // state returns the state of the clone at path.
@@ -130,11 +224,13 @@ func (u *chatCloneUpdates) state(path string) *chatCloneState {
 	return st
 }
 
-// refreshCloneForChat fetches the default branch of the project clone and
+// refreshCloneForChat fetches the base branch of the project clone and
 // fast-forwards the clone to it, so that a chat turn reads the newest merged
-// code (TASK-697). It starts at most one update per clone in the interval and
-// returns within the timeout. It returns no error: a problem gives one Warn
-// line and the turn runs with the clone as it is.
+// code (TASK-697). It starts at most one fetch per clone in the interval and
+// returns within the timeout, also when the update goes on: a fetch or a merge
+// that has started ends at its own limit, with the lock of the clone held. It
+// returns no error: a problem gives a Warn line and the turn runs with the
+// clone as it is.
 func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
 	log := r.log.With(slog.String("project", projectPath))
 	skip := func(reason string) {
@@ -156,113 +252,238 @@ func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
 	}
 
 	u := &r.chatClones
-	timeout, interval, now := u.timeout, u.interval, u.now
-	if timeout == 0 {
-		timeout = defaultChatCloneTimeout
-	}
-	if interval == 0 {
-		interval = defaultChatCloneInterval
-	}
+	timeout := cmp.Or(u.timeout, defaultChatCloneTimeout)
+	interval := cmp.Or(u.interval, defaultChatCloneInterval)
+	now := u.now
 	if now == nil {
 		now = time.Now
 	}
 
-	limitCtx, cancel := context.WithTimeout(ctx, timeout)
+	limitCtx, cancel := context.WithTimeoutCause(ctx, timeout, errChatCloneLimit)
 	defer cancel()
-	warn := func(err error) {
-		if ctx.Err() != nil {
-			skip("the turn was cancelled")
-			return
-		}
-		if limitCtx.Err() != nil {
-			err = fmt.Errorf("time limit of %s reached", timeout)
-		}
-		log.Warn("Chat: clone not updated, the turn runs with the clone as it is", slog.Any("reason", err))
-	}
 
 	st := u.state(projectPath)
 	select {
 	case st.lock <- struct{}{}:
 	case <-limitCtx.Done():
-		warn(limitCtx.Err())
+		if chatTurnCancelled(limitCtx) {
+			skip(errChatTurnCancelled.Error())
+			return
+		}
+		log.Warn("Chat: an earlier update of the clone still runs, the turn runs with the clone as it is",
+			slog.String("reason", fmt.Sprintf("time limit of %s reached", timeout)))
 		return
 	}
-	start := now()
-	if !st.lastStart.IsZero() && start.Sub(st.lastStart) < interval {
+	start, lastStart := now(), st.lastStart
+	fetchDue := lastStart.IsZero() || start.Sub(lastStart) >= interval
+	if !fetchDue && !st.mergeDue {
 		<-st.lock
 		skip("the last update started less than " + interval.String() + " ago")
 		return
 	}
-	st.lastStart = start
+	if fetchDue {
+		st.lastStart = start
+	}
 
-	// The goroutine and not this function releases the lock: a merge that has
-	// started can outlive the time limit, and the next turn waits for it.
+	merge := u.mergeLimits()
+	merge.gitArgs = secretpatterns.HooksOffArgs()
+	merge.options = []string{"--no-overwrite-ignore"}
+	update := chatCloneUpdate{
+		log:             log,
+		repoPath:        projectPath,
+		state:           st,
+		fetchDue:        fetchDue,
+		fetchTimeout:    cmp.Or(u.fetchTimeout, chatCloneFetchTimeout),
+		fetchRetryDelay: cmp.Or(u.fetchRetryDelay, chatCloneFetchRetryDelay),
+		merge:           merge,
+	}
+
+	// The goroutine and not this function releases the lock: a fetch or a merge
+	// that has started can outlive the time limit, and the next turn waits for
+	// it.
 	done := make(chan error, 1)
 	go func() {
-		defer func() { <-st.lock }()
-		done <- updateChatClone(limitCtx, log, projectPath, timeout)
+		err := update.run(limitCtx)
+		if errors.Is(err, errChatTurnCancelled) {
+			st.lastStart = lastStart
+		}
+		<-st.lock
+		done <- err
 	}()
+	warn := func(err error) {
+		log.Warn("Chat: clone not updated, the turn runs with the clone as it is", slog.Any("reason", err))
+	}
 	select {
 	case err := <-done:
-		if err != nil {
+		switch {
+		case errors.Is(err, errChatTurnCancelled):
+			skip(err.Error())
+		case err != nil:
 			warn(err)
 		}
 	case <-limitCtx.Done():
-		warn(limitCtx.Err())
+		if chatTurnCancelled(limitCtx) {
+			skip(errChatTurnCancelled.Error())
+			return
+		}
+		warn(fmt.Errorf("time limit of %s reached, the update goes on in the background", timeout))
+		go func() {
+			if err := <-done; err != nil {
+				log.Warn("Chat: the clone update in the background failed", slog.Any("reason", err))
+			}
+		}()
 	}
 }
 
-// updateChatClone is one update of refreshCloneForChat. It changes nothing
-// when the clone is not on the default branch.
-func updateChatClone(ctx context.Context, log *slog.Logger, repoPath string, mergeTimeout time.Duration) error {
-	current, err := NewGitOperations(repoPath).GetCurrentBranch(ctx)
+// chatCloneUpdate is one update of refreshCloneForChat; its caller holds the
+// lock of state.
+type chatCloneUpdate struct {
+	log                           *slog.Logger
+	repoPath                      string
+	state                         *chatCloneState
+	fetchDue                      bool // false: only the merge that is due
+	fetchTimeout, fetchRetryDelay time.Duration
+	merge                         cloneMergeOptions
+}
+
+// run changes nothing when the clone is not on the base branch. ctx ends when
+// the turn stops waiting or is cancelled. Once the turn has stopped waiting,
+// run starts no merge after a fetch: the turn may read the files.
+func (u chatCloneUpdate) run(ctx context.Context) error {
+	branch, err := u.baseBranch(ctx)
+	if chatTurnCancelled(ctx) {
+		return errChatTurnCancelled
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx) // a git command of baseBranch may be killed
+	}
 	if err != nil {
 		return err
+	}
+	if u.state.mergeDue {
+		// Before a new fetch, which can be slow again.
+		u.state.mergeDue = false
+		if err := u.fastForward(ctx, branch); err != nil {
+			return err
+		}
+	}
+	if !u.fetchDue {
+		return nil
+	}
+	if err := u.fetch(ctx, branch); err != nil {
+		return err
+	}
+	if chatTurnCancelled(ctx) {
+		return errChatTurnCancelled
+	}
+	if ctx.Err() != nil {
+		u.state.mergeDue = true
+		u.log.Debug("Chat: the fetch ended after the time limit of the turn, the next turn merges", slog.String("branch", branch))
+		return nil
+	}
+	return u.fastForward(ctx, branch)
+}
+
+// baseBranch returns the branch of the update, on which the clone is: the
+// configured base branch of the project, else the branch of origin/HEAD, else
+// main or master.
+func (u chatCloneUpdate) baseBranch(ctx context.Context) (string, error) {
+	current, err := NewGitOperations(u.repoPath).GetCurrentBranch(ctx)
+	if err != nil {
+		return "", err
 	}
 	if current == "" {
 		current = "detached HEAD"
 	}
-	branch := detectOriginDefaultBranch(ctx, repoPath)
+	// Decision: the settings of the push gate are where this package has the
+	// ResolveBaseBranch of a project by its path; each entry point that loads
+	// the config registers them.
+	branch := SecretGateOptionsFor(ctx, u.repoPath).DefaultBranch
+	if branch == "" {
+		branch = detectOriginDefaultBranch(ctx, u.repoPath)
+	}
 	if branch == "" {
 		if current != "main" && current != "master" {
-			return fmt.Errorf("the default branch of origin is not known and the clone is on %q, not on main or master", current)
+			return "", fmt.Errorf("the default branch of origin is not known and the clone is on %q, not on main or master", current)
 		}
 		branch = current
 	}
 	if current != branch {
-		return fmt.Errorf("the clone is on %q, not on the default branch %q", current, branch)
+		return "", fmt.Errorf("the clone is on %q, not on the default branch %q", current, branch)
+	}
+	return branch, nil
+}
+
+// fetch updates origin/<branch> within its own limit; the end of ctx stops it
+// only when the turn was cancelled.
+//
+// Decision: a fetch that updated only FETCH_HEAD is tried one more time and is
+// then an error. Each fetch in the clone writes that one file, so a merge of
+// it can move the clone to a commit of a different fetch, for example of an
+// unmerged pull request.
+func (u chatCloneUpdate) fetch(ctx context.Context, branch string) error {
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), u.fetchTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		if chatTurnCancelled(ctx) {
+			cancel()
+		}
+	})
+	defer stop()
+	ended := func() error {
+		if chatTurnCancelled(ctx) {
+			return errChatTurnCancelled
+		}
+		return fmt.Errorf("the fetch reached its time limit of %s", u.fetchTimeout)
 	}
 
-	// In a goroutine: a child of a killed fetch can hold the output pipe open,
-	// and the wait for it must not hold the lock of the clone.
-	var ref string
-	fetched := make(chan error, 1)
-	go func() {
-		fetchedRef, err := fetchOriginBranchForWorktree(ctx, repoPath, branch, slog.LevelDebug)
-		ref = fetchedRef
-		fetched <- err
-	}()
-	select {
-	case err := <-fetched:
-		if err != nil {
-			return err
+	opts := originFetchOptions{quiet: true, hooksOff: true, ambientLogin: !originOnGitHub(fetchCtx, u.repoPath)}
+	type result struct {
+		ref string
+		err error
+	}
+	for try := 1; ; try++ {
+		// In a goroutine: a child of a killed fetch can hold the output pipe
+		// open, and the wait for it must not hold the lock of the clone.
+		fetched := make(chan result, 1)
+		go func() {
+			ref, err := fetchOriginBranchForWorktree(fetchCtx, u.repoPath, branch, opts)
+			fetched <- result{ref, err}
+		}()
+		var res result
+		select {
+		case res = <-fetched:
+		case <-fetchCtx.Done():
+			return ended()
 		}
-	case <-ctx.Done():
-		return ctx.Err()
+		if res.err != nil {
+			if fetchCtx.Err() != nil {
+				return ended()
+			}
+			return res.err
+		}
+		if res.ref == "origin/"+branch {
+			return nil
+		}
+		if try == 2 {
+			return fmt.Errorf("two fetches did not update origin/%s, its ref is locked", branch)
+		}
+		select {
+		case <-time.After(u.fetchRetryDelay):
+		case <-fetchCtx.Done():
+			return ended()
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// Decision: the end of the turn or of the time limit does not kill a merge
-	// that has started. A killed merge leaves index.lock and a half-written
-	// tree, and each later update of the clone fails. It has its own limit.
-	mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeTimeout)
-	defer cancel()
-	output, err := fastForwardClone(mergeCtx, repoPath, ref, "--no-overwrite-ignore")
+}
+
+// fastForward merges origin/<branch> into the clone.
+func (u chatCloneUpdate) fastForward(ctx context.Context, branch string) error {
+	ref := "origin/" + branch
+	output, err := fastForwardClone(ctx, u.repoPath, ref, u.merge)
 	if err != nil {
 		return fmt.Errorf("fast-forward to %s not possible: %w: %s", ref, err, output)
 	}
-	log.Debug("Chat: clone is up to date with origin", slog.String("branch", branch), slog.String("git_output", output))
+	u.log.Debug("Chat: clone is up to date with origin", slog.String("branch", branch), slog.String("git_output", output))
 	return nil
 }
 

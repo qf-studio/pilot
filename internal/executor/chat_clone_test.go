@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,6 +60,18 @@ func (l *chatCloneLog) contains(s string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return strings.Contains(l.buf.String(), s)
+}
+
+// want waits for a line with s: the end of an update in the background is
+// logged after its lock is free.
+func (l *chatCloneLog) want(t *testing.T, s string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !l.contains(s); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Errorf("no log line with %q", s)
+			return
+		}
+	}
 }
 
 // chatCloneGit runs git in dir with no GIT_DIR, GIT_WORK_TREE or
@@ -113,7 +126,93 @@ func newChatCloneFixture(t *testing.T, branch string) *chatCloneFixture {
 		f.seen = append(f.seen, string(raw))
 	}})
 	f.runner.log = log
+	// An update that outlives its turn ends before the folders go away.
+	t.Cleanup(func() { f.waitIdle(t) })
 	return f
+}
+
+// waitIdle waits for the end of an update that goes on in the background.
+func (f *chatCloneFixture) waitIdle(t *testing.T) {
+	t.Helper()
+	st := f.runner.chatClones.state(f.clone)
+	select {
+	case st.lock <- struct{}{}:
+		<-st.lock
+	case <-time.After(30 * time.Second):
+		t.Error("the lock of the clone is still held")
+	}
+}
+
+func (f *chatCloneFixture) head(t *testing.T) string {
+	t.Helper()
+	return chatCloneGit(t, f.clone, "rev-parse", "HEAD")
+}
+
+// remoteHead is the newest commit of the branch on the remote.
+func (f *chatCloneFixture) remoteHead(t *testing.T) string {
+	t.Helper()
+	return chatCloneGit(t, f.remote, "rev-parse", "refs/heads/"+f.branch)
+}
+
+// smudge makes body the filter that git runs in the clone when a merge writes
+// new.txt; it holds the merge, for which the hooks are off.
+func (f *chatCloneFixture) smudge(t *testing.T, body string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the filter is a shell script")
+	}
+	script := filepath.Join(t.TempDir(), "smudge")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { //nolint:gosec // script must be executable
+		t.Fatal(err)
+	}
+	writeChatCloneFile(t, filepath.Join(f.clone, ".git", "info"), "attributes", "new.txt filter=hold\n")
+	chatCloneGit(t, f.clone, "config", "filter.hold.smudge", script)
+}
+
+// wantMerged checks that the clone is at the newest commit of the remote and
+// that no merge left its lock file.
+func (f *chatCloneFixture) wantMerged(t *testing.T) {
+	t.Helper()
+	if got, want := f.head(t), f.remoteHead(t); got != want {
+		t.Errorf("head of the clone = %s, want the head of the remote %s", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(f.clone, ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("index.lock: %v, want no such file", err)
+	}
+}
+
+// originHostCases are the origins with and without the GitHub token.
+var originHostCases = map[string]struct {
+	url       string // empty: the local path of the remote
+	wantToken bool
+}{
+	"GitHub host":    {"https://github.com/acme/app.git", true},
+	"different host": {"https://gitlab.example.com/acme/app.git", false},
+	"local path":     {"", false},
+}
+
+// setOriginHost gives the clone the origin url, which git rewrites to the
+// local remote.
+func setOriginHost(t *testing.T, clone, remote, url string) {
+	t.Helper()
+	if url == "" {
+		return
+	}
+	chatCloneGit(t, clone, "remote", "set-url", "origin", url)
+	chatCloneGit(t, clone, "config", "url."+remote+".insteadOf", url)
+}
+
+// countTokenCalls installs a provider of a fake GitHub token and returns the
+// function that counts its calls.
+func countTokenCalls(t *testing.T) func() int64 {
+	t.Helper()
+	var calls atomic.Int64
+	SetGitCredentialProvider(func(context.Context) (string, error) {
+		calls.Add(1)
+		return testutil.FakeGitHubToken, nil
+	})
+	t.Cleanup(func() { SetGitCredentialProvider(nil) })
+	return calls.Load
 }
 
 func (f *chatCloneFixture) identity(t *testing.T, dir string) {
@@ -403,65 +502,280 @@ func TestChatClone_FolderInsideAnotherRepository(t *testing.T) {
 	}
 }
 
-// The update ends at its own time limit, and the time limit of the turn, which
-// is shorter here, starts after it.
-func TestChatClone_BlockedUpdateEndsAtItsTimeLimit(t *testing.T) {
+// The turn waits for a slow fetch at most for its time limit, and the time
+// limit of the turn itself, which is shorter here, starts after it. The fetch
+// ends at its own limit; until then a second turn says that an update runs.
+func TestChatClone_BlockedFetchEndsAtItsTimeLimit(t *testing.T) {
 	f := newChatCloneFixture(t, "main")
 	f.push(t, "new.txt", "one")
-	f.uploadPack(t, "exec sleep 10")
+	f.uploadPack(t, "exec sleep 20")
 	f.runner.chatClones.timeout = time.Second
+	f.runner.chatClones.fetchTimeout = 5 * time.Second
 
 	started := time.Now()
 	res, err := f.runner.ExecuteChatTurn(context.Background(), ChatTurn{ProjectPath: f.clone, Text: "q", Timeout: 900 * time.Millisecond}, nil)
 	if err != nil || res.Partial || res.Text != "ok" {
 		t.Fatalf("turn = %+v, err %v, want a full answer", res, err)
 	}
-	if elapsed := time.Since(started); elapsed < time.Second || elapsed > 6*time.Second {
-		t.Errorf("the turn took %v, want the 1s limit of the update", elapsed)
+	if elapsed := time.Since(started); elapsed < time.Second || elapsed > 3*time.Second {
+		t.Errorf("the turn took %v, want the 1s limit of the wait", elapsed)
 	}
 	if f.seen[0] != "" {
 		t.Errorf("the backend saw new.txt = %q, want the old files", f.seen[0])
 	}
 	f.wantOneWarn(t, "time limit of 1s reached")
 
-	// The update is over: the next turn does not wait for what is left of it.
+	f.turn(t)
+	lines := f.logs.aboveDebug()
+	if len(lines) != 2 || !strings.Contains(lines[1], "level=WARN") || !strings.Contains(lines[1], "an earlier update of the clone still runs") {
+		t.Errorf("lines above Debug = %q, want a second Warn that an update still runs", lines)
+	}
+
+	// The fetch is over: the next turn does not wait for what is left of it.
+	f.waitIdle(t)
 	started = time.Now()
 	f.turn(t)
 	if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
 		t.Errorf("the next turn took %v, want no wait", elapsed)
 	}
+	f.logs.want(t, "the fetch reached its time limit of 5s")
 }
 
-// A merge that outlives the time limit keeps the lock: the next turn waits
-// for its end. The post-merge hook holds the merge and marks its end.
-// mutation pin: release the lock when refreshCloneForChat returns -> this test fails
-func TestChatClone_NextTurnWaitsForRunningMerge(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the hook is a shell script")
+// A fetch that ends after the time limit of its turn is not lost: it moves
+// nothing then, and the next turn merges it, before its own fetch when the
+// interval has passed.
+func TestChatClone_NextTurnMergesALateFetch(t *testing.T) {
+	for name, tt := range map[string]struct {
+		interval    time.Duration
+		wantFetches int
+	}{
+		"inside the interval": {0, 1},
+		"after the interval":  {time.Nanosecond, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			fetches := f.countUpdates(t, "2")
+			f.push(t, "new.txt", "one")
+			f.runner.chatClones.timeout = time.Second
+			f.runner.chatClones.interval = tt.interval
+			before := f.head(t)
+
+			if got := f.turn(t); got != "" {
+				t.Errorf("the backend saw new.txt = %q, want the old files", got)
+			}
+			f.waitIdle(t)
+			if got := chatCloneGit(t, f.clone, "rev-parse", "origin/main"); got != f.remoteHead(t) {
+				t.Fatal("the fetch did not go on after the turn")
+			}
+			if got := f.head(t); got != before {
+				t.Errorf("head = %s after the late fetch, want %s", got, before)
+			}
+			f.wantOneWarn(t, "time limit of 1s reached")
+
+			if got := f.turn(t); got != "one" {
+				t.Errorf("the backend of the next turn saw new.txt = %q, want the pushed content", got)
+			}
+			f.wantMerged(t)
+			f.waitIdle(t)
+			if got := fetches(); got != tt.wantFetches {
+				t.Errorf("%d fetches, want %d", got, tt.wantFetches)
+			}
+		})
 	}
+}
+
+// A merge that is slower than the time limit of the turn ends well: the turn
+// returns at its limit, and the lock is held until the end of the merge, so
+// the next turn waits for it.
+// mutation pin: release the lock when refreshCloneForChat returns -> this test fails
+// mutation pin: the limit of the turn for the merge -> this test fails
+func TestChatClone_SlowMergeEndsWell(t *testing.T) {
 	f := newChatCloneFixture(t, "main")
 	f.push(t, "new.txt", "one")
 	marker := filepath.Join(t.TempDir(), "merged")
-	hooks := t.TempDir()
-	hook := fmt.Sprintf("#!/bin/sh\nsleep 3\necho done > '%s'\n", marker)
-	if err := os.WriteFile(filepath.Join(hooks, "post-merge"), []byte(hook), 0o755); err != nil { //nolint:gosec // hook must be executable
-		t.Fatal(err)
-	}
-	chatCloneGit(t, f.clone, "config", "core.hooksPath", hooks)
-	f.runner.chatClones.timeout = 2 * time.Second
+	f.smudge(t, fmt.Sprintf("sleep 4\necho done > '%s'\ncat", marker))
+	f.runner.chatClones.timeout = 3 * time.Second
 
+	started := time.Now()
 	f.turn(t)
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
+		t.Errorf("the turn took %v, want the 3s limit of the wait", elapsed)
+	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the merge ended before the time limit: the test shows nothing")
 	}
-	f.turn(t)
-	if _, err := os.Stat(marker); err != nil {
-		t.Errorf("the second turn did not wait for the merge: %v", err)
+	if got := f.turn(t); got != "one" {
+		t.Errorf("the backend of the second turn saw new.txt = %q, want it to wait for the merge", got)
 	}
-	f.wantOneWarn(t, "time limit of 2s reached")
+	f.wantMerged(t)
+	f.wantOneWarn(t, "time limit of 3s reached")
 }
 
-// A cancelled turn ends as before and its update is no problem to report.
+// A child of the merge that holds the output pipe does not hold the lock of
+// the clone, whether git waits for it or not.
+// mutation pin: fastForwardClone without the WaitDelay -> this test fails
+func TestChatClone_ChildOfTheMergeKeepsNoLock(t *testing.T) {
+	for name, tt := range map[string]struct {
+		smudge  string
+		merged  bool
+		wantLog string
+	}{
+		"git waits for the child": {"sleep 20 &\ncat", false, "the merge reached its time limit of 2s"},
+		"git ends before it":      {"sleep 20 >/dev/null &\ncat", true, "clone is up to date with origin"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			f.smudge(t, tt.smudge)
+			f.runner.chatClones.timeout = time.Second
+			f.runner.chatClones.mergeTimeout = 2 * time.Second
+			f.runner.chatClones.mergeWaitDelay = 2 * time.Second
+
+			started := time.Now()
+			f.turn(t)
+			f.waitIdle(t)
+			if elapsed := time.Since(started); elapsed > 10*time.Second {
+				t.Errorf("the lock was free after %v, want the limit of the merge and the wait delay", elapsed)
+			}
+			f.logs.want(t, tt.wantLog)
+			if _, err := os.Stat(filepath.Join(f.clone, ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("index.lock: %v, want no such file", err)
+			}
+			if tt.merged {
+				f.wantMerged(t)
+			}
+			started = time.Now()
+			f.turn(t)
+			if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
+				t.Errorf("the next turn took %v, want no wait", elapsed)
+			}
+		})
+	}
+}
+
+// No hook of the clone runs for the fetch and for the merge.
+// mutation pin: the merge without secretpatterns.HooksOffArgs -> this test fails
+func TestChatClone_RunsNoHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hooks are shell scripts")
+	}
+	f := newChatCloneFixture(t, "main")
+	f.push(t, "new.txt", "one")
+	hooks, markers := t.TempDir(), t.TempDir()
+	for _, hook := range []string{"post-merge", "reference-transaction"} {
+		body := fmt.Sprintf("#!/bin/sh\necho ran > '%s'\n", filepath.Join(markers, hook))
+		if err := os.WriteFile(filepath.Join(hooks, hook), []byte(body), 0o755); err != nil { //nolint:gosec // hook must be executable
+			t.Fatal(err)
+		}
+	}
+	chatCloneGit(t, f.clone, "config", "core.hooksPath", hooks)
+
+	f.turn(t)
+
+	f.wantMerged(t)
+	ran, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hook := range ran {
+		t.Errorf("the %s hook of the clone ran", hook.Name())
+	}
+}
+
+// A locked origin/main: git updates only FETCH_HEAD, a file that each fetch
+// in the clone writes. The update fetches one more time and never merges it.
+// mutation pin: accept the ref FETCH_HEAD in chatCloneUpdate.fetch -> this test fails
+func TestChatClone_FetchHeadIsNotMerged(t *testing.T) {
+	for name, tt := range map[string]struct {
+		upload string // runs before the second fetch answers
+		want   string
+	}{
+		"locked for both fetches": {"", ""},
+		"free for the second one": {"rm -f '%s'", "one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			lock := filepath.Join(f.clone, ".git", "refs", "remotes", "origin", "main.lock")
+			writeChatCloneFile(t, filepath.Dir(lock), filepath.Base(lock), "")
+			release := ":"
+			if tt.upload != "" {
+				release = fmt.Sprintf(tt.upload, lock)
+			}
+			count := filepath.Join(t.TempDir(), "fetches")
+			f.uploadPack(t, fmt.Sprintf("[ -e '%s' ] && %s\necho fetch >> '%s'\nexec git-upload-pack \"$@\"", count, release, count))
+			f.runner.chatClones.fetchRetryDelay = 10 * time.Millisecond
+			before := f.head(t)
+
+			if got := f.turn(t); got != tt.want {
+				t.Errorf("the backend saw new.txt = %q, want %q", got, tt.want)
+			}
+
+			raw, err := os.ReadFile(count)
+			if err != nil || strings.Count(string(raw), "fetch") != 2 {
+				t.Errorf("fetches = %q, %v, want 2", raw, err)
+			}
+			if tt.want != "" {
+				f.wantMerged(t)
+				return
+			}
+			if got := f.head(t); got != before {
+				t.Errorf("head = %s, want %s: FETCH_HEAD was merged", got, before)
+			}
+			f.wantOneWarn(t, "two fetches did not update origin/main")
+		})
+	}
+}
+
+// The configured base branch wins over the branch of origin/HEAD.
+// mutation pin: chatCloneUpdate.baseBranch without the configured branch -> this test fails
+func TestChatClone_ConfiguredBaseBranch(t *testing.T) {
+	for clone, want := range map[string]string{"develop": "one", "main": ""} {
+		t.Run("clone on "+clone, func(t *testing.T) {
+			ResetSecretGateConfigForTest()
+			t.Cleanup(ResetSecretGateConfigForTest)
+			f := newChatCloneFixture(t, "main")
+			chatCloneGit(t, f.pusher, "push", "-q", "origin", "HEAD:develop")
+			chatCloneGit(t, f.clone, "fetch", "-q", "origin")
+			chatCloneGit(t, f.clone, "checkout", "-q", "-B", clone, "origin/"+clone)
+			SetSecretGateProject(f.clone, SecretGateProject{DefaultBranch: "develop"})
+			f.branch = clone
+			f.push(t, "new.txt", "one")
+
+			if got := f.turn(t); got != want {
+				t.Errorf("the backend saw new.txt = %q, want %q", got, want)
+			}
+			if want == "" {
+				f.wantOneWarn(t, `not on the default branch`)
+				return
+			}
+			f.wantMerged(t)
+		})
+	}
+}
+
+// Only an origin on a GitHub host gets the GitHub token.
+// mutation pin: the token for each host in chatCloneUpdate.fetch -> this test fails
+func TestChatClone_TokenOnlyForGitHubHost(t *testing.T) {
+	for name, tt := range originHostCases {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			setOriginHost(t, f.clone, f.remote, tt.url)
+			calls := countTokenCalls(t)
+
+			if got := f.turn(t); got != "one" {
+				t.Errorf("the backend saw new.txt = %q, want the pushed content", got)
+			}
+			if got := calls() > 0; got != tt.wantToken {
+				t.Errorf("token provider called = %v, want %v", got, tt.wantToken)
+			}
+		})
+	}
+}
+
+// A cancelled turn ends as before and its update is no problem to report. It
+// does not count as a try: the next turn in the interval starts an update.
 func TestChatClone_CancelledTurn(t *testing.T) {
 	f := newChatCloneFixture(t, "main")
 	f.uploadPack(t, "exec sleep 10")
@@ -474,6 +788,15 @@ func TestChatClone_CancelledTurn(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Errorf("the cancelled turn took %v", elapsed)
+	}
+
+	// refreshCloneForChat and no turn: the backend blocks.
+	updates := f.countUpdates(t, "0")
+	f.push(t, "new.txt", "one")
+	f.runner.refreshCloneForChat(context.Background(), f.clone)
+	f.wantMerged(t)
+	if got := updates(); got != 1 {
+		t.Errorf("%d updates in the next turn, want 1", got)
 	}
 	if lines := f.logs.aboveDebug(); len(lines) != 0 {
 		t.Errorf("lines above Debug: %q", lines)

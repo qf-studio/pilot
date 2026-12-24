@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/executor/secretpatterns"
 )
 
 // PooledWorktree represents a worktree in the pool.
@@ -691,6 +693,19 @@ func fetchHeadWasWritten(output string) bool {
 	return strings.Contains(output, "-> FETCH_HEAD")
 }
 
+// originFetchOptions are the options of a caller of fetchOriginBranchForWorktree
+// that is no worktree creation; the zero value is the fetch for a worktree.
+type originFetchOptions struct {
+	// quiet logs a failed fetch at Debug and not at Warn: the caller reports
+	// the returned error itself.
+	quiet bool
+	// hooksOff runs the fetch with no hook and no fsmonitor program of the
+	// repository, with or without the GitHub token.
+	hooksOff bool
+	// ambientLogin leaves the GitHub token out: the remote is no GitHub host.
+	ambientLogin bool
+}
+
 // fetchOriginBranchForWorktree fetches origin/<branch> in repoDir and resolves
 // the ref that should be used as the freshest available base for a new
 // worktree.
@@ -713,19 +728,28 @@ func fetchHeadWasWritten(output string) bool {
 // branch is the repository's base branch (see WorktreeManager.resolveBaseBranch),
 // not necessarily "main"; a branch that does not exist on the remote is a hard
 // failure (step 4), never a fallback to some other branch.
-//
-// failLevel is the level of the log lines about a failed fetch, Warn when not
-// given; a caller that reports the returned error itself gives a lower one.
-func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, failLevel ...slog.Level) (string, error) {
+func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, options ...originFetchOptions) (string, error) {
 	baseRef := "origin/" + branch
+	var opts originFetchOptions
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	level := slog.LevelWarn
-	if len(failLevel) > 0 {
-		level = failLevel[0]
+	if opts.quiet {
+		level = slog.LevelDebug
+	}
+	args := []string{"fetch", "origin", branch}
+	if opts.hooksOff {
+		args = append(secretpatterns.HooksOffArgs(), args...)
 	}
 
 	runFetch := func() (output string, headWritten bool, err error) {
-		fetchCmd := gitCommandIn(ctx, repoDir, "fetch", "origin", branch)
-		withGitCredentials(ctx, fetchCmd)
+		fetchCmd := gitCommandIn(ctx, repoDir, args...)
+		if opts.ambientLogin {
+			appendGitEnv(fetchCmd, gitNoPromptEnv)
+		} else {
+			withGitCredentials(ctx, fetchCmd)
+		}
 		out, fetchErr := fetchCmd.CombinedOutput()
 		return string(out), fetchHeadWasWritten(string(out)), fetchErr
 	}
