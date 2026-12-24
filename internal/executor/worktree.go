@@ -704,6 +704,9 @@ type originFetchOptions struct {
 	hooksOff bool
 	// ambientLogin leaves the GitHub token out: the remote is no GitHub host.
 	ambientLogin bool
+	// noPrompt keeps git from a login prompt on the terminal of the daemon,
+	// with or without the GitHub token.
+	noPrompt bool
 }
 
 // fetchOriginBranchForWorktree fetches origin/<branch> in repoDir and resolves
@@ -745,10 +748,11 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, o
 
 	runFetch := func() (output string, headWritten bool, err error) {
 		fetchCmd := gitCommandIn(ctx, repoDir, args...)
-		if opts.ambientLogin {
-			appendGitEnv(fetchCmd, gitNoPromptEnv)
-		} else {
+		if !opts.ambientLogin {
 			withGitCredentials(ctx, fetchCmd)
+		}
+		if opts.noPrompt {
+			appendGitEnv(fetchCmd, gitNoPromptEnv)
 		}
 		out, fetchErr := fetchCmd.CombinedOutput()
 		return string(out), fetchHeadWasWritten(string(out)), fetchErr

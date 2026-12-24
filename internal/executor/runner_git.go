@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/qf-studio/pilot/internal/executor/secretpatterns"
+	"github.com/qf-studio/pilot/internal/procgroup"
 )
 
 // syncMainBranch syncs the local main branch with origin after task completion.
@@ -55,9 +56,9 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 
 	remoteRef := "origin/" + currentBranch
 
-	// Fetch the matching remote ref. The hooks are off as in a fetch with the
-	// token, and only a GitHub host gets the token.
-	fetchCmd := gitCommandIn(ctx, repoPath, append(secretpatterns.HooksOffArgs(), "fetch", "origin", currentBranch)...)
+	// Fetch the matching remote ref. Only a GitHub host gets the token, and only
+	// a fetch with the token has the hooks off (withGitCredentials).
+	fetchCmd := gitCommandIn(ctx, repoPath, "fetch", "origin", currentBranch)
 	if originOnGitHub(ctx, repoPath) {
 		withGitCredentials(ctx, fetchCmd)
 	} else {
@@ -87,14 +88,22 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 	return nil
 }
 
-// gitNoPromptEnv keeps a fetch with the ambient git login from a prompt on the
-// terminal of the daemon, as withGitCredentials does for one with the token.
+// gitNoPromptEnv keeps a fetch from a login prompt on the terminal of the
+// daemon. withGitCredentials sets it only when it has a token.
 const gitNoPromptEnv = "GIT_TERMINAL_PROMPT=0"
 
 // originOnGitHub reports whether the origin of the clone at dir is on a GitHub
 // host, the only host that gets the GitHub token. A local path is none.
+//
+// Decision: it reads the URL that a fetch uses, after the url.<base>.insteadOf
+// rewrites, and not the configured one of originURL: the token goes to the
+// host that git connects to.
 func originOnGitHub(ctx context.Context, dir string) bool {
-	return isGitHubHost(parseRemoteHost(originURL(ctx, dir)))
+	out, err := gitCommandIn(ctx, dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return false
+	}
+	return isGitHubHost(parseRemoteHost(strings.TrimSpace(string(out))))
 }
 
 // cloneMergeOptions are the limits and the arguments of fastForwardClone.
@@ -120,7 +129,7 @@ func fastForwardClone(ctx context.Context, repoPath, ref string, m cloneMergeOpt
 	defer cancel()
 	cmd := gitCommandIn(mergeCtx, repoPath, slices.Concat(m.gitArgs, []string{"merge", "--ff-only"}, m.options, []string{ref})...)
 	if !gitRouteFailed(cmd) {
-		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.Cancel = func() error { return terminateGit(cmd, m.waitDelay) }
 		cmd.WaitDelay = m.waitDelay
 	}
 	raw, err := cmd.CombinedOutput()
@@ -133,6 +142,24 @@ func fastForwardClone(ctx context.Context, repoPath, ref string, m cloneMergeOpt
 		err = fmt.Errorf("the merge reached its time limit of %s: %w", m.timeout, err)
 	}
 	return output, err
+}
+
+// terminateGit sends SIGTERM to a git command whose context has ended. On the
+// agent route the daemon may signal neither sudo nor git, so the signal goes to
+// the process group through sudo, and so does the SIGKILL after waitDelay: the
+// kill of os/exec does not reach that group.
+func terminateGit(cmd *exec.Cmd, waitDelay time.Duration) error {
+	agentUser, agent := agentCmdUser(cmd)
+	if !agent {
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	err := killAgentProcessGroup(cmd, agentUser, syscall.SIGTERM)
+	for end := time.Now().Add(waitDelay); procgroup.Alive(cmd.Process.Pid); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			return killAgentProcessGroup(cmd, agentUser, syscall.SIGKILL)
+		}
+	}
+	return err
 }
 
 const (
@@ -196,7 +223,8 @@ type chatCloneState struct {
 	// that ended because its turn was cancelled does not count.
 	lastStart time.Time
 	// mergeDue is true when a fetch ended well after its turn had stopped
-	// waiting: the next turn merges what it fetched.
+	// waiting: the next turn merges what it fetched. It stays true when that
+	// merge fails, until a merge or a new fetch ends well.
 	mergeDue bool
 }
 
@@ -228,9 +256,9 @@ func (u *chatCloneUpdates) state(path string) *chatCloneState {
 // fast-forwards the clone to it, so that a chat turn reads the newest merged
 // code (TASK-697). It starts at most one fetch per clone in the interval and
 // returns within the timeout, also when the update goes on: a fetch or a merge
-// that has started ends at its own limit, with the lock of the clone held. It
-// returns no error: a problem gives a Warn line and the turn runs with the
-// clone as it is.
+// that has started ends at its own limit, with the lock of the clone held, and
+// counts in RunsInFlight until then. It returns no error: a problem gives a
+// Warn line and the turn runs with the clone as it is.
 func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
 	log := r.log.With(slog.String("project", projectPath))
 	skip := func(reason string) {
@@ -322,13 +350,17 @@ func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
 			warn(err)
 		}
 	case <-limitCtx.Done():
+		// The run of the turn ends with the turn, so an update that outlives
+		// it counts as a run of its own: a restart must not cut its merge.
+		endRun := beginRunInFlight()
 		if chatTurnCancelled(limitCtx) {
 			skip(errChatTurnCancelled.Error())
-			return
+		} else {
+			warn(fmt.Errorf("time limit of %s reached, the update goes on in the background", timeout))
 		}
-		warn(fmt.Errorf("time limit of %s reached, the update goes on in the background", timeout))
 		go func() {
-			if err := <-done; err != nil {
+			defer endRun()
+			if err := <-done; err != nil && !errors.Is(err, errChatTurnCancelled) {
 				log.Warn("Chat: the clone update in the background failed", slog.Any("reason", err))
 			}
 		}()
@@ -362,9 +394,13 @@ func (u chatCloneUpdate) run(ctx context.Context) error {
 	}
 	if u.state.mergeDue {
 		// Before a new fetch, which can be slow again.
-		u.state.mergeDue = false
-		if err := u.fastForward(ctx, branch); err != nil {
-			return err
+		err := u.fastForward(ctx, branch)
+		u.state.mergeDue = err != nil
+		if err != nil {
+			if !u.fetchDue {
+				return err
+			}
+			u.log.Warn("Chat: the merge of the last fetch failed, a new fetch follows", slog.Any("reason", err))
 		}
 	}
 	if !u.fetchDue {
@@ -373,6 +409,7 @@ func (u chatCloneUpdate) run(ctx context.Context) error {
 	if err := u.fetch(ctx, branch); err != nil {
 		return err
 	}
+	u.state.mergeDue = false
 	if chatTurnCancelled(ctx) {
 		return errChatTurnCancelled
 	}
@@ -437,7 +474,7 @@ func (u chatCloneUpdate) fetch(ctx context.Context, branch string) error {
 		return fmt.Errorf("the fetch reached its time limit of %s", u.fetchTimeout)
 	}
 
-	opts := originFetchOptions{quiet: true, hooksOff: true, ambientLogin: !originOnGitHub(fetchCtx, u.repoPath)}
+	opts := originFetchOptions{quiet: true, hooksOff: true, ambientLogin: !originOnGitHub(fetchCtx, u.repoPath), noPrompt: true}
 	type result struct {
 		ref string
 		err error
