@@ -1,6 +1,6 @@
 # TASK-697: A chat turn answers from the newest main — the engine fetches and fast-forwards the project clone before the turn
 
-**Status**: 🚧 **12-24 10:07Z: #7213 is merged ([PR 7215](https://github.com/qf-studio/pilot/pull/7215), 10:06Z), before the scheduled release of 15:00Z. The session review confirmed the repair (seven mutations, each one fails a test) and found three rarer cases: a merge that is stopped at its 5 minutes leaves half-written files, a restart can cut a merge that outlives its turn, and git can ask for a login on the daemon terminal. Founder decision (12-24, option A): merge, and one more ticket, dispatched as [pilot#7216](https://github.com/qf-studio/pilot/issues/7216) (`pilot` + `no-decompose`, draft hold); the release does not wait for it. KNOWN LIMITS (no ticket): two projects that share one repository can get the wrong base branch; a git alias as the origin URL gets no token; a host with "github" in its name gets the token.** Before: 🚧 **12-24 09:06Z: #7210 is merged ([PR 7212](https://github.com/qf-studio/pilot/pull/7212)); the session review found seven faults of the update (the merge is killed at 15 seconds, hooks run, a shared FETCH_HEAD, the configured base branch is ignored, a held lock, a slow fetch never ends, the GitHub token goes to each host). Founder decision (12-24, option A): one repair ticket, dispatched as [pilot#7213](https://github.com/qf-studio/pilot/issues/7213) (`pilot` + `no-decompose`, draft hold). It must merge BEFORE the scheduled release of this repository (each day 16:00 Berlin = 15:00Z). KNOWN LIMITS (no ticket): the files can change while a second chat reads them; the update stops when a team commits its own `.agent` folder over the copies of Pilot.** Before: 🚀 **DISPATCHED 12-23 16:18Z → [pilot#7210](https://github.com/qf-studio/pilot/issues/7210) (`pilot` + `no-decompose`): the project clone is fetched and fast-forwarded before a chat turn. The pull request is held as a draft for a session review.** Before: 🚧 **12-23: planned with the founder's word of 12-23 ("yes"). One ticket is ready for dispatch.**
+**Status**: 🚧 **12-24 20:47Z: v2.347.1 is released (12-24 15:06Z) with PR 7212, PR 7215 and PR 7220 (small corrections of the review after the merge); the founder box and the canary run it. PR 7219 for #7216 is closed with no merge (founder decision, 12-24): the ticket text said that nothing ends a merge, so a merge that hangs held the self-upgrade with no end. One smaller ticket replaces it: [pilot#7222](https://github.com/qf-studio/pilot/issues/7222) (`pilot` + `no-decompose`, draft hold): the merge gets 30 minutes, the self-upgrade waits for it, no login prompt in the merge. Open: the proof on the canary (approved, the console session does it).** Before: 🚧 **12-24 10:07Z: #7213 is merged ([PR 7215](https://github.com/qf-studio/pilot/pull/7215), 10:06Z), before the scheduled release of 15:00Z. The session review confirmed the repair (seven mutations, each one fails a test) and found three rarer cases: a merge that is stopped at its 5 minutes leaves half-written files, a restart can cut a merge that outlives its turn, and git can ask for a login on the daemon terminal. Founder decision (12-24, option A): merge, and one more ticket, dispatched as [pilot#7216](https://github.com/qf-studio/pilot/issues/7216) (`pilot` + `no-decompose`, draft hold); the release does not wait for it. KNOWN LIMITS (no ticket): two projects that share one repository can get the wrong base branch; a git alias as the origin URL gets no token; a host with "github" in its name gets the token.** Before: 🚧 **12-24 09:06Z: #7210 is merged ([PR 7212](https://github.com/qf-studio/pilot/pull/7212)); the session review found seven faults of the update (the merge is killed at 15 seconds, hooks run, a shared FETCH_HEAD, the configured base branch is ignored, a held lock, a slow fetch never ends, the GitHub token goes to each host). Founder decision (12-24, option A): one repair ticket, dispatched as [pilot#7213](https://github.com/qf-studio/pilot/issues/7213) (`pilot` + `no-decompose`, draft hold). It must merge BEFORE the scheduled release of this repository (each day 16:00 Berlin = 15:00Z). KNOWN LIMITS (no ticket): the files can change while a second chat reads them; the update stops when a team commits its own `.agent` folder over the copies of Pilot.** Before: 🚀 **DISPATCHED 12-23 16:18Z → [pilot#7210](https://github.com/qf-studio/pilot/issues/7210) (`pilot` + `no-decompose`): the project clone is fetched and fast-forwarded before a chat turn. The pull request is held as a draft for a session review.** Before: 🚧 **12-23: planned with the founder's word of 12-23 ("yes"). One ticket is ready for dispatch.**
 **Created**: 2026-12-23
 **Assignee**: Pilot
 
@@ -44,7 +44,7 @@ A chat turn on a box with worktree isolation reads the newest state of the defau
 
 - [x] 3. The update is safe: no hooks, no wrong commit, no broken copy, the right branch, and no token for a different host. (#7213, needs 1)
 
-- [ ] 4. A slow merge is never stopped halfway, a restart waits for it, and no login prompt opens on the daemon terminal. (#7216, needs 3)
+- [ ] 4. A slow merge has 30 minutes, the self-upgrade waits for it, and no login prompt opens in the merge. (#7222, replaces #7216, which is closed; needs 3)
 
 ### Phase 2: The proof
 - [ ] 2. After a release: the console session asks the canary chat about code that merged after the last ticket run of that box. (operator, needs 1, 3)
@@ -273,6 +273,62 @@ Two projects of the config that share one repository. A git alias (insteadOf) as
 
 ---
 
+### LEG C4 — repo: qf-studio/pilot — title: fix(chat): a slow merge of the project clone gets 30 minutes and the self-upgrade waits for it — a new limit, a count that the upgrade reads, and no login prompt in the merge
+
+probe: present qf-studio/pilot func[[:space:]]fastForwardClone\(
+probe: present qf-studio/pilot chatCloneMergeTimeout[[:space:]]*=[[:space:]]*5
+probe: present qf-studio/pilot func[[:space:]]newUpgradeTaskChecker\(
+probe: present qf-studio/pilot gitNoPromptEnv[[:space:]]*=
+probe: absent  qf-studio/pilot func[[:space:]]CloneMergesInFlight\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-697. `fastForwardClone` in `internal/executor/runner_git.go` runs `git merge --ff-only` in the project clone, for a chat turn (`refreshCloneForChat`) and for `syncMainBranch`. Three rare faults are left after the pull requests 7215 and 7220:
+
+A. The merge gets SIGTERM after 5 minutes. Git then removes index.lock, but the files that it already wrote stay and HEAD stays at the old commit, so each later fast-forward fails until a person cleans the clone. A large repository or a slow smudge filter (git-lfs) can need more than 5 minutes.
+B. The merge can go on after its chat turn. Pull request 7220 counts such an update in `RunsInFlight`, but the self-upgrade does not read that count: it waits for the ids of the checker that `newUpgradeTaskChecker` in `cmd/pilot/main.go` builds. So an upgrade can restart the daemon during the merge, with the same result as A.
+C. The checkout of a merge can contact the remote (git-lfs, a partial clone). The merge command has no GIT_TERMINAL_PROMPT=0, so git can ask for a login on the terminal of the daemon.
+
+The closed pull request 7219 removed the limit of the merge. That was wrong: a merge that hangs then held the upgrade and the lock of the clone with no end. Keep a limit.
+
+## Scope
+
+1. (A) Change chatCloneMergeTimeout from 5 to 30 minutes. The stop at the limit stays as it is today: SIGTERM, then SIGKILL after the wait delay, also on the agent route. Do not remove the limit, and do not add a clean-up of the files in the clone.
+2. (A) When the limit ends a merge, the error that the callers log at Warn says that the clone can hold half-written files and that a person must clean it. The Warn line of each caller already has the path of the clone.
+3. (B) Add a count of the merges that run now: an exported function CloneMergesInFlight in `internal/executor/runs_in_flight.go`. `fastForwardClone` adds one before git starts and takes it off when the git command has returned, for both callers. `RunsInFlight` and its callers do not change.
+4. (B) Add a wrapper of the upgrade checker in `cmd/pilot/upgrade.go`, in the shape of bootstrapAwareTaskChecker: the inner checker first, then the merges, one time limit for both waits, an error that wraps executor.ErrDrainTimeout at the end of the limit. While a merge runs, its list of ids holds one more id, clone-merge. `newUpgradeTaskChecker` puts it around each choice, also with no store. The limit of item 1 bounds this wait: a merge that hangs holds the upgrade for 30 minutes and the wait delay at most.
+5. (C) The merge command gets GIT_TERMINAL_PROMPT=0 with `appendGitEnv`, for both callers.
+6. No change of these rules: a cancelled run waits for the end of its merge; `syncMainBranch` returns only after the merge has ended; a chat turn waits 15 seconds at most.
+7. Update the comments that name 5 minutes or list what the upgrade waits for.
+
+## Tests
+
+Use the fixtures of `internal/executor/chat_clone_test.go`, with no GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE in the environment of each git command. No test waits longer than about 10 seconds.
+
+- A: a merge that is ended by its limit (set short) gives an error with the text about the half-written files.
+- A: a test pins the value of chatCloneMergeTimeout to 30 minutes.
+- B: `CloneMergesInFlight` is 1 while a slow merge runs after its chat turn has returned, and 0 after the merge. The same for `syncMainBranch`, and for a merge that fails.
+- B: in `cmd/pilot/upgrade_bootstrap_test.go`: the wrapper waits while a merge runs, returns when it ends, and returns ErrDrainTimeout at its time limit; its ids hold clone-merge only while a merge runs; `newUpgradeTaskChecker` returns the wrapper with and with no store.
+- C: a smudge filter writes its environment to a file: GIT_TERMINAL_PROMPT is 0, for both callers.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'ChatClone|SyncMain|RunsInFlight|CloneMerge'` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'TaskChecker|Upgrade'` passes; paste the output into the PR body.
+- [ ] Remove the count from fastForwardClone -> the test of CloneMergesInFlight fails
+- [ ] Return the inner checker from newUpgradeTaskChecker with no wrapper -> the test of the upgrade checker fails
+- [ ] Remove GIT_TERMINAL_PROMPT=0 from the merge -> the test of the environment fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The repair of a clone that already has half-written files. A restart of the daemon by a person or by the operating system during a merge. Two projects of the config that share one repository. The rule of `isGitHubHost`. The fetch before the merge.
+
+---
+
 ## Refs
 
 - The report of the console session of 12-23 (the canary chat turn).
@@ -286,3 +342,4 @@ Two projects of the config that share one repository. A git alias (insteadOf) as
 - C1 → https://github.com/qf-studio/pilot/issues/7210
 - C2 → https://github.com/qf-studio/pilot/issues/7213
 - C3 → https://github.com/qf-studio/pilot/issues/7216
+- C4 → https://github.com/qf-studio/pilot/issues/7222
