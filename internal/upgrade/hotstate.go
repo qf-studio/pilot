@@ -35,7 +35,9 @@ type HotUpgradeState struct {
 	// MaxWaitUntil is when OnMaxWait fires; zero when no drain runs. During
 	// the first window it assumes the window runs its full TaskTimeout.
 	MaxWaitUntil time.Time
-	// BlockedBy holds the ids of the running tasks the drain waits for.
+	// BlockedBy holds the ids of what the drain waits for: the running tasks,
+	// and clone-merge, which is no task id, while a merge in a project clone
+	// runs (GH-7222).
 	BlockedBy []string
 }
 
