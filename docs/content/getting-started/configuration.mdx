@@ -304,6 +304,7 @@ executor:
 | `pre_pr_review.passes` | int | `1` | Reviewer passes: `1`, or `2` for a hunk pass plus an adjacent pass whose defects are united by location; the timeout is shared |
 | `pre_pr_review.skip_complexity` | []string | `[trivial]` | Task complexities that skip the review |
 | `use_worktree` | bool | `true` | Execute tasks in isolated git worktrees (enables execution with uncommitted changes). On by default; an explicit `false` runs in direct mode and logs a startup warning: `executor.use_worktree is false: tasks edit the project clone in place; a killed phase can leave the clone dirty and block later tasks (set use_worktree: true or remove the key)` |
+| `sync_main_after_task` | bool | `false` | After a ticket run, fetch `origin` and fast-forward the project clone when it is on `main` or `master`. The sync runs before the pull request of that run merges. With worktree isolation on (`use_worktree`), a chat turn updates the clone by itself, whatever this key says. |
 | `api_base_url` | string | `""` | Anthropic-compatible endpoint (e.g. Z.AI, OpenRouter). See [Custom Providers](/guides/custom-providers). |
 | `api_auth_token` | string | `""` | Auth token for the custom provider. Supports `${ENV_VAR}` expansion. |
 | `default_model` | string | `""` | Model name for the custom provider (e.g. `glm-4.6`). |

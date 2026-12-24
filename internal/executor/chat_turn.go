@@ -131,6 +131,9 @@ type ChatTurnResult struct {
 // Unlike Execute it builds no Task and touches no lifecycle: no task doc, no
 // branch or worktree, no quality gates, no PR. It therefore passes a nil task
 // to backendExecute, for which the worktree-isolation guard never fires.
+//
+// Before the session it fast-forwards the project clone to the newest default
+// branch (refreshCloneForChat); the timeout of the turn starts after that.
 func (r *Runner) ExecuteChatTurn(ctx context.Context, turn ChatTurn, onProgress func(message string)) (ChatTurnResult, error) {
 	defer beginRunInFlight()() // GH-7148
 	// GH-6016: one credential resolution per chat turn, before the spawn. An
@@ -140,6 +143,7 @@ func (r *Runner) ExecuteChatTurn(ctx context.Context, turn ChatTurn, onProgress 
 		return ChatTurnResult{BillingMode: string(BillingModeAPIKey)}, err
 	}
 	defer release()
+	r.refreshCloneForChat(ctx, turn.ProjectPath)
 	result, err := r.executeChatTurn(ctx, turn, onProgress)
 	result.BillingMode = cred.MemoryMode()
 	return result, err

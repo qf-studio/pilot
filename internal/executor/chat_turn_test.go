@@ -27,6 +27,8 @@ type chatFakeBackend struct {
 	// callEvents, when set, replaces events for the call with the same index
 	// and is emitted even when that call then returns an error.
 	callEvents [][]BackendEvent
+	// onExecute, when set, runs at the start of each call.
+	onExecute func(opts ExecuteOptions)
 }
 
 func (b *chatFakeBackend) Name() string      { return "chat-fake" }
@@ -42,6 +44,9 @@ func (b *chatFakeBackend) Execute(ctx context.Context, opts ExecuteOptions) (*Ba
 	}
 	b.mu.Unlock()
 
+	if b.onExecute != nil {
+		b.onExecute(opts)
+	}
 	if b.block {
 		<-ctx.Done()
 		return nil, ctx.Err()

@@ -178,10 +178,11 @@ func TestTokenCommandPushRunsNoSigningProgram(t *testing.T) {
 }
 
 // tokenCommandCallSites is the number of calls of withGitCredentials per
-// function of git.go and worktree.go. Each one gets the hooks-off arguments
+// function of git.go, worktree.go and runner_git.go. Each one gets the hooks-off arguments
 // from withGitCredentials; TestEachTokenCommandRunsNoRepositoryProgram runs
 // GetDiffAgainstOrigin, CommitsBehindMain, Pull and the fetch of the count
-// (remoteGitCmd), TestTokenCommandPushRunsNoSigningProgram the push.
+// (remoteGitCmd), TestTokenCommandPushRunsNoSigningProgram the push,
+// TestSyncMainBranch_FetchCarriesCredentials the fetch of syncMainBranch.
 var tokenCommandCallSites = map[string]int{
 	"git.go remoteGitCmd":                      1,
 	"git.go resolveGuardBaseRef":               1,
@@ -197,19 +198,20 @@ var tokenCommandCallSites = map[string]int{
 	"worktree.go preparePooledWorktree":        1,
 	"worktree.go fetchOriginBranchForWorktree": 1,
 	"worktree.go VerifyRemoteAccess":           1,
+	"runner_git.go syncMainBranch":             1,
 }
 
 // tokenCommandCallSiteCount is the sum of tokenCommandCallSites.
-const tokenCommandCallSiteCount = 15
+const tokenCommandCallSiteCount = 16
 
-// TestTokenCommandCallSitesAreKnown reads git.go and worktree.go: each call of
-// withGitCredentials is in tokenCommandCallSites and the count is
+// TestTokenCommandCallSitesAreKnown reads git.go, worktree.go and runner_git.go:
+// each call of withGitCredentials is in tokenCommandCallSites and the count is
 // tokenCommandCallSiteCount, so a new call site fails this test until its
 // author adds a case.
 func TestTokenCommandCallSitesAreKnown(t *testing.T) {
 	got := map[string]int{}
 	total := 0
-	for _, file := range []string{"git.go", "worktree.go"} {
+	for _, file := range []string{"git.go", "worktree.go", "runner_git.go"} {
 		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -238,7 +240,7 @@ func TestTokenCommandCallSitesAreKnown(t *testing.T) {
 		t.Fatalf("tokenCommandCallSites sums to %d, want %d", want, tokenCommandCallSiteCount)
 	}
 	if total != tokenCommandCallSiteCount {
-		t.Errorf("%d calls of withGitCredentials in git.go and worktree.go, want %d: add a case for the new call site to TestEachTokenCommandRunsNoRepositoryProgram", total, tokenCommandCallSiteCount)
+		t.Errorf("%d calls of withGitCredentials in git.go, worktree.go and runner_git.go, want %d: add a case for the new call site to TestEachTokenCommandRunsNoRepositoryProgram", total, tokenCommandCallSiteCount)
 	}
 	for site, n := range got {
 		if tokenCommandCallSites[site] != n {
