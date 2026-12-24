@@ -123,7 +123,7 @@ type runningTaskIDsSource interface {
 // `pilot task` or bootstrap command of the command line) and the short
 // classifier and judge calls are not in the number.
 //
-// Decision: the status source shares nothing with the drain checker of the
+// Decision: the status source does not call the drain checker of the
 // self-upgrade (GH-7137 used it): that checker calls ReconcileDeadOwners of
 // the monitor, so a GET would change state. Since GH-7148 it reads no store
 // either: a chat turn writes no row, and a row of a dead process or of a
@@ -775,6 +775,74 @@ func (c *bootstrapAwareTaskChecker) WaitForTasks(ctx context.Context, timeout ti
 			return ctx.Err()
 		case <-deadline.C:
 			return fmt.Errorf("%w: bootstrap session(s) still in progress: %v", executor.ErrDrainTimeout, ids)
+		case <-ticker.C:
+		}
+	}
+}
+
+// cloneMergeUpgradeID is the id under which a merge of a project clone holds
+// the self-upgrade.
+const cloneMergeUpgradeID = "clone-merge"
+
+// cloneMergeUpgradePollInterval is how often cloneMergeAwareTaskChecker
+// re-reads the count while it waits for a merge.
+const cloneMergeUpgradePollInterval = time.Second
+
+// cloneMergeAwareTaskChecker wraps the drain adapter of the self-upgrade so it
+// also waits for a fast-forward merge of a project clone (GH-7216). Such a
+// merge can outlive its ticket, or belong to a chat turn, which the inner
+// checkers do not see. It counts merges only: the other runs of
+// executor.RunsInFlight do not hold an upgrade.
+type cloneMergeAwareTaskChecker struct {
+	inner  upgrade.TaskChecker
+	merges func() int // executor.CloneMergesInFlight
+	// pollInterval is cloneMergeUpgradePollInterval; a field so a test can set it.
+	pollInterval time.Duration
+}
+
+func newCloneMergeAwareTaskChecker(inner upgrade.TaskChecker) *cloneMergeAwareTaskChecker {
+	return &cloneMergeAwareTaskChecker{
+		inner:        inner,
+		merges:       executor.CloneMergesInFlight,
+		pollInterval: cloneMergeUpgradePollInterval,
+	}
+}
+
+// GetRunningTaskIDs returns the ids of the inner checker plus
+// cloneMergeUpgradeID while a merge runs. The inner ids are read first: a
+// ticket starts its merge before it ends, so no merge is missed in between.
+func (c *cloneMergeAwareTaskChecker) GetRunningTaskIDs() []string {
+	ids := c.inner.GetRunningTaskIDs()
+	if c.merges() > 0 {
+		ids = append(ids, cloneMergeUpgradeID)
+	}
+	return ids
+}
+
+// WaitForTasks waits for the inner checker first, then polls until no merge
+// runs. timeout bounds both waits together. On the deadline it returns an
+// error wrapping executor.ErrDrainTimeout, as the inner checkers do.
+func (c *cloneMergeAwareTaskChecker) WaitForTasks(ctx context.Context, timeout time.Duration) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	if err := c.inner.WaitForTasks(ctx, timeout); err != nil {
+		return err
+	}
+
+	ticker := time.NewTicker(c.pollInterval)
+	defer ticker.Stop()
+	for {
+		n := c.merges()
+		if n == 0 {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("%w: %d merge(s) of a project clone still running", executor.ErrDrainTimeout, n)
 		case <-ticker.C:
 		}
 	}

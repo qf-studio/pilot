@@ -218,7 +218,7 @@ func TestRunsInFlight_ChatTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	before := RunsInFlight()
+	before, mergesBefore := RunsInFlight(), CloneMergesInFlight()
 	done := runCounted(func() {
 		_, _ = r.ExecuteChatTurn(ctx, ChatTurn{ProjectPath: t.TempDir(), Text: "q"}, nil)
 	})
@@ -229,6 +229,9 @@ func TestRunsInFlight_ChatTurn(t *testing.T) {
 	}
 	if got := RunsInFlight() - before; got != 1 {
 		t.Errorf("while the chat turn is open: RunsInFlight() - before = %d, want 1", got)
+	}
+	if got := CloneMergesInFlight() - mergesBefore; got != 0 {
+		t.Errorf("while the chat turn is open: CloneMergesInFlight() - before = %d, want 0", got)
 	}
 	cancel()
 	waitDone(t, done)
@@ -283,7 +286,7 @@ func TestRunsInFlight_PostMergeReview(t *testing.T) {
 
 // TestRunsInFlight_CloneMerge covers GH-7216: a merge of the project clone
 // counts until it has ended, also after the return of its caller.
-// mutation pin: fastForwardClone without beginRunInFlight -> this test fails
+// mutation pin: fastForwardClone without beginCloneMerge -> this test fails
 func TestRunsInFlight_CloneMerge(t *testing.T) {
 	for name, tt := range map[string]struct {
 		start, wait func(t *testing.T, f *chatCloneFixture)
@@ -298,7 +301,7 @@ func TestRunsInFlight_CloneMerge(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			before := RunsInFlight()
+			before, mergesBefore := RunsInFlight(), CloneMergesInFlight()
 			f := newChatCloneFixture(t, "main")
 			f.push(t, "new.txt", "one")
 			held, release := f.holdMerge(t)
@@ -311,10 +314,16 @@ func TestRunsInFlight_CloneMerge(t *testing.T) {
 			if got := RunsInFlight() - before; got != 1 {
 				t.Errorf("while the merge runs: RunsInFlight() - before = %d, want 1", got)
 			}
+			if got := CloneMergesInFlight() - mergesBefore; got != 1 {
+				t.Errorf("while the merge runs: CloneMergesInFlight() - before = %d, want 1", got)
+			}
 			release()
 			tt.wait(t, f)
 			if got := RunsInFlight() - before; got != 0 {
 				t.Errorf("after the merge: RunsInFlight() - before = %d, want 0", got)
+			}
+			if got := CloneMergesInFlight() - mergesBefore; got != 0 {
+				t.Errorf("after the merge: CloneMergesInFlight() - before = %d, want 0", got)
 			}
 			f.wantMerged(t)
 		})

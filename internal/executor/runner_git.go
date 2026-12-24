@@ -134,7 +134,8 @@ type cloneMerge struct {
 // of repoPath to ref, and returns without a wait for its end. Git refuses the
 // merge when the clone is diverged or a changed or untracked file is in the
 // way. A file that git ignores is overwritten, unless m.options holds
-// --no-overwrite-ignore. The merge counts in RunsInFlight until it has ended.
+// --no-overwrite-ignore. The merge counts in RunsInFlight and in
+// CloneMergesInFlight until it has ended.
 //
 // Decision: nothing stops a merge that has started, not the end of ctx and not
 // a time limit. On a SIGTERM git removes its lock files but not the files that
@@ -146,10 +147,10 @@ func fastForwardClone(ctx context.Context, log *slog.Logger, repoPath, ref strin
 	cmd := gitCommandIn(context.WithoutCancel(ctx), repoPath, slices.Concat(m.gitArgs, []string{"merge", "--ff-only"}, m.options, []string{ref})...)
 	// With no context that ends, the delay starts only when git has ended.
 	cmd.WaitDelay = m.waitDelay
-	endRun := beginRunInFlight()
+	endMerge := beginCloneMerge()
 	go func() {
 		defer close(merge.ended)
-		defer endRun()
+		defer endMerge()
 		raw, err := cmd.CombinedOutput()
 		if errors.Is(err, exec.ErrWaitDelay) {
 			// Git ended well and only a child of it still holds the output pipe.

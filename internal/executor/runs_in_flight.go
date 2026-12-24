@@ -18,14 +18,35 @@ func RunsInFlight() int {
 	return max(int(runsInFlight.Load()), 0)
 }
 
+// cloneMergesInFlight is the part of runsInFlight that is clone merges.
+var cloneMergesInFlight atomic.Int64
+
+// CloneMergesInFlight returns the number of fast-forward merges of a project
+// clone that run now. The self-upgrade waits for them (GH-7216): a restart in
+// the middle of one leaves the clone half updated.
+func CloneMergesInFlight() int {
+	return int(cloneMergesInFlight.Load())
+}
+
+// beginCloneMerge adds one merge to CloneMergesInFlight and RunsInFlight.
+// Call it before git starts, and the returned function one time when git has
+// ended.
+func beginCloneMerge() (end func()) {
+	cloneMergesInFlight.Add(1)
+	endRun := beginRunInFlight()
+	return func() {
+		endRun()
+		cloneMergesInFlight.Add(-1)
+	}
+}
+
 // beginRunInFlight adds one run to RunsInFlight and returns the function that
 // takes it off again. Call it at the entry of a run with a defer of the
 // result, so a return or a panic of the run takes it off:
 //
 //	defer beginRunInFlight()()
 //
-// A merge of a clone calls it before git starts, and the result when git has
-// ended.
+// A merge of a clone calls beginCloneMerge instead.
 //
 // Decision: one counter at these entries, not the rows of the store
 // (GH-7142): a chat turn and a chat question write no row, and the row of a

@@ -4969,7 +4969,8 @@ func cleanStartupHooks(cfg *config.Config, projectPath string) {
 // GH-4683); headless mode has none, so poll the Dispatcher's live workers
 // directly. With a store, each choice is wrapped in bootstrapAwareTaskChecker
 // so the upgrade also waits for a bootstrap session of another process
-// (GH-7121).
+// (GH-7121). Every choice is wrapped in cloneMergeAwareTaskChecker, so it also
+// waits for a merge of a project clone (GH-7216).
 func newUpgradeTaskChecker(monitor *executor.Monitor, dispatcher *executor.Dispatcher, store *memory.Store) upgrade.TaskChecker {
 	var checker upgrade.TaskChecker
 	switch {
@@ -4983,7 +4984,7 @@ func newUpgradeTaskChecker(monitor *executor.Monitor, dispatcher *executor.Dispa
 	if store != nil {
 		checker = newBootstrapAwareTaskChecker(checker, store)
 	}
-	return checker
+	return newCloneMergeAwareTaskChecker(checker)
 }
 
 // storeTaskChecker adapts memory.Store to the github.TaskChecker interface.
