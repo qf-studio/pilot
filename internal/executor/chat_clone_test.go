@@ -886,13 +886,21 @@ func TestChatClone_FailedDueMergeIsNotLost(t *testing.T) {
 // called, and returns when the merge runs. end is closed when the turn is over.
 func (f *chatCloneFixture) slowMergeTurn(t *testing.T, ctx context.Context) (release func(), end <-chan struct{}) {
 	t.Helper()
+	return f.slowMerge(t, func() {
+		_, _ = f.runner.ExecuteChatTurn(ctx, ChatTurn{ProjectPath: f.clone, Text: "q"}, nil)
+	})
+}
+
+// slowMerge is slowMergeTurn for each caller of the merge.
+func (f *chatCloneFixture) slowMerge(t *testing.T, call func()) (release func(), end <-chan struct{}) {
+	t.Helper()
 	dir := t.TempDir()
 	started, free := filepath.Join(dir, "started"), filepath.Join(dir, "free")
 	f.smudge(t, fmt.Sprintf("echo x > '%s'\nwhile [ ! -e '%s' ]; do sleep 0.05; done\ncat", started, free))
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
-		_, _ = f.runner.ExecuteChatTurn(ctx, ChatTurn{ProjectPath: f.clone, Text: "q"}, nil)
+		call()
 	}()
 	release = func() { writeChatCloneFile(t, dir, "free", "") }
 	for limit := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -963,6 +971,118 @@ func TestChatClone_FailedMergeOfACancelledTurnIsLogged(t *testing.T) {
 	f.waitIdle(t)
 	f.logs.want(t, "the clone update in the background failed")
 	f.wantOneWarn(t, "fast-forward to origin/main not possible")
+}
+
+// cloneMergeCallers are the two callers of fastForwardClone.
+var cloneMergeCallers = map[string]func(ctx context.Context, f *chatCloneFixture){
+	"chat turn": func(ctx context.Context, f *chatCloneFixture) {
+		_, _ = f.runner.ExecuteChatTurn(ctx, ChatTurn{ProjectPath: f.clone, Text: "q"}, nil)
+	},
+	"syncMainBranch": func(ctx context.Context, f *chatCloneFixture) {
+		_ = f.runner.syncMainBranch(ctx, f.clone)
+	},
+}
+
+// The issue GH-7222 sets the limit: 30 minutes, and never none.
+func TestChatClone_MergeTimeoutValue(t *testing.T) {
+	if chatCloneMergeTimeout != 30*time.Minute {
+		t.Errorf("chatCloneMergeTimeout = %s, want 30m", chatCloneMergeTimeout)
+	}
+	if got := new(chatCloneUpdates).mergeLimits().timeout; got != chatCloneMergeTimeout {
+		t.Errorf("limit of the merge = %s, want chatCloneMergeTimeout", got)
+	}
+}
+
+// A merge that its limit ends leaves the files that it already wrote, and the
+// Warn line of each caller says so.
+// mutation pin: the error of the limit without the half-written files -> this test fails
+func TestCloneMerge_LimitNamesTheHalfWrittenFiles(t *testing.T) {
+	for name, call := range cloneMergeCallers {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "a.txt", "first") // git writes it before new.txt
+			f.push(t, "new.txt", "one")
+			f.smudge(t, "exec sleep 10")
+			f.runner.chatClones.mergeTimeout = time.Second
+			f.runner.chatClones.mergeWaitDelay = time.Second
+			before := f.head(t)
+
+			call(context.Background(), f)
+
+			f.wantOneWarn(t, "the merge reached its time limit of 1s, the clone can hold half-written files and a person must clean it")
+			if got := f.head(t); got != before {
+				t.Errorf("head = %s, want the old commit %s", got, before)
+			}
+			if _, err := os.Stat(filepath.Join(f.clone, "a.txt")); err != nil {
+				t.Errorf("a.txt: %v, want the file that the merge wrote before its limit", err)
+			}
+		})
+	}
+}
+
+// CloneMergesInFlight counts a merge until git has returned, also after the
+// chat turn has ended and for a merge that fails.
+// mutation pin: fastForwardClone without the count -> this test fails
+func TestCloneMergesInFlight(t *testing.T) {
+	for name, call := range cloneMergeCallers {
+		for _, fails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, merge fails %v", name, fails), func(t *testing.T) {
+				f := newChatCloneFixture(t, "main")
+				f.push(t, "new.txt", "one")
+				before := CloneMergesInFlight()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				release, end := f.slowMerge(t, func() { call(ctx, f) })
+				cancel()
+				if name == "chat turn" {
+					<-end // syncMainBranch returns only after the merge
+				}
+				if got := CloneMergesInFlight() - before; got != 1 {
+					t.Errorf("while the merge runs: CloneMergesInFlight() - before = %d, want 1", got)
+				}
+				if fails {
+					// A lock of the branch: git cannot write the new head at the end.
+					lock := filepath.Join(f.clone, ".git", "refs", "heads", "main.lock")
+					writeChatCloneFile(t, filepath.Dir(lock), filepath.Base(lock), "")
+				}
+				release()
+				<-end
+				f.waitIdle(t)
+				if got := CloneMergesInFlight() - before; got != 0 {
+					t.Errorf("after the merge: CloneMergesInFlight() - before = %d, want 0", got)
+				}
+				if fails {
+					f.logs.want(t, "level=WARN")
+					return
+				}
+				f.wantMerged(t)
+			})
+		}
+	}
+}
+
+// The checkout of a merge can contact the remote, so the merge never prompts
+// on the terminal either.
+// mutation pin: fastForwardClone without gitNoPromptEnv -> this test fails
+func TestCloneMerge_NeverPrompts(t *testing.T) {
+	for name, call := range cloneMergeCallers {
+		t.Run(name, func(t *testing.T) {
+			f := newChatCloneFixture(t, "main")
+			f.push(t, "new.txt", "one")
+			t.Setenv("GIT_TERMINAL_PROMPT", "1")
+			seen := filepath.Join(t.TempDir(), "env")
+			// Only the one variable: the environment can hold credentials.
+			f.smudge(t, fmt.Sprintf("env | grep '^GIT_TERMINAL_PROMPT=' > '%s'\ncat", seen))
+
+			call(context.Background(), f)
+
+			f.wantMerged(t)
+			raw, err := os.ReadFile(seen)
+			if got := strings.TrimSpace(string(raw)); err != nil || got != "GIT_TERMINAL_PROMPT=0" {
+				t.Errorf("environment of the merge has %q, %v, want GIT_TERMINAL_PROMPT=0", got, err)
+			}
+		})
+	}
 }
 
 // A fetch from a GitHub host never prompts on the terminal: with a token, with

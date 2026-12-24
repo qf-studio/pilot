@@ -779,6 +779,76 @@ func (c *bootstrapAwareTaskChecker) WaitForTasks(ctx context.Context, timeout ti
 	}
 }
 
+// cloneMergeUpgradePollInterval is how often cloneMergeAwareTaskChecker
+// re-reads the count of the merges while it waits for one.
+const cloneMergeUpgradePollInterval = time.Second
+
+// cloneMergeTaskID is the id that stands for the merges in a project clone in
+// the list of what blocks the self-upgrade.
+const cloneMergeTaskID = "clone-merge"
+
+// cloneMergeAwareTaskChecker wraps the drain adapter of the self-upgrade so it
+// also waits for a merge in a project clone (GH-7222). A merge can outlive its
+// chat turn and is no task of the inner checker; a restart in the middle of
+// one leaves half-written files, and each later update of the clone fails. The
+// time limit of the merge bounds the wait: one that hangs holds an upgrade for
+// 30 minutes and its wait delay at most.
+type cloneMergeAwareTaskChecker struct {
+	inner upgrade.TaskChecker
+	// merges returns the count of the merges that run now (executor.CloneMergesInFlight).
+	merges func() int
+	// pollInterval is cloneMergeUpgradePollInterval; a field so a test can set it.
+	pollInterval time.Duration
+}
+
+func newCloneMergeAwareTaskChecker(inner upgrade.TaskChecker) *cloneMergeAwareTaskChecker {
+	return &cloneMergeAwareTaskChecker{
+		inner:        inner,
+		merges:       executor.CloneMergesInFlight,
+		pollInterval: cloneMergeUpgradePollInterval,
+	}
+}
+
+// GetRunningTaskIDs returns the ids of the inner checker, plus
+// cloneMergeTaskID while a merge runs.
+func (c *cloneMergeAwareTaskChecker) GetRunningTaskIDs() []string {
+	ids := c.inner.GetRunningTaskIDs()
+	if c.merges() > 0 {
+		ids = append(ids, cloneMergeTaskID)
+	}
+	return ids
+}
+
+// WaitForTasks waits for the inner checker first, then polls until no merge
+// runs. timeout bounds both waits together. On the deadline it returns an
+// error wrapping executor.ErrDrainTimeout, so drainTimeoutAlertGate (GH-4609)
+// classifies it as the inner checkers do.
+func (c *cloneMergeAwareTaskChecker) WaitForTasks(ctx context.Context, timeout time.Duration) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	if err := c.inner.WaitForTasks(ctx, timeout); err != nil {
+		return err
+	}
+
+	ticker := time.NewTicker(c.pollInterval)
+	defer ticker.Stop()
+	for {
+		merges := c.merges()
+		if merges == 0 {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("%w: %d merge(s) in a project clone still in progress", executor.ErrDrainTimeout, merges)
+		case <-ticker.C:
+		}
+	}
+}
+
 // upgradeNotify delivers a self-upgrade event to the TUI (only when a
 // dashboard program exists) and always logs line through slog, so headless
 // daemons keep a trail (GH-5651). An empty line skips the log; a nil msg

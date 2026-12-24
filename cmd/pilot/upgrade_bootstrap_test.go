@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,9 +183,9 @@ func TestBootstrapAwareTaskChecker(t *testing.T) {
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				got := newUpgradeTaskChecker(tc.monitor, tc.dispatcher, store)
-				wrapper, ok := got.(*bootstrapAwareTaskChecker)
+				wrapper, ok := unwrapCloneMergeChecker(t, got).(*bootstrapAwareTaskChecker)
 				if !ok {
-					t.Fatalf("newUpgradeTaskChecker() = %T, want *bootstrapAwareTaskChecker", got)
+					t.Fatalf("newUpgradeTaskChecker() = %T, want *bootstrapAwareTaskChecker inside the wrapper for the merges", got)
 				}
 				if reflect.TypeOf(wrapper.inner) != reflect.TypeOf(tc.wantInner) {
 					t.Errorf("inner = %T, want %T", wrapper.inner, tc.wantInner)
@@ -195,8 +196,123 @@ func TestBootstrapAwareTaskChecker(t *testing.T) {
 			})
 		}
 
-		if got := newUpgradeTaskChecker(nil, nil, nil); reflect.TypeOf(got) != reflect.TypeOf(&upgrade.NoOpTaskChecker{}) {
-			t.Errorf("newUpgradeTaskChecker with no store = %T, want *upgrade.NoOpTaskChecker", got)
+		for _, tc := range tests {
+			t.Run(tc.name+", no store", func(t *testing.T) {
+				got := unwrapCloneMergeChecker(t, newUpgradeTaskChecker(tc.monitor, tc.dispatcher, nil))
+				if reflect.TypeOf(got) != reflect.TypeOf(tc.wantInner) {
+					t.Errorf("inner = %T, want %T", got, tc.wantInner)
+				}
+			})
 		}
 	})
+}
+
+// unwrapCloneMergeChecker checks that the start code built got as the wrapper
+// that waits for the merges in a project clone, and returns its inner checker.
+func unwrapCloneMergeChecker(t *testing.T, got upgrade.TaskChecker) upgrade.TaskChecker {
+	t.Helper()
+	wrapper, ok := got.(*cloneMergeAwareTaskChecker)
+	if !ok {
+		t.Fatalf("newUpgradeTaskChecker() = %T, want *cloneMergeAwareTaskChecker", got)
+	}
+	if reflect.ValueOf(wrapper.merges).Pointer() != reflect.ValueOf(executor.CloneMergesInFlight).Pointer() {
+		t.Error("merges is not executor.CloneMergesInFlight")
+	}
+	if wrapper.pollInterval != cloneMergeUpgradePollInterval {
+		t.Errorf("pollInterval = %v, want %v", wrapper.pollInterval, cloneMergeUpgradePollInterval)
+	}
+	return wrapper.inner
+}
+
+// TestCloneMergeAwareTaskChecker covers GH-7222: the self-upgrade also waits
+// for a merge in a project clone, which can outlive its chat turn.
+func TestCloneMergeAwareTaskChecker(t *testing.T) {
+	newChecker := func(inner upgrade.TaskChecker, merges *atomic.Int64) *cloneMergeAwareTaskChecker {
+		return &cloneMergeAwareTaskChecker{inner: inner, merges: func() int { return int(merges.Load()) }, pollInterval: 5 * time.Millisecond}
+	}
+
+	t.Run("ids hold clone-merge only while a merge runs", func(t *testing.T) {
+		var merges atomic.Int64
+		c := newChecker(&fakeInnerUpgradeChecker{ids: []string{"GH-1"}}, &merges)
+		for _, step := range []struct {
+			merges int64
+			want   []string
+		}{{0, []string{"GH-1"}}, {2, []string{"GH-1", "clone-merge"}}, {0, []string{"GH-1"}}} {
+			merges.Store(step.merges)
+			if got := c.GetRunningTaskIDs(); !reflect.DeepEqual(got, step.want) {
+				t.Errorf("with %d merges: GetRunningTaskIDs() = %v, want %v", step.merges, got, step.want)
+			}
+		}
+	})
+
+	t.Run("waits while a merge runs and returns when it ends", func(t *testing.T) {
+		var merges atomic.Int64
+		merges.Store(1)
+		done := make(chan error, 1)
+		go func() {
+			done <- newChecker(&fakeInnerUpgradeChecker{}, &merges).WaitForTasks(context.Background(), time.Minute)
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("WaitForTasks() returned %v while a merge runs", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		merges.Store(0)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("WaitForTasks() = %v, want nil", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("WaitForTasks() did not return after the merge")
+		}
+	})
+
+	innerErr := errors.New("inner drain failed")
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		inner   upgrade.TaskChecker
+		merges  int64
+		timeout time.Duration
+		want    error
+	}{
+		{name: "no merge", ctx: context.Background(), inner: &fakeInnerUpgradeChecker{}, timeout: time.Minute},
+		{name: "time limit", ctx: context.Background(), inner: &fakeInnerUpgradeChecker{}, merges: 1, timeout: 60 * time.Millisecond, want: executor.ErrDrainTimeout},
+		{name: "error of the inner checker", ctx: context.Background(), inner: &fakeInnerUpgradeChecker{waitErr: innerErr}, merges: 1, timeout: time.Minute, want: innerErr},
+		{name: "context end", ctx: cancelled, inner: &fakeInnerUpgradeChecker{}, merges: 1, timeout: time.Minute, want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var merges atomic.Int64
+			merges.Store(tc.merges)
+			if err := newChecker(tc.inner, &merges).WaitForTasks(tc.ctx, tc.timeout); !errors.Is(err, tc.want) {
+				t.Errorf("WaitForTasks() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("one time limit for both waits", func(t *testing.T) {
+		var merges atomic.Int64
+		merges.Store(1)
+		started := time.Now()
+		err := newChecker(slowInnerUpgradeChecker{wait: time.Second}, &merges).WaitForTasks(context.Background(), 1500*time.Millisecond)
+		if !errors.Is(err, executor.ErrDrainTimeout) {
+			t.Errorf("WaitForTasks() = %v, want an error wrapping executor.ErrDrainTimeout", err)
+		}
+		if elapsed := time.Since(started); elapsed >= 2400*time.Millisecond {
+			t.Errorf("WaitForTasks() took %v, want the limit of 1.5s for both waits", elapsed)
+		}
+	})
+}
+
+// slowInnerUpgradeChecker is an inner checker whose wait takes a fixed time.
+type slowInnerUpgradeChecker struct{ wait time.Duration }
+
+func (slowInnerUpgradeChecker) GetRunningTaskIDs() []string { return nil }
+
+func (s slowInnerUpgradeChecker) WaitForTasks(context.Context, time.Duration) error {
+	time.Sleep(s.wait)
+	return nil
 }
