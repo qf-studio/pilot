@@ -4231,7 +4231,8 @@
           "theory of mind"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/7210"
+          "https://github.com/qf-studio/pilot/issues/7210",
+          "https://github.com/qf-studio/pilot/issues/7213"
         ]
       }
     },
@@ -11041,6 +11042,20 @@
         ],
         "created": "2026-12-22",
         "last_validated": "2026-12-22"
+      },
+      "mem-371": {
+        "type": "pitfall",
+        "summary": "Main of qf-studio/pilot can be released with no hand tag: the founder box config has a release schedule each day at 16:00 Europe/Berlin, and the daemon log names this repository in its schedule rows (read 2026-12-23). A session said two times that no release goes out between a merge with known faults and its repair ticket; that was not checked. Before such a merge, read the time to the next 16:00 Berlin, finish the repair before it, or keep the pull request as a draft.",
+        "path": "memories/pitfalls/mem-371.md",
+        "confidence": 0.85,
+        "concepts": [
+          "release",
+          "auto-merge",
+          "founder-box",
+          "review"
+        ],
+        "created": "2026-12-24",
+        "last_validated": "2026-12-24"
       }
     }
   },
@@ -16744,6 +16759,11 @@
       "from": "TASK-697",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "mem-371",
+      "to": "TASK-697",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -17065,7 +17085,8 @@
     ],
     "auto-merge": [
       "mem-103",
-      "mem-302"
+      "mem-302",
+      "mem-371"
     ],
     "autopilot": [
       "TASK-321",
@@ -18651,7 +18672,8 @@
       "tag-push-runs-full-pre-push-gate",
       "mem-281",
       "mem-335",
-      "mem-366"
+      "mem-366",
+      "mem-371"
     ],
     "repo-onboarding-x": [
       "config-env-expansion-eats-dollar-vars-in-commands",
@@ -19425,7 +19447,8 @@
       "mem-333",
       "mem-352",
       "mem-361",
-      "mem-363"
+      "mem-363",
+      "mem-371"
     ],
     "operations": [
       "ebs-volume-swap-runbook-xfs-nouuid-and-fstab-by-uuid",
@@ -19809,7 +19832,8 @@
       "mem-326",
       "mem-354",
       "mem-356",
-      "mem-359"
+      "mem-359",
+      "mem-371"
     ],
     "agent-uid-isolation": [
       "mem-339",
@@ -19884,11 +19908,11 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-23T16:18:45.494920+00:00",
+  "last_updated": "2026-12-24T09:06:55.294232+00:00",
   "stats": {
-    "total_nodes": 927,
-    "total_edges": 1140,
-    "memory_count": 507
+    "total_nodes": 928,
+    "total_edges": 1141,
+    "memory_count": 508
   },
   "metadata": {
     "last_updated": null
