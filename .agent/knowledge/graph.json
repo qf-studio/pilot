@@ -4184,9 +4184,9 @@
         ]
       },
       "TASK-695": {
-        "path": ".agent/tasks/TASK-695-a-person-can-restart-a-stalled-ticket.md",
+        "path": ".agent/tasks/archive/TASK-695-a-person-can-restart-a-stalled-ticket.md",
         "title": "A person can restart a stalled ticket \u2014 the trigger label starts the re-arm check, a parked ticket is not counted toward the stop, and the stop leaves true labels",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "workflow",
           "testing",
