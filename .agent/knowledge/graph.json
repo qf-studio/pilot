@@ -4286,7 +4286,8 @@
         "status": "dispatched",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7260",
-          "https://github.com/qf-studio/pilot/issues/7266"
+          "https://github.com/qf-studio/pilot/issues/7266",
+          "https://github.com/qf-studio/pilot/issues/7273"
         ],
         "concepts": [
           "database",
@@ -4316,12 +4317,15 @@
       "TASK-702": {
         "path": ".agent/tasks/TASK-702-the-end-of-a-run-reports-a-final-stop.md",
         "title": "The end of a run reports a final stop \u2014 a declined ticket shows its answer at once and not at the next pickup",
-        "status": "backlog",
+        "status": "dispatched",
         "concepts": [
           "context",
           "deployment",
           "testing",
           "api"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7272"
         ]
       }
     },
@@ -7744,7 +7748,7 @@
       },
       "docs-sync-wipes-target-tree-workflow-must-originate-in-docs": {
         "type": "pitfall",
-        "summary": "sync-docs.yml replaces the whole target tree (except .git, docker/) from pilot/docs/ \u2014 target-only files (CI workflow) are deleted on next sync; source deploy-unit infra from pilot/docs/",
+        "summary": "sync-docs.yml replaces the tree of pilot-docs from pilot/docs/, except .git, docker/ and .github/: these stay as they are in pilot-docs. So a change of the docs image (docker/Dockerfile) or of its build workflow belongs in pilot-docs; a change in pilot/docs/docker/ never reaches the image. Other target-only files are deleted on the next sync.",
         "path": "memories/pitfalls/docs-sync-wipes-target-tree-workflow-must-originate-in-docs.md",
         "confidence": 0.95,
         "concepts": [
@@ -7753,7 +7757,7 @@
           "ci"
         ],
         "created": "2026-09-04",
-        "last_validated": "2026-09-04"
+        "last_validated": "2026-12-25"
       },
       "qf-studio-org-deploy-keys-disabled-use-pat-or-app": {
         "type": "learning",
@@ -11154,6 +11158,32 @@
         "concepts": [
           "planning",
           "review",
+          "workflow"
+        ],
+        "created": "2026-12-25",
+        "last_validated": "2026-12-25"
+      },
+      "mem-373": {
+        "type": "pitfall",
+        "summary": "exec.CommandContext with CombinedOutput and no WaitDelay kills only git at the end of the context. A child (ssh, git-remote-https, a hook) keeps the output pipe, and the call waits for it with no end. Set cmd.WaitDelay, and cmd.Cancel to a SIGTERM so that git removes its lock files; exec.ErrWaitDelay after exit code 0 is a success.",
+        "path": "memories/pitfalls/mem-373.md",
+        "confidence": 0.95,
+        "concepts": [
+          "executor",
+          "git",
+          "testing"
+        ],
+        "created": "2026-12-25",
+        "last_validated": "2026-12-25"
+      },
+      "mem-374": {
+        "type": "pitfall",
+        "summary": "Two GitHub clients have methods with the same names. internal/autopilot imports the studio-sdk client as github; ListCheckRuns of internal/adapters/github has no production caller. A ticket that names the in-tree file repairs nothing. Check the import of the caller before a ticket names a file.",
+        "path": "memories/pitfalls/mem-374.md",
+        "confidence": 0.95,
+        "concepts": [
+          "autopilot",
+          "api",
           "workflow"
         ],
         "created": "2026-12-25",
@@ -17016,6 +17046,21 @@
       "from": "TASK-702",
       "to": "api",
       "type": "implements"
+    },
+    {
+      "from": "mem-373",
+      "to": "TASK-701",
+      "type": "learned-from"
+    },
+    {
+      "from": "mem-373",
+      "to": "TASK-699",
+      "type": "learned-from"
+    },
+    {
+      "from": "mem-374",
+      "to": "TASK-699",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -17240,7 +17285,8 @@
       "TASK-698",
       "TASK-699",
       "TASK-700",
-      "TASK-702"
+      "TASK-702",
+      "mem-374"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17437,7 +17483,8 @@
       "mem-323",
       "mem-333",
       "mem-340",
-      "mem-366"
+      "mem-366",
+      "mem-374"
     ],
     "aws": [
       "absolute-state-paths-bypass-cutover-shim",
@@ -18319,7 +18366,8 @@
       "mem-326",
       "mem-332",
       "mem-338",
-      "mem-368"
+      "mem-368",
+      "mem-373"
     ],
     "external-contributor": [
       "external-fork-pr-sweeps-stale-agent-state"
@@ -18416,7 +18464,8 @@
       "task-main-commit-is-the-agents-own-commit",
       "bundle-of-a-shallow-clone-cannot-feed-a-full-workspace",
       "two-run-test-without-worktrees-collides-on-index-lock-on-macos",
-      "git-staging-rules-three-traps-of-the-lint-amend"
+      "git-staging-rules-three-traps-of-the-lint-amend",
+      "mem-373"
     ],
     "git-operations": [
       "mem-011",
@@ -19357,7 +19406,8 @@
       "TASK-699",
       "TASK-700",
       "TASK-701",
-      "TASK-702"
+      "TASK-702",
+      "mem-373"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19542,7 +19592,8 @@
       "TASK-692",
       "TASK-695",
       "mem-372",
-      "TASK-699"
+      "TASK-699",
+      "mem-374"
     ],
     "workflow-discipline": [
       "TASK-359",

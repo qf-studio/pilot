@@ -1,6 +1,6 @@
 # TASK-700: The desktop app sends the token of the daemon — and says that it has no access in place of default values
 
-**Status**: 🚀 **12-25 20:09Z: #7260 is merged ([PR 7264](https://github.com/qf-studio/pilot/pull/7264), 19:10Z) and reviewed; its tests and the type check pass on macOS, and each mutation makes a test fail. One follow-up is dispatched: [pilot#7266](https://github.com/qf-studio/pilot/issues/7266) (the texts name the right command and keys, and the host 0.0.0.0 becomes 127.0.0.1).** Before: 🚀 **12-25 18:33Z: dispatched with the founder's word as [pilot#7260](https://github.com/qf-studio/pilot/issues/7260) (`pilot` + `no-decompose`), after a test of the desktop app of v2.348.0.**
+**Status**: 🚀 **12-25 21:04Z: #7266 is merged ([PR 7269](https://github.com/qf-studio/pilot/pull/7269), 20:51Z) and reviewed, no fault in the change. The review found the same fault in older code: `pilot billing-mode` and `pilot status` can send the token to an HTTP proxy when the host is 0.0.0.0; dispatched with the founder's word as [pilot#7273](https://github.com/qf-studio/pilot/issues/7273).** Before: 🚀 **12-25 20:09Z: #7260 is merged ([PR 7264](https://github.com/qf-studio/pilot/pull/7264), 19:10Z) and reviewed; its tests and the type check pass on macOS, and each mutation makes a test fail. One follow-up is dispatched: [pilot#7266](https://github.com/qf-studio/pilot/issues/7266) (the texts name the right command and keys, and the host 0.0.0.0 becomes 127.0.0.1).** Before: 🚀 **12-25 18:33Z: dispatched with the founder's word as [pilot#7260](https://github.com/qf-studio/pilot/issues/7260) (`pilot` + `no-decompose`), after a test of the desktop app of v2.348.0.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -35,7 +35,9 @@ The app shows the true state of autopilot when the config holds the token. When 
 ### Phase 1: The repair
 - [x] 1. The desktop app sends the token of the config and says when it has no access. (#7260)
 
-- [ ] 3. The texts of the panel name the right command and keys. (#7266, needs 1)
+- [x] 3. The texts of the panel name the right command and keys. (#7266, needs 1)
+
+- [ ] 4. The commands billing-mode and status do not send the token to a proxy. (#7273)
 
 ### Phase 2: After the release
 - [ ] 2. A look at the app of the release with a stub that needs a token. (operator, needs 1, 3)

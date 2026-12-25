@@ -1,6 +1,6 @@
 # TASK-702: The end of a run reports a final stop — a declined ticket shows its answer at once and not at the next pickup
 
-**Status**: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
+**Status**: 🚀 **12-25 21:04Z: dispatched with the founder's word as [pilot#7272](https://github.com/qf-studio/pilot/issues/7272) (`pilot` + `no-decompose`). After the release that holds it the console session repeats its test on the canary.** Before: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -39,13 +39,13 @@ Each stop that is final when the run ends is reported when the run ends.
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The end of a run reports a stop that is final. (needs nothing)
+- [ ] 1. The end of a run reports a stop that is final. (#7272)
 
 ### Phase 2: The proof
 - [ ] 2. After a release: the console session repeats its test on the canary. (operator, needs 1)
 
 ### Waits for you
-- [ ] The dispatch.
+- [x] The dispatch.
 
 ---
 
