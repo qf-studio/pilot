@@ -25,7 +25,7 @@ ENV NODE_ENV=${NODE_ENV}
 RUN bun run build && mkdir -p /app/public
 
 # Stage 3: Runner
-FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS runner
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS runner
 
 WORKDIR /app
 
@@ -33,13 +33,11 @@ ARG NODE_ENV
 
 ENV NODE_ENV=${NODE_ENV}
 
-# The runner only starts node server.js, so npm, npx, corepack and yarn go.
-# The base image is behind the Alpine package fixes, so upgrade its packages.
+# The runner only starts node server.js. Take the Alpine package fixes (zlib, openssl) and remove
+# npm, npx, corepack and yarn: their bundled libraries (tar, undici, pacote, ...) are counted by Inspector.
 RUN apk upgrade --no-cache && \
-    rm -rf /usr/local/lib/node_modules \
-        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-        /usr/local/bin/yarn /usr/local/bin/yarnpkg \
-        /opt/yarn*
+    rm -rf /usr/local/lib/node_modules /opt/yarn-v* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # Create non-root user for security
 RUN addgroup --system --gid 1001 nodejs && \
