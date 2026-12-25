@@ -4220,9 +4220,9 @@
         ]
       },
       "TASK-697": {
-        "path": ".agent/tasks/TASK-697-chat-answers-from-the-newest-main.md",
+        "path": ".agent/tasks/archive/TASK-697-chat-answers-from-the-newest-main.md",
         "title": "A chat turn answers from the newest main \u2014 the engine fetches and fast-forwards the project clone before the turn",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "testing",
           "context",
