@@ -60,6 +60,17 @@ probe: present qf-studio/pilot         json:"kind"
 
 `present` needs a match, `absent` needs none; a mismatch aborts the run. **An `absent` probe is grepped over the whole repo at `origin/main`, task docs included (2026-10-28, three aborts in one day: TASK-610 `max_diff_chars`, TASK-613 `checkout: yes, files read`, TASK-616 `PILOT_CHANGED_PACKAGES`): once the task doc is committed, any prose it carries matches itself. Write `absent` probes as Go symbols that the leg will create (`func ChangedGoPackages\(`, `pmr\.MaxDiffChars`), never as config keys, log text or comment lines that the doc also quotes. git grep's ERE has no `\s`; use a literal space or `[[:space:]]`.** Write one probe per claim the leg rests on ("no enforcer exists yet", "the producer emits this field", "this helper exists"). Every probed repo needs a `--checkout`.
 
+### Rule 3e — Say what ends each wait, lock and limit (2026-12-25)
+
+On 12-24 a leg said that no code may stop a merge. The code did that, and a merge that hangs then held the self-upgrade with no end. A leg that changes a wait, a lock, a limit, a retry or a cancel has the section `### What ends it`, with one bullet for each of them. Each bullet answers three questions: what ends it, who waits on it, and what happens when it hangs.
+
+```
+### What ends it
+- The merge of the project clone: it ends when git exits or after 30 minutes, when the daemon stops it; the self-upgrade waits on it; a merge that hangs fails at the limit with an error, and the self-upgrade continues.
+```
+
+A bullet `- none: REASON` is allowed when the words are there and no behaviour changes. `scripts/nav-dispatch-legs.py` counts the risk words in the `## Scope` of the leg (lock, mutex, timeout, time limit, deadline, SIGTERM, SIGKILL, kill, cancel, drain, hang and their listed forms; the whole body when there is no Scope). With two or more words and no such section with a bullet, the pre-flight fails. The script does not read the text of the bullets and does not count the words wait and retry: the writer answers for those. The section stays in the filed issue; put it after the Scope text, before `## Acceptance`.
+
 ## Rule 4 — Serialize anything that touches shared root files
 
 The parallel scope-overlap guard keys on **directories** named in issue bodies; two issues that both create root files (`package.json`, `tsconfig.json`, lockfiles) are NOT detected as overlapping. Until that's fixed in code, chain such issues with `Blocked by: #N` so they run one at a time.
@@ -133,6 +144,7 @@ In `~/.pilot/config.yaml` for the new project:
 ## Pre-flight checklist (before adding the `pilot` label)
 
 - [ ] Every premise the leg rests on has a `probe:` line (Rule 3d); the dispatch dry run is clean.
+- [ ] A leg that changes a wait, a lock, a limit, a retry or a cancel has `### What ends it` with one bullet for each of them (Rule 3e).
 - [ ] No make build/test/lint paste-output bullet; every evidence bullet is a targeted `-run` test (Rule 5d).
 
 - [ ] Scaffold issue merged to `main` (Rule 1) — or this IS the scaffold issue
