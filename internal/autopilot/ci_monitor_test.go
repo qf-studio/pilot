@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -3382,5 +3383,102 @@ func TestLatestWorkflowRuns(t *testing.T) {
 	}
 	if got[1].ID != 6 {
 		t.Errorf("Lint kept run %d, want the higher run ID 6", got[1].ID)
+	}
+}
+
+// pagedCheckRunsServer serves runs as GitHub does (GH-7250): per_page is 30
+// and page is 1 when the query has none, and a page holds 100 runs at most.
+func pagedCheckRunsServer(t *testing.T, runs []github.CheckRun) *httptest.Server {
+	t.Helper()
+	queryInt := func(r *http.Request, key string, fallback int) int {
+		if n, err := strconv.Atoi(r.URL.Query().Get(key)); err == nil && n > 0 {
+			return n
+		}
+		return fallback
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/check-runs") {
+			http.NotFound(w, r)
+			return
+		}
+		perPage := min(queryInt(r, "per_page", 30), 100)
+		start := min((queryInt(r, "page", 1)-1)*perPage, len(runs))
+		end := min(start+perPage, len(runs))
+		_ = json.NewEncoder(w).Encode(github.CheckRunsResponse{TotalCount: len(runs), CheckRuns: runs[start:end]})
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// passedCheckRuns returns n completed check runs that passed, named check-1
+// to check-n.
+func passedCheckRuns(n int) []github.CheckRun {
+	runs := make([]github.CheckRun, n)
+	for i := range runs {
+		runs[i] = github.CheckRun{
+			ID:         int64(i + 1),
+			Name:       fmt.Sprintf("check-%d", i+1),
+			Status:     github.CheckRunCompleted,
+			Conclusion: github.ConclusionSuccess,
+		}
+	}
+	return runs
+}
+
+// TestCIMonitor_RequiredCheckOnPageTwo: a commit has 120 check runs and the
+// required one is the last. A client that reads only the first page takes it
+// for a check that never ran and fails a green pull request (GH-7226).
+func TestCIMonitor_RequiredCheckOnPageTwo(t *testing.T) {
+	runs := passedCheckRuns(120)
+	server := pagedCheckRunsServer(t, runs)
+
+	cfg := DefaultConfig()
+	cfg.CIChecks = &CIChecksConfig{
+		Mode:                 "manual",
+		Required:             []string{runs[len(runs)-1].Name},
+		DiscoveryGracePeriod: time.Minute,
+	}
+	monitor := NewCIMonitor(github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL), "owner", "repo", cfg)
+	clock := time.Now()
+	monitor.now = func() time.Time { return clock }
+
+	for _, when := range []string{"at the first poll", "after the grace time"} {
+		status, err := monitor.CheckCI(context.Background(), "abc1234")
+		if err != nil {
+			t.Fatalf("CheckCI() %s: error = %v", when, err)
+		}
+		if status != CISuccess {
+			t.Errorf("CheckCI() %s = %s, want %s", when, status, CISuccess)
+		}
+		clock = clock.Add(2 * time.Minute)
+	}
+
+	missing, _, mismatched, err := monitor.ProbeRequiredCheckCoverage(context.Background(), "abc1234")
+	if err != nil {
+		t.Fatalf("ProbeRequiredCheckCoverage() error = %v", err)
+	}
+	if mismatched {
+		t.Errorf("ProbeRequiredCheckCoverage() reports a config mismatch, missing = %v", missing)
+	}
+}
+
+// TestCIMonitor_UnlistedFailureOnPageTwo: the required check on page 1 passed,
+// but a check outside the allowlist failed on page 2. It must still block the
+// merge (GH-5468).
+func TestCIMonitor_UnlistedFailureOnPageTwo(t *testing.T) {
+	runs := passedCheckRuns(120)
+	runs[len(runs)-1].Conclusion = github.ConclusionFailure
+	server := pagedCheckRunsServer(t, runs)
+
+	cfg := DefaultConfig()
+	cfg.CIChecks = &CIChecksConfig{Mode: "manual", Required: []string{runs[0].Name}}
+	monitor := NewCIMonitor(github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL), "owner", "repo", cfg)
+
+	status, err := monitor.CheckCI(context.Background(), "abc1234")
+	if err != nil {
+		t.Fatalf("CheckCI() error = %v", err)
+	}
+	if status != CIFailure {
+		t.Errorf("CheckCI() = %s, want %s", status, CIFailure)
 	}
 }
