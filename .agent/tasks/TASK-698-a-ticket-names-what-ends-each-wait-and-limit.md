@@ -1,6 +1,6 @@
 # TASK-698: A ticket names what ends each wait, lock and limit — a check before the dispatch, and an experiment for a ticket question in Pilot
 
-**Status**: 📝 **12-25: planned after one research pass. Waits for the founder's decision (dispatch of the check, go for the experiment).**
+**Status**: 🔎 **12-25 10:40Z: the check is dispatched as [pilot#7232](https://github.com/qf-studio/pilot/issues/7232) (`pilot` + `no-decompose`). The experiment is done, the bar is NOT met: 6 of 7 known ticket faults found (bar 4), but 3 of 10 clean tickets with a false alarm (bar 2). No report was wrong; the extra ones are true and not worth a change. Report: `.agent/system/bench/ticket_question_experiment_2026-12.md`. No step in the daemon. Waits for the founder: the question as a tool of the planning session.** Before: 📝 12-25: planned after one research pass.
 **Created**: 2026-12-25
 **Assignee**: Pilot (ticket 1), session (steps 2 and 3)
 
@@ -48,10 +48,10 @@ A wrong rule in a ticket is found before a run costs time. A ticket that changes
 ## Route
 
 ### Phase 1: The check before the dispatch
-- [ ] 1. The dispatch script asks for a section on what ends each wait, lock and limit, and the authoring rules explain it.
+- [ ] 1. The dispatch script asks for a section on what ends each wait, lock and limit, and the authoring rules explain it. (#7232)
 
 ### Phase 2: The experiment
-- [ ] 2. A separate question about the ticket runs on old tickets with known faults and on clean tickets, three times each, and changes nothing. (operator)
+- [x] 2. A separate question about the ticket runs on old tickets with known faults and on clean tickets, three times each, and changes nothing. (operator)
 - [ ] 3. The result goes to the founder: build the question into Pilot, or drop it. (operator, needs 2)
 
 ### Waits for you
@@ -182,3 +182,7 @@ A check of the text in the bullets. Legs that are filed already. The spec valida
 ---
 
 **Last Updated**: 2026-12-25
+
+## Refs
+
+- T1 → https://github.com/qf-studio/pilot/issues/7232
