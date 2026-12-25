@@ -7096,7 +7096,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 
 							if refusedCommit != "" {
 								// GH-7254: no commit holds the edits yet.
-								result.Error += "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", retryBase, log)
+								result.Error += "; " + r.pinRetryEdits(ctx, task, git, !useWorktree, retryBase, log)
 							}
 
 							if !suppressAlert {
@@ -7164,7 +7164,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 							// The error quotes the output of a hook, which
 							// TerminalStatus must not search.
 							result.Outcome = OutcomeQualityGateFailed
-							result.Error = commitErr.Error() + "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", retryBase, log)
+							result.Error = commitErr.Error() + "; " + r.pinRetryEdits(ctx, task, git, !useWorktree, retryBase, log)
 							log.Error("Aborting quality-gate retry: the edits of the retry could not be committed",
 								slog.String("task_id", task.ID),
 								slog.Int("retry_attempt", retryAttempt+1),

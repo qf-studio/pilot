@@ -185,12 +185,16 @@ func (g *GitOperations) stageWorkspaceEdits(ctx context.Context) (tree string, c
 			return "", false, err
 		}
 	}
+	// The private files go before the renames are listed, for the same reason.
+	if err := g.unstageUntrackedAgentState(ctx); err != nil {
+		return "", false, err
+	}
 	listCmd := g.gitHardened(ctx, "diff", "--cached", "--name-status", "-M", "-z")
 	list, err := runGitInGroup(listCmd, listCmd.Output)
 	if err != nil {
 		return "", false, &gitStepError{what: "list the changes of the index", err: err}
 	}
-	if unstage := pathsToUnstage(string(list), g.untrackedAgentState); len(unstage) > 0 {
+	if unstage := pathsToUnstage(string(list), g.untrackedAgentState != nil); len(unstage) > 0 {
 		if err := runGitStep("take the excluded paths out of the index", g.resetPathsCmd(ctx, unstage)); err != nil {
 			return "", false, err
 		}
@@ -229,6 +233,32 @@ func (g *GitOperations) recordUntrackedAgentState(ctx context.Context) error {
 	return nil
 }
 
+// unstageUntrackedAgentState takes the new files of the index that are in the
+// record of recordUntrackedAgentState out of it. git pairs a deleted document
+// with the most similar new file, which can be a private file and not the file
+// that the session moved into .agent: the commit then held the deletion and not
+// the moved file (GH-7257).
+func (g *GitOperations) unstageUntrackedAgentState(ctx context.Context) error {
+	if len(g.untrackedAgentState) == 0 {
+		return nil
+	}
+	cmd := g.gitHardened(ctx, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z")
+	out, err := runGitInGroup(cmd, cmd.Output)
+	if err != nil {
+		return &gitStepError{what: "list the new files of the index", err: err}
+	}
+	var private []string
+	for _, path := range strings.Split(string(out), "\x00") {
+		if g.untrackedAgentState[path] {
+			private = append(private, path)
+		}
+	}
+	if len(private) == 0 {
+		return nil
+	}
+	return runGitStep("take the private files out of the index", g.resetPathsCmd(ctx, private))
+}
+
 // pathsToUnstage returns the paths that the commit of the retry edits leaves
 // out. nameStatus is the output of `git diff --cached --name-status -M -z`.
 // They are the new paths for which isExcluded is true, as in
@@ -236,16 +266,15 @@ func (g *GitOperations) recordUntrackedAgentState(ctx context.Context) error {
 // tracked. A rename with exactly one side in these two folders stays complete,
 // so that no move is committed as a deletion only.
 //
-// untracked is the record of recordUntrackedAgentState. A rename whose target
-// is in it is no move: git found a private file similar to a deleted one, so
-// the target is left out and the deletion stays (GH-7254). With no record (nil)
-// no target can be told from a private file, and both sides of a rename into
-// the two folders are left out.
+// recorded is false when recordUntrackedAgentState made no record. With one,
+// unstageUntrackedAgentState took the private files out of the index, so each
+// rename into the two folders is a move. With none, no target can be told from
+// a private file, and both sides of such a rename are left out (GH-7254).
 //
 // Decision: stricter than the lint amend for the tracked files of .agent and
 // .claude: Pilot copies the .agent folder of the clone into the worktree, so
 // such a file can differ from HEAD with no edit of the session.
-func pathsToUnstage(nameStatus string, untracked map[string]bool) []string {
+func pathsToUnstage(nameStatus string, recorded bool) []string {
 	var unstage []string
 	fields := strings.Split(strings.TrimSuffix(nameStatus, "\x00"), "\x00")
 	for i := 0; i+1 < len(fields); {
@@ -254,12 +283,8 @@ func pathsToUnstage(nameStatus string, untracked map[string]bool) []string {
 		if strings.HasPrefix(status, "R") && i < len(fields) {
 			target := fields[i]
 			i++
-			switch {
-			case !isAgentStatePath(target):
-			case isAgentStatePath(path) || untracked == nil:
+			if isAgentStatePath(target) && (isAgentStatePath(path) || !recorded) {
 				unstage = append(unstage, path, target)
-			case untracked[target]:
-				unstage = append(unstage, target)
 			}
 			continue
 		}
@@ -284,8 +309,8 @@ func pathsToUnstage(nameStatus string, untracked map[string]bool) []string {
 // base is the HEAD that the session of the retry started from, "" when it is
 // not known. With nothing to commit and HEAD still at base, no commit holds the
 // edits: the reset before the retry or the session itself removed them. In
-// direct mode base holds no work of the run, so the recovery ref, which can
-// hold an earlier one, stays as it is.
+// direct mode base holds no work of the run, or the task branch of the clone
+// keeps it, so the recovery ref, which can hold an earlier one, stays as it is.
 //
 // Decision: the text holds no output of git: the callers add it to an error
 // that TerminalStatus classifies by its text.
