@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1636,6 +1637,88 @@ func TestFetchOriginBranch_CallerContextEnds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An error after the end of the context of the caller wraps the error of that
+// context and the one of git, so a canceled run is "skipped"; an error at the
+// limit of the fetch holds no error of a context.
+// mutation pin: leave out the error of the context -> the cases of the caller fail
+func TestFetchOriginBranch_CallerEndIsNamed(t *testing.T) {
+	const hang = "child\nwait"
+	cancelInRun := func(run int) func(*sshFetchFixture) (context.Context, context.CancelFunc) {
+		return func(f *sshFetchFixture) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				for f.runCount() < run && ctx.Err() == nil {
+					time.Sleep(10 * time.Millisecond)
+				}
+				time.Sleep(150 * time.Millisecond)
+				cancel()
+			}()
+			return ctx, cancel
+		}
+	}
+
+	for name, tt := range map[string]struct {
+		body     string
+		caller   func(*sshFetchFixture) (context.Context, context.CancelFunc)
+		wantErr  error
+		wantRuns int
+	}{
+		"cancel in the first try": {hang, cancelInRun(1), context.Canceled, 1},
+		"cancel in the pause":     {"exit 1", cancelInRun(1), context.Canceled, 1},
+		"cancel in the second try": {
+			"[ \"$(wc -l < \"$(dirname \"$0\")/runs\")\" -lt 2 ] && exit 1\n" + hang,
+			cancelInRun(2), context.Canceled, 2,
+		},
+		"deadline in the first try": {hang, func(*sshFetchFixture) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 2*time.Second)
+		}, context.DeadlineExceeded, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSSHFetchFixture(t, 0, tt.body)
+			ctx, cancel := tt.caller(f)
+			defer cancel()
+
+			ref, _, err := f.fetch(ctx, t)
+
+			if err == nil {
+				t.Fatalf("ref %q and no error, want %v", ref, tt.wantErr)
+			}
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, does not wrap %v", err, tt.wantErr)
+			}
+			var gitErr *exec.ExitError
+			if !errors.As(err, &gitErr) {
+				t.Errorf("err = %v, does not wrap the error of git", err)
+			}
+			if want := "worktree base fetch failed: " + tt.wantErr.Error() + ": "; !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %v, want the start %q", err, want)
+			}
+			if got := f.runCount(); got != tt.wantRuns {
+				t.Errorf("the ssh program ran %d times, want %d", got, tt.wantRuns)
+			}
+			if errors.Is(tt.wantErr, context.Canceled) {
+				result := &ExecutionResult{Error: fmt.Sprintf("failed to create worktree: %v", err)}
+				if got := TerminalStatus(result); got != "skipped" {
+					t.Errorf("TerminalStatus(%q) = %q, want skipped", result.Error, got)
+				}
+			}
+		})
+	}
+
+	t.Run("limit of the fetch", func(t *testing.T) {
+		f := newSSHFetchFixture(t, time.Second, hang)
+
+		ref, _, err := f.fetch(context.Background(), t)
+
+		if err == nil || !strings.Contains(err.Error(), "the limit of 1s was reached") {
+			t.Fatalf("ref %q, err = %v, want the limit of the fetch", ref, err)
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, wraps the error of a context", err)
+		}
+	})
 }
 
 // A try that wrote FETCH_HEAD before its limit gives FETCH_HEAD, as a try that
