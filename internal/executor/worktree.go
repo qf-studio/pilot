@@ -2,12 +2,15 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/qf-studio/pilot/internal/executor/secretpatterns"
@@ -57,6 +60,12 @@ var worktreeCreationSectionHook func()
 // Decision: a lock per repository, not a manager per repository — a manager
 // holds the base branch of its task (SetBaseBranch), and two tasks of one
 // repository can have different base branches (GH-6804).
+//
+// The holder of the lock can wait for the network, and the wait for the lock
+// does not end with a context. What bounds the time for the network is the
+// fetch of the base branch: two tries at most, each with the limit
+// worktreeFetchTimeout and the wait delay after it, and no second try after
+// one that reached its limit (fetchOriginBranchForWorktree, GH-7263).
 func repoCreationLock(repoPath string) *sync.Mutex {
 	lock, _ := repoCreationLocks.LoadOrStore(canonicalRepoPath(repoPath), new(sync.Mutex))
 	return lock.(*sync.Mutex)
@@ -683,6 +692,25 @@ func sanitizeBranchName(taskID string) string {
 // tasks fetching the same clone) typically clears within a second.
 const worktreeFetchRetryDelay = 500 * time.Millisecond
 
+const (
+	// worktreeFetchTimeout bounds one try of the fetch; git gets SIGTERM at its
+	// end. The other runs of the repository wait for the fetch (GH-7263).
+	worktreeFetchTimeout = 10 * time.Minute
+	// worktreeFetchWaitDelay is the time from the SIGTERM to the SIGKILL, and
+	// the wait for a child of an ended git (ssh, git-remote-https) that holds
+	// the output pipe.
+	worktreeFetchWaitDelay = 5 * time.Second
+)
+
+// worktreeFetchTimeoutForTest is a test seam: when it is not zero it is the
+// limit in place of worktreeFetchTimeout, in nanoseconds. It is zero in
+// production, and atomic because a fetch of an earlier test can still run.
+var worktreeFetchTimeoutForTest atomic.Int64
+
+// errWorktreeFetchLimit is the cause of the context of a try that reached
+// worktreeFetchTimeout. Each other cause is the end of the context of the caller.
+var errWorktreeFetchLimit = errors.New("the fetch reached its limit")
+
 // fetchHeadWasWritten reports whether a `git fetch` invocation's combined
 // output shows it wrote FETCH_HEAD (a "* branch ... -> FETCH_HEAD" line),
 // even if the fetch went on to fail updating refs/remotes/origin/<branch> (e.g.
@@ -728,6 +756,16 @@ type originFetchOptions struct {
 //  4. Still failing -> return an error so the caller fails closed instead of
 //     guessing at a base.
 //
+// Each try ends with the context of the caller or after worktreeFetchTimeout,
+// also when a child of git hangs and holds the output pipe. After such an end
+// step 3 is left out: a connection that hung once would hold the creation lock
+// of the repository for the same time again (GH-7263).
+//
+// Decision: git stays in the process group of Pilot. A run that a person
+// starts in a terminal can ask for the passphrase of an ssh key, and a new
+// group could not read the terminal. So a child that hangs can live on after
+// the cut, until its connection ends; it holds no lock of the repository.
+//
 // branch is the repository's base branch (see WorktreeManager.resolveBaseBranch),
 // not necessarily "main"; a branch that does not exist on the remote is a hard
 // failure (step 4), never a fallback to some other branch.
@@ -746,19 +784,39 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, o
 		args = append(secretpatterns.HooksOffArgs(), args...)
 	}
 
-	runFetch := func() (output string, headWritten bool, err error) {
-		fetchCmd := gitCommandIn(ctx, repoDir, args...)
+	limit := worktreeFetchTimeout
+	if d := worktreeFetchTimeoutForTest.Load(); d != 0 {
+		limit = time.Duration(d)
+	}
+
+	// ended reports whether the context of the try is over, by the limit or by
+	// the caller.
+	runFetch := func() (output string, headWritten, ended bool, err error) {
+		fetchCtx, cancel := context.WithTimeoutCause(ctx, limit, errWorktreeFetchLimit)
+		defer cancel()
+		fetchCmd := gitCommandIn(fetchCtx, repoDir, args...)
+		if !gitRouteFailed(fetchCmd) {
+			fetchCmd.Cancel = func() error { return terminateGit(fetchCmd, worktreeFetchWaitDelay) }
+			fetchCmd.WaitDelay = worktreeFetchWaitDelay
+		}
 		if !opts.ambientLogin {
-			withGitCredentials(ctx, fetchCmd)
+			withGitCredentials(fetchCtx, fetchCmd)
 		}
 		if opts.noPrompt {
 			appendGitEnv(fetchCmd, gitNoPromptEnv)
 		}
 		out, fetchErr := fetchCmd.CombinedOutput()
-		return string(out), fetchHeadWasWritten(string(out)), fetchErr
+		switch {
+		case errors.Is(fetchErr, exec.ErrWaitDelay):
+			// Git ended well and only a child of it still holds the output pipe.
+			fetchErr = nil
+		case fetchErr != nil && errors.Is(context.Cause(fetchCtx), errWorktreeFetchLimit):
+			fetchErr = fmt.Errorf("the limit of %s was reached: %w", limit, fetchErr)
+		}
+		return string(out), fetchHeadWasWritten(string(out)), fetchCtx.Err() != nil, fetchErr
 	}
 
-	output, headWritten, err := runFetch()
+	output, headWritten, ended, err := runFetch()
 	if err == nil {
 		return baseRef, nil
 	}
@@ -773,10 +831,20 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, o
 	}
 
 	// FETCH_HEAD wasn't written at all (e.g. transient network failure) —
-	// retry once before failing closed.
-	time.Sleep(worktreeFetchRetryDelay)
+	// retry once before failing closed, but not when a context ended the try
+	// or ends the pause.
+	if !ended {
+		select {
+		case <-time.After(worktreeFetchRetryDelay):
+		case <-ctx.Done():
+			ended = true
+		}
+	}
+	if ended {
+		return "", fmt.Errorf("worktree base fetch failed: %w: %s", err, output)
+	}
 
-	output, headWritten, err = runFetch()
+	output, headWritten, _, err = runFetch()
 	if err == nil {
 		return baseRef, nil
 	}

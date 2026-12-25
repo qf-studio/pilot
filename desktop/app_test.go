@@ -1,17 +1,23 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/qf-studio/pilot/internal/dashboard"
+	"github.com/qf-studio/pilot/internal/memory"
+	"github.com/qf-studio/pilot/internal/testutil"
 )
 
 // newGitGraphFixtureRepo creates a hermetic git repository in a t.TempDir(),
@@ -381,5 +387,291 @@ func TestGetGitGraphForProject_SecondProject(t *testing.T) {
 		if listed[i] != want[i] {
 			t.Errorf("projects[%d] = %+v, want %+v", i, listed[i], want[i])
 		}
+	}
+}
+
+// fakeDaemon is an httptest server with the three routes the app asks. It
+// records the Authorization header of each route; a code other than 200 is the
+// answer of both routes under /api/v1/.
+type fakeDaemon struct {
+	*httptest.Server
+	auth map[string][]string
+}
+
+func newFakeDaemon(t *testing.T, code int) *fakeDaemon {
+	t.Helper()
+	d := &fakeDaemon{auth: map[string][]string{}}
+	d.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.auth[r.URL.Path] = r.Header.Values("Authorization")
+		if r.URL.Path != "/health" && code != http.StatusOK {
+			w.WriteHeader(code)
+			return
+		}
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"healthy"}`))
+		case "/api/v1/status":
+			_, _ = w.Write([]byte(`{"version":"1.2.3"}`))
+		case "/api/v1/autopilot":
+			_, _ = w.Write([]byte(`{"enabled":true,"environment":"stage","activePRs":[{"number":7,"stage":"merging"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(d.Close)
+	return d
+}
+
+// writeGatewayConfig points HOME to a temporary folder with a config file that
+// names the address of the daemon and holds the given auth block.
+func writeGatewayConfig(t *testing.T, daemonURL, auth string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	host, port, ok := strings.Cut(strings.TrimPrefix(daemonURL, "http://"), ":")
+	if !ok {
+		t.Fatalf("no port in %q", daemonURL)
+	}
+	cfgDir := filepath.Join(home, ".pilot")
+	if err := os.MkdirAll(cfgDir, 0700); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	yamlContent := fmt.Sprintf("gateway:\n  host: %q\n  port: %s\n%s", host, port, auth)
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yamlContent), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return home
+}
+
+func authBlock(authType, token string) string {
+	return fmt.Sprintf("auth:\n  type: %s\n  token: %q\n", authType, token)
+}
+
+// newMetricsStore returns a store with one row of autopilot metrics, which the
+// fallback of GetAutopilotStatus reads as enabled with 3 failures.
+func newMetricsStore(t *testing.T) *memory.Store {
+	t.Helper()
+	store, err := memory.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SaveAutopilotMetrics(&memory.AutopilotMetricsRow{SnapshotAt: time.Now(), ActivePRs: 2, PRsFailed: 3}); err != nil {
+		t.Fatalf("SaveAutopilotMetrics: %v", err)
+	}
+	return store
+}
+
+// assertNoToken fails when a value that goes to the frontend holds the token.
+func assertNoToken(t *testing.T, token string, values ...any) {
+	t.Helper()
+	for _, v := range values {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if strings.Contains(string(b), token) {
+			t.Errorf("%T holds the token: %s", v, b)
+		}
+	}
+}
+
+// TestGateway_AuthorizationHeader: the token goes to both routes under
+// /api/v1/, never to /health, and only with the auth type api-token (GH-7260).
+func TestGateway_AuthorizationHeader(t *testing.T) {
+	bearer := []string{"Bearer " + testutil.FakeBearerToken}
+	tests := []struct {
+		name string
+		auth string
+		want []string
+	}{
+		{"api-token", authBlock("api-token", testutil.FakeBearerToken), bearer},
+		{"api-token with spaces around it", authBlock("api-token", "  "+testutil.FakeBearerToken+" "), bearer},
+		{"default type with a token", fmt.Sprintf("auth:\n  token: %q\n", testutil.FakeBearerToken), nil},
+		{"claude-code with a token", authBlock("claude-code", testutil.FakeBearerToken), nil},
+		{"no auth block", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			daemon := newFakeDaemon(t, http.StatusOK)
+			writeGatewayConfig(t, daemon.URL, tt.auth)
+
+			app := NewApp()
+			app.loadGateway()
+			server := app.GetServerStatus()
+			autopilot := app.GetAutopilotStatus()
+
+			for _, route := range []string{"/api/v1/status", "/api/v1/autopilot"} {
+				got, asked := daemon.auth[route]
+				if !asked {
+					t.Errorf("%s was not asked", route)
+				}
+				if !reflect.DeepEqual(got, tt.want) {
+					t.Errorf("%s: Authorization = %q, want %q", route, got, tt.want)
+				}
+			}
+			if got, asked := daemon.auth["/health"]; !asked || len(got) != 0 {
+				t.Errorf("/health: asked = %v, Authorization = %q, want none", asked, got)
+			}
+
+			if !server.Running || server.Version != "1.2.3" {
+				t.Errorf("server status = %+v, want running with version 1.2.3", server)
+			}
+			want := AutopilotStatus{Enabled: true, Environment: "stage", ActivePRs: []ActivePR{{Number: 7, Stage: "merging"}}}
+			if !reflect.DeepEqual(autopilot, want) {
+				t.Errorf("autopilot status = %+v, want %+v", autopilot, want)
+			}
+			assertNoToken(t, testutil.FakeBearerToken, server, autopilot)
+		})
+	}
+}
+
+// TestGetAutopilotStatus_AccessDenied: only the text is set, and the row of
+// metrics in the local database stays out of the answer.
+func TestGetAutopilotStatus_AccessDenied(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		auth string
+		want string
+	}{
+		{"401 with no token", http.StatusUnauthorized, "", "no access: the daemon needs a token (auth.token in the config)"},
+		{"403 with no token", http.StatusForbidden, "", "no access: the daemon needs a token (auth.token in the config)"},
+		{"401 with a token", http.StatusUnauthorized, authBlock("api-token", testutil.FakeBearerToken), "no access: the daemon refused the token of the config"},
+		{"403 with a token", http.StatusForbidden, authBlock("api-token", testutil.FakeBearerToken), "no access: the daemon refused the token of the config"},
+	}
+	for _, tt := range tests {
+		for _, withRow := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, row of metrics %v", tt.name, withRow), func(t *testing.T) {
+				daemon := newFakeDaemon(t, tt.code)
+				writeGatewayConfig(t, daemon.URL, tt.auth)
+
+				app := NewApp()
+				app.loadGateway()
+				if withRow {
+					app.store = newMetricsStore(t)
+				}
+
+				got := app.GetAutopilotStatus()
+				want := AutopilotStatus{ActivePRs: []ActivePR{}, Error: tt.want}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("status = %+v, want %+v", got, want)
+				}
+				assertNoToken(t, testutil.FakeBearerToken, got, app.GetServerStatus())
+			})
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestGetAutopilotStatus_ConfigUnreadable uses a config that names a variable
+// that is not set. The app then asks the default address, so a transport stands
+// in for the network: a daemon on the test computer must not answer.
+func TestGetAutopilotStatus_ConfigUnreadable(t *testing.T) {
+	const unset = "PILOT_TEST_GH7260_UNSET"
+	if _, ok := os.LookupEnv(unset); ok {
+		t.Fatalf("%s is set", unset)
+	}
+	configError := AutopilotStatus{
+		ActivePRs: []ActivePR{},
+		Error:     "the config could not be read; run pilot doctor in a terminal to see the cause (an app that starts from the Finder does not see the variables of the shell)",
+	}
+
+	tests := []struct {
+		name string
+		code int // answer of the daemon, 0 = no daemon
+		want AutopilotStatus
+	}{
+		{"no daemon", 0, configError},
+		{"401", http.StatusUnauthorized, configError},
+		{"valid answer", http.StatusOK, AutopilotStatus{Enabled: true, Environment: "stage", ActivePRs: []ActivePR{{Number: 7, Stage: "merging"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			daemon := newFakeDaemon(t, tt.code)
+			// The write token is a value that the error of config.Load must not bring into the text.
+			writeGatewayConfig(t, daemon.URL, authBlock("api-token", "${"+unset+"}")+
+				fmt.Sprintf("  write_token: %q\n", testutil.FakeBearerToken))
+
+			app := NewApp()
+			app.loadGateway()
+			app.store = newMetricsStore(t)
+			if app.gatewayURL != "http://127.0.0.1:9090" {
+				t.Fatalf("gatewayURL = %q, want the default address", app.gatewayURL)
+			}
+			app.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if tt.code == 0 {
+					return nil, errors.New("connection refused")
+				}
+				r = r.Clone(r.Context())
+				r.URL.Host = strings.TrimPrefix(daemon.URL, "http://")
+				return http.DefaultTransport.RoundTrip(r)
+			})
+
+			got := app.GetAutopilotStatus()
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("status = %+v, want %+v", got, tt.want)
+			}
+			if strings.Contains(got.Error, unset) {
+				t.Errorf("Error names the variable: %q", got.Error)
+			}
+			assertNoToken(t, testutil.FakeBearerToken, got)
+		})
+	}
+}
+
+// TestGetAutopilotStatus_NoDaemonFallback: with a good config and no daemon the
+// local database is still the fallback.
+func TestGetAutopilotStatus_NoDaemonFallback(t *testing.T) {
+	daemon := newFakeDaemon(t, http.StatusOK)
+	writeGatewayConfig(t, daemon.URL, authBlock("api-token", testutil.FakeBearerToken))
+	daemon.Close()
+
+	app := NewApp()
+	app.loadGateway()
+	app.store = newMetricsStore(t)
+
+	got := app.GetAutopilotStatus()
+	want := AutopilotStatus{Enabled: true, FailureCount: 3, ActivePRs: []ActivePR{}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("status = %+v, want %+v", got, want)
+	}
+	assertNoToken(t, testutil.FakeBearerToken, got)
+}
+
+// TestLoadGateway_NoConfigFile: a config file that does not exist is no error.
+func TestLoadGateway_NoConfigFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	app := NewApp()
+	app.loadGateway()
+	if app.gatewayURL != "http://127.0.0.1:9090" || app.gatewayToken != "" || app.configUnreadable {
+		t.Errorf("gatewayURL = %q, token set = %v, configUnreadable = %v, want the defaults",
+			app.gatewayURL, app.gatewayToken != "", app.configUnreadable)
+	}
+}
+
+// TestStartup_NoDatabaseReadsConfig: the config is read also when the database
+// cannot be opened.
+func TestStartup_NoDatabaseReadsConfig(t *testing.T) {
+	daemon := newFakeDaemon(t, http.StatusOK)
+	home := writeGatewayConfig(t, daemon.URL, authBlock("api-token", testutil.FakeBearerToken))
+	// A file in the place of the data folder makes NewStore fail.
+	if err := os.WriteFile(filepath.Join(home, ".pilot", "data"), nil, 0600); err != nil {
+		t.Fatalf("write data file: %v", err)
+	}
+
+	app := NewApp()
+	app.startup(context.Background())
+	t.Cleanup(func() { app.shutdown(context.Background()) })
+	if app.store != nil {
+		t.Fatal("the database was opened; the test needs it to fail")
+	}
+	if got := app.GetAutopilotStatus(); !got.Enabled || got.Error != "" {
+		t.Errorf("status = %+v, want the answer of the daemon", got)
 	}
 }

@@ -128,7 +128,7 @@ The desktop app displays the same panels as the terminal dashboard:
 | **History** | Recent completed tasks with success/failure indicators |
 | **Logs** | Live execution log entries from the daemon |
 
-Metrics are read from the shared SQLite database at `~/.pilot/pilot.db`, so data persists across restarts and is shared between the TUI and desktop app.
+Metrics are read from the shared SQLite database at `~/.pilot/data/pilot.db`, so data persists across restarts and is shared between the TUI and desktop app.
 
 ---
 
@@ -143,6 +143,8 @@ gateway:
 ```
 
 If no config exists or the gateway section is missing, the app defaults to `http://127.0.0.1:9090`.
+
+With `auth.type: api-token`, the app sends the token of the config (`auth.token`) with each request to the gateway API. An app started from the macOS Finder does not see the variables of your shell, so it cannot read a config that refers to one, such as `${PILOT_GATEWAY_TOKEN}`.
 
 No additional configuration is required for the desktop app itself.
 
