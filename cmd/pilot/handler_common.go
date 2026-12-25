@@ -485,6 +485,9 @@ func handleIssueGeneric(ctx context.Context, deps HandlerDeps, info IssueInfo, t
 				execErr = fmt.Errorf("failed waiting for execution: %w", waitErr)
 			} else {
 				result, execErr, terminalByDesign = classifyWaitedExecution(task.ID, exec)
+				// GH-7272: a stop that is final is reported now, not at the
+				// next pickup. After the read above: it can change the row.
+				deps.Dispatcher.SettleFinishedRun(task, execID)
 			}
 		}
 	} else {

@@ -64,9 +64,14 @@ func TestEndedFixTaskForgetsBorrowedBranch(t *testing.T) {
 			if err != nil {
 				t.Fatalf("setup: Begin: %v", err)
 			}
+			// The row a refused run leaves: escalateRefusal writes only over it (GH-7272).
+			const refusal = "refusal: policy: declined"
+			if err := store.UpdateExecutionStatus(execID, string(ExecStatusFailed), refusal); err != nil {
+				t.Fatalf("setup: UpdateExecutionStatus: %v", err)
+			}
 			d := NewDispatcher(store, r, nil)
 
-			d.escalateRefusal(task, "refusal: policy: declined")
+			d.escalateRefusal(task, refusal)
 
 			rec, err := store.GetExecution(execID)
 			if err != nil {
