@@ -56,6 +56,9 @@ type AutopilotStatus struct {
 	AutoRelease  bool       `json:"autoRelease"`
 	ActivePRs    []ActivePR `json:"activePRs"`
 	FailureCount int        `json:"failureCount"`
+	// Error says why there is no status to show. When it is set, the other
+	// fields hold no value.
+	Error string `json:"error,omitempty"`
 }
 
 // ActivePR represents a PR being tracked by autopilot.

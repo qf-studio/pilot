@@ -68,7 +68,9 @@ export function AutopilotPanel({ status }: AutopilotPanelProps) {
   return (
     <Card title="AUTOPILOT" className="shrink-0">
       <div className="overflow-y-auto h-full log-scroll">
-        {!status.enabled && status.activePRs.length === 0 ? (
+        {status.error ? (
+          <div className="text-amber text-[10px] whitespace-normal break-words">{status.error}</div>
+        ) : !status.enabled && status.activePRs.length === 0 ? (
           <div className="text-gray text-[10px]">autopilot inactive</div>
         ) : (
           <div className="space-y-0.5">
