@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1880,6 +1882,22 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// GatewayURL is the address at which a program on this machine calls the
+// gateway of the config: pilot mcp and the desktop app. A host that is an
+// unspecified address (0.0.0.0, ::, or empty) is a bind address of the daemon,
+// not an address to call: it is replaced by 127.0.0.1, the daemon on this
+// machine (GH-7082). With no gateway block it is the default address.
+func (c *Config) GatewayURL() string {
+	if c.Gateway == nil {
+		return "http://127.0.0.1:9090"
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(c.Gateway.Host), "["), "]")
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(c.Gateway.Port))
 }
 
 // GatewayAuthConfig returns the *gateway.AuthConfig to enforce on the gateway's

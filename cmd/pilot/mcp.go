@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -229,7 +228,7 @@ func resolveMcpTarget(flagURL, cfgPath string, lookupEnv func(string) (string, b
 		if err != nil {
 			return mcpTarget{}, err
 		}
-		t.baseURL = mcpConfigGatewayURL(cfg)
+		t.baseURL = cfg.GatewayURL()
 		if t.token == "" {
 			if auth := cfg.GatewayAuthConfig(); auth != nil {
 				t.token = auth.Token
@@ -242,19 +241,6 @@ func resolveMcpTarget(flagURL, cfgPath string, lookupEnv func(string) (string, b
 	}
 	t.baseURL = baseURL
 	return t, nil
-}
-
-// mcpConfigGatewayURL is the address of the gateway of the config. A host
-// that is an unspecified address (0.0.0.0, ::, or empty) is a bind address
-// of the daemon, not an address to call: it is replaced by 127.0.0.1, the
-// daemon on this machine (GH-7082). Only the address of the config gets
-// this: an address from --url, PILOT_MCP_URL or a tunnel stays as it is.
-func mcpConfigGatewayURL(cfg *config.Config) string {
-	host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(cfg.Gateway.Host), "["), "]")
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(cfg.Gateway.Port))
 }
 
 // loadMcpConfig loads the config file; an absent file gives the defaults.

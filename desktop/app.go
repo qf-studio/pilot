@@ -21,9 +21,9 @@ import (
 // Texts of AutopilotStatus.Error (GH-7260). They are fixed: an error of
 // config.Load can quote a value of the file, so it is never part of them.
 const (
-	autopilotErrNoToken      = "no access: the daemon needs a token (auth.token in the config)"
-	autopilotErrTokenRefused = "no access: the daemon refused the token of the config"
-	autopilotErrConfig       = "the config could not be read; run pilot doctor in a terminal to see the cause (an app that starts from the Finder does not see the variables of the shell)"
+	autopilotErrNoToken      = "no access: the daemon needs a token (auth.type: api-token and auth.token in the config); start the app again after a change"
+	autopilotErrTokenRefused = "no access: the daemon refused the token of the config; start the app again after a change"
+	autopilotErrConfig       = "the config could not be read; run pilot config validate in a terminal to see the cause, and start the app again after a change (an app that starts from the Finder does not see the variables of the shell)"
 )
 
 // App is the Wails application struct. Its exported methods are bound to the
@@ -83,9 +83,7 @@ func (a *App) loadGateway() {
 		a.configUnreadable = true
 		return
 	}
-	if cfg.Gateway != nil {
-		a.gatewayURL = fmt.Sprintf("http://%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
-	}
+	a.gatewayURL = cfg.GatewayURL()
 	if cfg.Auth != nil && cfg.Auth.Type == gateway.AuthTypeAPIToken {
 		a.gatewayToken = strings.TrimSpace(cfg.Auth.Token)
 	}
