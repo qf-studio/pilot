@@ -1,6 +1,6 @@
 # TASK-701: A fetch that hangs does not block the repository — a limit for the fetch before a run, and an end that does not wait for its children
 
-**Status**: 📝 **12-25: planned, each fact checked in the code and with a small test program. Waits for the founder: the dispatch.**
+**Status**: 🚀 **12-25: dispatched with the founder's word as [pilot#7263](https://github.com/qf-studio/pilot/issues/7263) (`pilot` + `no-decompose`).** Before: 📝 12-25: planned, each fact checked in the code and with a small test program.
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -36,10 +36,10 @@ A connection that hangs costs one run at most some minutes, and the other runs o
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The fetch before a run has a limit, and at the limit Pilot goes on, also when a child of git still hangs. (needs nothing)
+- [ ] 1. The fetch before a run has a limit, and at the limit Pilot goes on, also when a child of git still hangs. (#7263)
 
 ### Waits for you
-- [ ] The dispatch.
+- [x] The dispatch.
 
 ---
 
@@ -130,3 +130,7 @@ A smaller section under the lock, and a wait for the lock that ends with its con
 ---
 
 **Last Updated**: 2026-12-25
+
+## Refs
+
+- L1 → https://github.com/qf-studio/pilot/issues/7263

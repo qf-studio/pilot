@@ -4301,7 +4301,10 @@
       "TASK-701": {
         "path": ".agent/tasks/TASK-701-a-hanging-fetch-does-not-block-the-repository.md",
         "title": "A fetch that hangs does not block the repository \u2014 a limit for the fetch before a run, and an end that does not wait for its children",
-        "status": "backlog",
+        "status": "dispatched",
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7263"
+        ],
         "concepts": [
           "context",
           "deployment",
