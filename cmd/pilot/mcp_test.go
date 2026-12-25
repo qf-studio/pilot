@@ -60,7 +60,7 @@ func TestMcpCmdAddressOrder(t *testing.T) {
 		{name: "config without flag and environment", cfgPath: cfgPath, want: "http://127.0.0.2:9345"},
 		{name: "flag with an absent config", flag: "http://127.0.0.1:7001/", cfgPath: absent, want: "http://127.0.0.1:7001"},
 		{name: "environment with an absent config", env: map[string]string{mcpURLEnv: "https://daemon.test:9090"}, cfgPath: absent, want: "https://daemon.test:9090"},
-		{name: "absent config without flag and environment", cfgPath: absent, want: gatewayBaseURL(config.DefaultConfig())},
+		{name: "absent config without flag and environment", cfgPath: absent, want: config.DefaultConfig().GatewayURL()},
 		{name: "address with a query", flag: "http://127.0.0.1:7001?token=x", cfgPath: absent, wantErr: "must hold no user, query or fragment"},
 		{name: "address without a scheme", flag: "127.0.0.1:7001", cfgPath: absent, wantErr: "invalid daemon address"},
 	}

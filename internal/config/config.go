@@ -1885,10 +1885,11 @@ func (c *Config) Validate() error {
 }
 
 // GatewayURL is the address at which a program on this machine calls the
-// gateway of the config: pilot mcp and the desktop app. A host that is an
-// unspecified address (0.0.0.0, ::, or empty) is a bind address of the daemon,
-// not an address to call: it is replaced by 127.0.0.1, the daemon on this
-// machine (GH-7082). With no gateway block it is the default address.
+// gateway of the config: pilot mcp, pilot billing-mode, pilot status and the
+// desktop app. A host that is an unspecified address (0.0.0.0, ::, or empty)
+// is a bind address of the daemon, not an address to call: it is replaced by
+// 127.0.0.1, the daemon on this machine (GH-7082). With no gateway block it is
+// the default address.
 func (c *Config) GatewayURL() string {
 	if c.Gateway == nil {
 		return "http://127.0.0.1:9090"
