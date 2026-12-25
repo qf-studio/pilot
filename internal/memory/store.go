@@ -3403,6 +3403,46 @@ func (s *Store) UpdateExecutionStatusIfNotTerminal(id, status string, errorMsg .
 	return applied, err
 }
 
+// UpdateExecutionStatusIfUnchanged is UpdateExecutionStatus for a caller that
+// decided on the row's status and error text (GH-7272): one conditional UPDATE
+// that writes only while both are still readStatus and readError, and reports
+// whether it did. A NULL error reads as "". Of two callers that decided on the
+// same row exactly one gets true, unless the write leaves both columns as they
+// were. A row that changed or is missing gives false with a nil error.
+func (s *Store) UpdateExecutionStatusIfUnchanged(id, readStatus, readError, status, errorMsg string) (applied bool, err error) {
+	var errStr *string
+	if errorMsg != "" {
+		redacted := secretpatterns.Redact(errorMsg)
+		errStr = &redacted
+	}
+
+	setClause := "status = ?, error = COALESCE(?, error)"
+	switch {
+	case isTerminalExecutionStatus(status):
+		setClause += ", completed_at = CURRENT_TIMESTAMP"
+	case status == "running":
+		setClause += ", started_at = CURRENT_TIMESTAMP"
+	}
+
+	err = s.withRetry("UpdateExecutionStatusIfUnchanged", func() error {
+		result, execErr := s.db.Exec(`
+			UPDATE executions
+			SET `+setClause+`
+			WHERE id = ? AND status = ? AND COALESCE(error, '') = ?
+		`, status, errStr, id, readStatus, readError)
+		if execErr != nil {
+			return execErr
+		}
+		affected, raErr := result.RowsAffected()
+		if raErr != nil {
+			return raErr
+		}
+		applied = affected > 0
+		return nil
+	})
+	return applied, err
+}
+
 // ClaimQueuedExecution moves a queued or pending row to running in one
 // conditional UPDATE and reports whether this caller won it (GH-6823). It
 // writes the same columns as UpdateExecutionStatusIfNotTerminal(id, "running"):

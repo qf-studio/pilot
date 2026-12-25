@@ -2298,6 +2298,130 @@ func (d *Dispatcher) nextRetryGeneration(taskID, projectPath string) (generation
 	return gen + 1, true, nil
 }
 
+// stopAfterFinalOutcome runs the four checks that need nothing but the outcome
+// of the runs so far to know that a further run cannot help: a refusal, a
+// deterministic failure, a decline and the no-progress cap, in this order. On
+// the first match it escalates the task and reports true: no generation may be
+// claimed. gen is only named in the log of the escalation.
+//
+// GH-7272: the pickup (beginClaimWithGenerationRetry) and the end of a run
+// (SettleFinishedRun) both call it, and can do so at the same time. The
+// conditional write of the escalations lets one of them report; the two
+// "already escalated" checks below are for the other one. Its caller looked for
+// an escalation before the row was held, so without them it would take the hold
+// marker for a decline that counts as no progress, or fall through to the
+// stall carve-out and get a run.
+func (d *Dispatcher) stopAfterFinalOutcome(task *Task, gen int) bool {
+	// GH-5232: a model refusal (explicit stop_reason "refusal", classified by
+	// IsRefusalFailure) reproduces identically on every retry — the model
+	// already made a deliberate policy decision about the task as written, and
+	// only revising the task text can change that. Route straight to
+	// escalateRefusal on the very first occurrence, same as a deterministic
+	// failure, but WITHOUT ever touching escalateStalledTask — a refusal must
+	// not be marked "stalled" or labeled "pilot-blocked" (see escalateRefusal).
+	if wasRefusal, errStr := d.priorClaimWasRefusal(task.ID, task.ProjectPath); wasRefusal {
+		d.escalateRefusal(task, errStr)
+		return true
+	}
+
+	// GH-7272: the other caller held the refusal after our caller looked.
+	if wasEscalated, _ := d.priorClaimWasEscalatedRefusal(task.ID, task.ProjectPath); wasEscalated {
+		return true
+	}
+
+	// GH-4586: a deterministic failure (a "blocked:" hard-guard veto, or any
+	// class IsPermanentFailure already flags — e.g. the GH-4496 memory-doc
+	// deletion veto) reproduces identically on a bare retry: the task's own
+	// spec or a hard guard rejected the diff, not a transient environment
+	// blip. Spending a fresh generation reproducing it only delays the
+	// eventual repick-hard-cap stall while still burning consecutiveDrops
+	// toward it — route straight to the operator-attention path instead, on
+	// the very first occurrence, rather than waiting for
+	// dispatcherRepickHardCap.
+	if isDeterministic, errStr := d.priorClaimWasDeterministicFailure(task.ID, task.ProjectPath); isDeterministic {
+		d.escalateDeterministicFailure(task, gen, errStr)
+		return true
+	}
+
+	// GH-6033: a decline is a judgement on the issue body, which a re-run
+	// cannot change — stall on the first one and quote its reason instead of
+	// spending dispatcherNoProgressRepickCap runs.
+	// Reads the claimed row, like the sibling checks above: escalateStalledTask
+	// stalls the row the claim ledger points at, so that is the row whose
+	// decline must be judged, not the newest row ListExecutionsForTask returns.
+	if reason, ok := d.priorClaimWasDeclined(task.ID, task.ProjectPath); ok {
+		d.stallTaskAfterDecline(task, gen, reason)
+		return true
+	}
+
+	// GH-5800: a declined or no-commit no_op prior claim is not terminal-done,
+	// so it would otherwise ride the generic backoff all the way to
+	// dispatcherRepickHardCap, one full executor session per attempt. The
+	// same issue body reproduces the same "nothing to change" outcome, so
+	// stall at the lower dispatcherNoProgressRepickCap and ask for a rescope.
+	if n, outcome := d.consecutiveNoProgressOutcomes(task.ID, task.ProjectPath); n >= dispatcherNoProgressRepickCap {
+		d.stallTaskAfterNoProgressCap(task, gen, n, outcome)
+		return true
+	}
+
+	// GH-7272: the other caller stalled the row after our caller looked.
+	wasEscalated, _ := d.priorClaimWasEscalatedForOperatorAttention(task.ID, task.ProjectPath)
+	return wasEscalated
+}
+
+// SettleFinishedRun reports a stop that is final when the run of execID ends
+// (GH-7272): the status, comment, labels and alert that the next pickup would
+// write, without the wait for that pickup. Call it after the finished row has
+// been read, because it can change the status and error of that row.
+//
+// It claims no generation and does not grow the repick backoff. It does nothing
+// when the task has a newer claim, is done, was cancelled by an operator or is
+// already escalated, or when the dispatcher stops; the check at the pickup then
+// decides as before.
+func (d *Dispatcher) SettleFinishedRun(task *Task, execID string) {
+	if task == nil || execID == "" || d.ctx.Err() != nil {
+		return
+	}
+
+	gen, claimedExecID, found, err := d.store.LatestClaimGeneration(task.ID, task.ProjectPath)
+	if err != nil {
+		d.log.Warn("finished run not settled: failed to read the latest claim",
+			slog.String("task_id", task.ID),
+			slog.String("project", task.ProjectPath),
+			slog.Any("error", err))
+		return
+	}
+	if !found || claimedExecID != execID {
+		return
+	}
+
+	if d.priorClaimWasOperatorCancelled(task.ID, task.ProjectPath) {
+		return
+	}
+	if wasEscalated, _ := d.priorClaimWasEscalatedForOperatorAttention(task.ID, task.ProjectPath); wasEscalated {
+		return
+	}
+	if wasEscalated, _ := d.priorClaimWasEscalatedRefusal(task.ID, task.ProjectPath); wasEscalated {
+		return
+	}
+
+	// nextRetryGeneration asks this for the pickup: an older row can have
+	// become completed during the run, and a done task has nothing to stop.
+	done, err := d.HasTerminalCompletion(task.ID, task.ProjectPath)
+	if err != nil {
+		d.log.Warn("finished run not settled: failed to check for a completed execution",
+			slog.String("task_id", task.ID),
+			slog.String("project", task.ProjectPath),
+			slog.Any("error", err))
+		return
+	}
+	if done {
+		return
+	}
+
+	d.stopAfterFinalOutcome(task, gen+1)
+}
+
 // beginWithGenerationRetry wraps ExecutionLifecycle.Begin(task, initial) so a
 // claim loss caused by a DEAD prior claim (the owning execution finished, but
 // the task isn't done yet — e.g. it failed) automatically retries at
@@ -2398,50 +2522,10 @@ func (d *Dispatcher) beginClaimWithGenerationRetry(task *Task, initial Status) (
 		return "", nil
 	}
 
-	// GH-5232: a model refusal (explicit stop_reason "refusal", classified by
-	// IsRefusalFailure) reproduces identically on every retry — the model
-	// already made a deliberate policy decision about the task as written, and
-	// only revising the task text can change that. Route straight to
-	// escalateRefusal on the very first occurrence, same as a deterministic
-	// failure, but WITHOUT ever touching escalateStalledTask — a refusal must
-	// not be marked "stalled" or labeled "pilot-blocked" (see escalateRefusal).
-	if wasRefusal, errStr := d.priorClaimWasRefusal(task.ID, task.ProjectPath); wasRefusal {
-		d.escalateRefusal(task, errStr)
-		return "", nil
-	}
-
-	// GH-4586: a deterministic failure (a "blocked:" hard-guard veto, or any
-	// class IsPermanentFailure already flags — e.g. the GH-4496 memory-doc
-	// deletion veto) reproduces identically on a bare retry: the task's own
-	// spec or a hard guard rejected the diff, not a transient environment
-	// blip. Spending a fresh generation reproducing it only delays the
-	// eventual repick-hard-cap stall while still burning consecutiveDrops
-	// toward it — route straight to the operator-attention path instead, on
-	// the very first occurrence, rather than waiting for
-	// dispatcherRepickHardCap.
-	if isDeterministic, errStr := d.priorClaimWasDeterministicFailure(task.ID, task.ProjectPath); isDeterministic {
-		d.escalateDeterministicFailure(task, gen, errStr)
-		return "", nil
-	}
-
-	// GH-6033: a decline is a judgement on the issue body, which a re-run
-	// cannot change — stall on the first one and quote its reason instead of
-	// spending dispatcherNoProgressRepickCap runs.
-	// Reads the claimed row, like the sibling checks above: escalateStalledTask
-	// stalls the row the claim ledger points at, so that is the row whose
-	// decline must be judged, not the newest row ListExecutionsForTask returns.
-	if reason, ok := d.priorClaimWasDeclined(task.ID, task.ProjectPath); ok {
-		d.stallTaskAfterDecline(task, gen, reason)
-		return "", nil
-	}
-
-	// GH-5800: a declined or no-commit no_op prior claim is not terminal-done,
-	// so it would otherwise ride the generic backoff all the way to
-	// dispatcherRepickHardCap, one full executor session per attempt. The
-	// same issue body reproduces the same "nothing to change" outcome, so
-	// stall at the lower dispatcherNoProgressRepickCap and ask for a rescope.
-	if n, outcome := d.consecutiveNoProgressOutcomes(task.ID, task.ProjectPath); n >= dispatcherNoProgressRepickCap {
-		d.stallTaskAfterNoProgressCap(task, gen, n, outcome)
+	// GH-7272: the refusal, deterministic-failure, decline and no-progress
+	// stops, shared with SettleFinishedRun, which reports them when the run
+	// ends. This is the fallback for a run that nobody settled.
+	if d.stopAfterFinalOutcome(task, gen) {
 		return "", nil
 	}
 
@@ -2948,9 +3032,15 @@ func (d *Dispatcher) escalateRefusal(task *Task, errStr string) {
 		return
 	}
 
-	if uerr := d.store.UpdateExecutionStatus(execID, string(ExecStatusDeclined), errStr); uerr != nil {
+	// GH-7272: conditional on the row priorClaimWasRefusal judged, not on a
+	// fresh read: the hold keeps the error text, so a caller that read the
+	// already declined row would write it again and report a second time.
+	applied, uerr := d.store.UpdateExecutionStatusIfUnchanged(execID, string(ExecStatusFailed), errStr, string(ExecStatusDeclined), errStr)
+	if uerr != nil {
 		d.log.Warn("failed to mark execution declined after model refusal",
 			slog.String("task_id", task.ID), slog.String("execution_id", execID), slog.Any("error", uerr))
+	} else if !applied {
+		return // another caller changed the row and reports it
 	}
 
 	d.recordExecutionEvent(execID, memory.StageFailed, errStr)
@@ -3087,9 +3177,21 @@ func (d *Dispatcher) escalateStalledTask(task *Task, gen, dropCount int, reason 
 		return
 	}
 
-	if uerr := d.store.UpdateExecutionStatus(execID, string(ExecStatusStalled), reason); uerr != nil {
+	// GH-7272: conditional on the row read above, so that of two callers that
+	// stop the same task at the same time only one reports it. A row that could
+	// not be read has nothing to compare with and is written as before.
+	applied := true
+	var uerr error
+	if getErr == nil && claimedExec != nil {
+		applied, uerr = d.store.UpdateExecutionStatusIfUnchanged(execID, claimedExec.Status, claimedExec.Error, string(ExecStatusStalled), reason)
+	} else {
+		uerr = d.store.UpdateExecutionStatus(execID, string(ExecStatusStalled), reason)
+	}
+	if uerr != nil {
 		d.log.Warn("failed to mark execution stalled after repick cap",
 			slog.String("task_id", task.ID), slog.String("execution_id", execID), slog.Any("error", uerr))
+	} else if !applied {
+		return // another caller changed the row and reports it
 	}
 
 	d.recordExecutionEvent(execID, memory.StageStalled, reason)
