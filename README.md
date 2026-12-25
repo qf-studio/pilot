@@ -85,7 +85,7 @@ Download the desktop app from the [latest release](https://github.com/qf-studio/
 | Platform | Download |
 |----------|----------|
 | macOS (Universal) | `Pilot-Desktop-macOS-universal.dmg` |
-| Windows (x64) | `Pilot-Desktop-Windows-amd64-setup.exe` |
+| Windows (x64) | `Pilot-Desktop-Windows-amd64.zip` |
 | Linux (x64) | `Pilot-Desktop-Linux-amd64.tar.gz` |
 
 ### Requirements
