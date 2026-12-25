@@ -66,17 +66,68 @@ func (c FailureClass) IsInfra() bool {
 // the job demonstrably ran far enough to hit real source code.
 var realAnnotationRe = regexp.MustCompile(`\.go:\d+:\d+:`)
 
+// githubAPIOutageErrorRe matches the error line of an action that calls the
+// GitHub API and got a 5xx (GH-7243), e.g. "##[error]Unhandled error:
+// HttpError: No server is currently available to service your request. ...".
+// Only GitHub writes the "No server is currently available" text, so it alone
+// may stand without "HttpError: "; the others are the generic HTTP reasons that
+// any server sends. A match on the bare status ("503") would be wrong: a test
+// suite that fails can print the same words about its own server.
+var githubAPIOutageErrorRe = regexp.MustCompile(`^##\[error\](?:Unhandled error: )?(?:` +
+	`(?:HttpError: )?No server is currently available to service your request` +
+	`|HttpError: (?:Service Unavailable|Bad Gateway|Gateway Time-?out))`)
+
+// stepExitErrorRe matches the error line the runner writes when the script of
+// a step fails. It says nothing about the cause on its own.
+var stepExitErrorRe = regexp.MustCompile(`^##\[error\]Process completed with exit code \d+\.$`)
+
+// ghServerErrorRe and githubAPIAddressRe together match the line the gh
+// program prints for a 5xx, e.g. "HTTP 502: Bad Gateway
+// (https://api.github.com/graphql)". The address must start with the host of
+// GitHub: the same status from any other server is not evidence.
+var (
+	ghServerErrorRe    = regexp.MustCompile(`\bHTTP 50[234]\b`)
+	githubAPIAddressRe = regexp.MustCompile(`(?:^|[\s("'])https://api\.github\.com/`)
+)
+
+// githubAPIOutageOnly reports whether every ##[error] line in logs — at least
+// one — comes from a 5xx of the GitHub API inside a step (GH-7243):
+//   - an action that calls the API failed (githubAPIOutageErrorRe), or
+//   - a script step exited right after gh printed the 5xx: the exit line has
+//     no cause of its own, so the line directly before it must be the gh line.
+//
+// One error line of a different shape makes the result false: the job also
+// failed for a reason that a re-run may not repair.
+func githubAPIOutageOnly(logs string) bool {
+	found := false
+	prev := ""
+	for _, raw := range strings.Split(logs, "\n") {
+		line := jobLogLineTimestampRe.ReplaceAllString(strings.TrimRight(raw, "\r"), "")
+		if strings.Contains(line, "##[error]") {
+			ghOutage := stepExitErrorRe.MatchString(line) &&
+				ghServerErrorRe.MatchString(prev) && githubAPIAddressRe.MatchString(prev)
+			if !ghOutage && !githubAPIOutageErrorRe.MatchString(line) {
+				return false
+			}
+			found = true
+		}
+		prev = line
+	}
+	return found
+}
+
 // classifyCheckFailure inspects one failed check's raw job log and decides
 // whether it looks like a CI infrastructure outage (GH-4533, safe to
 // auto-retry) or a genuine code/test/lint failure.
 //
 // The signature set is deliberately conservative (GH-4526/GH-4531 spec):
 // only failures that unambiguously look like transient GitHub Actions
-// infrastructure trouble classify as infra. Everything else — including
-// empty logs (e.g. a log-fetch error, represented by the caller as ""), an
-// unrecognized failure, or a log that mixes an infra signature with a real
-// annotation line — classifies as code, preserving the pre-GH-4533 behavior
-// of always spawning a fix issue.
+// infrastructure trouble, or like a 5xx of the GitHub API inside a step when
+// no other kind of error line is in the log (githubAPIOutageOnly, GH-7243),
+// classify as infra. Everything else — including empty logs (e.g. a log-fetch
+// error, represented by the caller as ""), an unrecognized failure, or a log
+// that mixes an infra signature with a real annotation line — classifies as
+// code, preserving the pre-GH-4533 behavior of always spawning a fix issue.
 func classifyCheckFailure(logs string) FailureClass {
 	if strings.TrimSpace(logs) == "" {
 		return FailureClassCode
@@ -85,7 +136,8 @@ func classifyCheckFailure(logs string) FailureClass {
 	hasInfraSignature := (strings.Contains(logs, "Failed to download action") && strings.Contains(logs, "429")) ||
 		(strings.Contains(logs, "##[error]Failed to run:") && strings.Contains(logs, "Unexpected HTTP response: 5")) ||
 		strings.Contains(logs, "##[error]The runner has received a shutdown signal") ||
-		strings.Contains(logs, "lost communication with the server")
+		strings.Contains(logs, "lost communication with the server") ||
+		githubAPIOutageOnly(logs)
 
 	if !hasInfraSignature {
 		return FailureClassCode

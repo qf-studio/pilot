@@ -5,6 +5,11 @@ import (
 	"testing"
 )
 
+// githubAPIOutageLog is the log of the #7187 report (GH-7243): GitHub answered
+// 503 to an actions/github-script step.
+const githubAPIOutageLog = `RequestError [HttpError]: No server is currently available to service your request. Sorry about that. Please try resubmitting your request and contact us if the problem persists.
+##[error]Unhandled error: HttpError: No server is currently available to service your request. Sorry about that. Please try resubmitting your request and contact us if the problem persists.`
+
 // TestClassifyCheckFailure_TableDriven exercises the conservative infra
 // signature set from GH-4526/GH-4531/GH-4533: only unambiguous CI
 // infrastructure signatures classify infra; everything else — including
@@ -88,6 +93,104 @@ Test suite failed to run
 			logs: `Run curl https://example.com/health
 429 Too Many Requests
 ##[error]Process completed with exit code 1.`,
+			want: FailureClassCode,
+		},
+		{
+			name: "GitHub API 503 in github-script step",
+			logs: githubAPIOutageLog,
+			want: FailureClassInfra,
+		},
+		{
+			name: "GitHub API 503 in github-script step, with time stamps and carriage returns",
+			logs: "2026-12-20T10:13:56.1234567Z " + strings.ReplaceAll(githubAPIOutageLog, "\n", "\r\n2026-12-20T10:13:56.1234567Z ") + "\r\n",
+			want: FailureClassInfra,
+		},
+		{
+			name: "GitHub-only text without HttpError prefix",
+			logs: `##[error]No server is currently available to service your request. Sorry about that.`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "HttpError Bad Gateway",
+			logs: `##[error]HttpError: Bad Gateway`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "HttpError Service Unavailable",
+			logs: `##[error]HttpError: Service Unavailable`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "HttpError Gateway Time-out",
+			logs: `##[error]HttpError: Gateway Time-out`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "HttpError Gateway Timeout",
+			logs: `##[error]HttpError: Gateway Timeout`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "gh 502 directly before the exit line",
+			logs: `Run gh pr list
+HTTP 502: Bad Gateway (https://api.github.com/graphql)
+##[error]Process completed with exit code 1.`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "gh 503 directly before the exit line, with time stamps",
+			logs: `2026-12-20T10:13:56.1234567Z HTTP 503: Service Unavailable (https://api.github.com/repos/owner/repo/issues)
+2026-12-20T10:13:56.2234567Z ##[error]Process completed with exit code 1.`,
+			want: FailureClassInfra,
+		},
+		{
+			name: "jest failure with a 503 of its own server is code",
+			logs: `FAIL src/client.test.ts
+  Request failed with status code 503
+##[error]Process completed with exit code 1.`,
+			want: FailureClassCode,
+		},
+		{
+			name: "GitHub API 503 together with the exit line of a test step is code",
+			logs: githubAPIOutageLog + "\n--- FAIL: TestSomething\n##[error]Process completed with exit code 1.",
+			want: FailureClassCode,
+		},
+		{
+			name: "exit line of a test step before the GitHub API 503 is code",
+			logs: "--- FAIL: TestSomething\n##[error]Process completed with exit code 1.\n" + githubAPIOutageLog,
+			want: FailureClassCode,
+		},
+		{
+			name: "gh 503 with test output before the exit line is code",
+			logs: `HTTP 503: Service Unavailable (https://api.github.com/graphql)
+--- FAIL: TestSomething (0.01s)
+##[error]Process completed with exit code 1.`,
+			want: FailureClassCode,
+		},
+		{
+			name: "HttpError that is not a 5xx is code",
+			logs: `##[error]HttpError: Not Found`,
+			want: FailureClassCode,
+		},
+		{
+			name: "generic 5xx text without HttpError prefix is code",
+			logs: `##[error]Service Unavailable`,
+			want: FailureClassCode,
+		},
+		{
+			name: "HTTP 503 of a different host is code",
+			logs: `HTTP 503: Service Unavailable (https://api.example.com/graphql)
+##[error]Process completed with exit code 1.`,
+			want: FailureClassCode,
+		},
+		{
+			name: "GitHub API 503 text outside an error line is code",
+			logs: `RequestError [HttpError]: No server is currently available to service your request.`,
+			want: FailureClassCode,
+		},
+		{
+			name: "GitHub API 503 with a real annotation is code",
+			logs: "internal/autopilot/metrics.go:42:6: undefined: foo\n" + githubAPIOutageLog,
 			want: FailureClassCode,
 		},
 	}
