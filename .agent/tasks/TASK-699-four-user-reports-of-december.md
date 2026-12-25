@@ -1,6 +1,6 @@
 # TASK-699: Four user reports of December — the fix of a gate retry is in the pull request, all check runs are read, a GitHub outage is no code failure, and test files do not block parallel runs
 
-**Status**: 🚀 **12-25: five tickets dispatched with the founder's go (`pilot` + `no-decompose`): the edits of a gate retry [pilot#7245](https://github.com/qf-studio/pilot/issues/7245), a GitHub outage in a step [pilot#7243](https://github.com/qf-studio/pilot/issues/7243), file names with two dots [pilot#7244](https://github.com/qf-studio/pilot/issues/7244) and [studio-sdk#205](https://github.com/qf-studio/studio-sdk/issues/205), all check runs [studio-sdk#204](https://github.com/qf-studio/studio-sdk/issues/204). Held: the ticket for the new SDK version in Pilot (it needs a studio-sdk version with #204 and #205).** Before: 📝 12-25: planned; each report is checked in the code on main and is correct.
+**Status**: 🚀 **12-25 15:12Z: four of six tickets are merged and reviewed after the merge: a GitHub outage in a step (#7243, [PR 7247](https://github.com/qf-studio/pilot/pull/7247)), file names with two dots (#7244, [PR 7248](https://github.com/qf-studio/pilot/pull/7248); studio-sdk#205), all check runs (studio-sdk#204). Each mutation of these tickets makes a test fail. studio-sdk v0.41.0 holds both SDK repairs; the ticket for this version in Pilot is dispatched as [pilot#7250](https://github.com/qf-studio/pilot/issues/7250). Open: #7245 (the edits of a gate retry) and #7250. None of the merged repairs is in v2.348.0. KNOWN LIMITS from the reviews (session decision, no ticket): (1) a step that prints a 5xx of gh, goes on, and then fails on a command with no output is read as an outage, and so is "HttpError: Bad Gateway" of an action that calls a different server: two re-runs before the merge, a hold after it; (2) with more than 100 check runs, a re-run of a check between the reads of two pages can hide one run until the next poll, and a short page ends the read also when total_count is higher; (3) a ticket that gives only the bare name of a file and a ticket that gives its full path do not wait for each other, and a file in a folder such as [id] is not seen, as for files with one dot before; base.tsconfig.json counts as two keys in the split of an epic.** Before: 🚀 **12-25: five tickets dispatched with the founder's go (`pilot` + `no-decompose`): the edits of a gate retry [pilot#7245](https://github.com/qf-studio/pilot/issues/7245), a GitHub outage in a step [pilot#7243](https://github.com/qf-studio/pilot/issues/7243), file names with two dots [pilot#7244](https://github.com/qf-studio/pilot/issues/7244) and [studio-sdk#205](https://github.com/qf-studio/studio-sdk/issues/205), all check runs [studio-sdk#204](https://github.com/qf-studio/studio-sdk/issues/204). Held: the ticket for the new SDK version in Pilot (it needs a studio-sdk version with #204 and #205).** Before: 📝 12-25: planned; each report is checked in the code on main and is correct.
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -44,14 +44,14 @@ The code that passed the gates is the code in the pull request. A green pull req
 
 ### Phase 1: The repairs
 - [ ] 1. The edits of a gate retry are committed before the gates run again, so the pull request holds the code that passed. (#7245)
-- [ ] 2. The GitHub client of the studio-sdk reads all check runs of a commit and not only the first 30. (qf-studio/studio-sdk#204)
-- [ ] 3. A short GitHub outage inside a workflow step starts a re-run and does not close the pull request. (#7243)
-- [ ] 4. A path such as Axis.test.tsx counts for its directory and not for the root of the repository. (#7244)
-- [ ] 5. The poller of the studio-sdk sees such a path too, so two tickets for one directory wait for each other. (qf-studio/studio-sdk#205)
+- [x] 2. The GitHub client of the studio-sdk reads all check runs of a commit and not only the first 30. (qf-studio/studio-sdk#204)
+- [x] 3. A short GitHub outage inside a workflow step starts a re-run and does not close the pull request. (#7243)
+- [x] 4. A path such as Axis.test.tsx counts for its directory and not for the root of the repository. (#7244)
+- [x] 5. The poller of the studio-sdk sees such a path too, so two tickets for one directory wait for each other. (qf-studio/studio-sdk#205)
 
 ### Phase 2: The new SDK in Pilot
-- [ ] 6. The studio-sdk gets a new version. (operator, needs 2, 5)
-- [ ] 7. Pilot uses the new version, and a test proves that a check on page 2 counts. (needs 6)
+- [x] 6. The studio-sdk gets a new version (v0.41.0). (operator, needs 2, 5)
+- [ ] 7. Pilot uses the new version, and a test proves that a check on page 2 counts. (#7250, needs 6)
 
 ### Phase 3: After the release
 - [ ] 8. The reporter gets the version on each of the four issues, and the issues are closed. (operator, needs 1, 3, 4, 7)
@@ -316,9 +316,42 @@ In a test file of the package `sdk/integrations/github`, a table for extractDire
 
 Files of the root of a repository, which this poller does not see today. Directories with a dot in their name. A new version of the SDK.
 
-## Held
+### LEG B1 — repo: qf-studio/pilot — title: fix(autopilot): pin studio-sdk v0.41.0 — the CI monitor reads all check runs of a commit, so a green pull request with more than 30 is not failed
 
-The version ticket in qf-studio/pilot, after K1 and K2 are merged and the studio-sdk has a new version: pin that version in go.mod (today v0.39.6; check each change since then, v0.40.0 and v0.40.1 are not in Pilot yet) and add two tests to `internal/autopilot/ci_monitor_test.go` with a server that serves pages of 100: a required check on page 2 that passed gives success with no config mismatch, and an unlisted check on page 2 that failed gives a failure. Its text is written when the version exists.
+probe: present qf-studio/pilot studio-sdk[[:space:]]v0\.39\.6
+probe: absent  qf-studio/pilot ^func[[:space:]]TestCIMonitor_RequiredCheckOnPageTwo
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It repairs the report #7226.
+
+The CI monitor in `internal/autopilot/ci_monitor.go` calls ListCheckRuns of the studio-sdk client. The pinned version v0.39.6 reads only the first 30 check runs. A required check on page 2 then looks as if it never ran, and autopilot fails a green pull request. The studio-sdk v0.41.0 reads pages of 100, up to 10 pages, and gives an error and no partial list when a page fails or when there are more runs.
+
+v0.41.0 also lets the poller see a path such as web/src/chart/Axis.test.tsx (#7241), passes the host logger to the pollers of five adapters, and gives the issue UUID in PRCreatedEvent.IssueID of Linear. Pilot does not read that field for Linear. The build and the tests of cmd/pilot, autopilot and the adapters pass with v0.41.0 (checked on 12-25).
+
+## Scope
+
+1. In `go.mod` and `go.sum`: studio-sdk v0.41.0, with go get and go mod tidy. No other module changes its version.
+2. New tests in `internal/autopilot/ci_monitor_test.go`, whose names start with TestCIMonitor_RequiredCheckOnPageTwo and TestCIMonitor_UnlistedFailureOnPageTwo. Production code changes only when the new version needs it; say in the PR body what and why.
+
+## Tests
+
+A test server gives 120 check runs of one commit in two pages. It reads per_page and page from the query, with 30 and 1 when they are missing, as GitHub does.
+
+- TestCIMonitor_RequiredCheckOnPageTwo: all runs passed, and the one required check is the last of the 120. The status is success, and there is no required-checks config mismatch, also after the grace time.
+- TestCIMonitor_UnlistedFailureOnPageTwo: the required check on page 1 passed, and a check on page 2 that is not in the required list failed. The status is failure.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/autopilot/ -run 'CIMonitor|CheckRuns|RequiredCheck'` passes; paste the output into the PR body.
+- [ ] `go test -count=1 ./cmd/pilot/ -run 'Linear|Poller|SDK|Adapter'` passes; paste the output into the PR body.
+- [ ] Pin v0.39.6 again -> both new tests fail
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The method ListCheckRuns in `internal/adapters/github/client.go`, which no code calls. The combined status route. The use of the new close reasons and of the Forgejo client. A re-run of a check between the reads of two pages: the next poll reads the new state.
 
 ## Refs
 
@@ -335,3 +368,4 @@ The version ticket in qf-studio/pilot, after K1 and K2 are merged and the studio
 - K1 → https://github.com/qf-studio/studio-sdk/issues/204
 - K2 → https://github.com/qf-studio/studio-sdk/issues/205
 - E1 → https://github.com/qf-studio/pilot/issues/7245
+- B1 → https://github.com/qf-studio/pilot/issues/7250

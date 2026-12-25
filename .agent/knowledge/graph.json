@@ -4262,6 +4262,7 @@
         "status": "dispatched",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7245",
+          "https://github.com/qf-studio/pilot/issues/7250",
           "https://github.com/qf-studio/pilot/issues/7243",
           "https://github.com/qf-studio/pilot/issues/7244",
           "https://github.com/qf-studio/studio-sdk/issues/204",
