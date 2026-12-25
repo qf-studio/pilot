@@ -30,6 +30,19 @@ Each probe runs `git grep -E <regex>` on that repo's `origin/main` (any repo wit
 none; a mismatch aborts the run. Use them to pin the premise a leg rests on: that a
 knob has no enforcer yet, or that a producer actually emits a field the leg decodes.
 
+A leg that changes waits, locks or limits says what ends them, in a section that stays
+in the filed body:
+
+    ### What ends it
+    - <wait, lock or limit>: <what ends it; who waits on it; what happens when it hangs>
+
+The pre-flight counts the risk words (RISK_RE: lock, timeout, kill, cancel, drain, ...)
+in the leg's "## Scope", or in the whole body when the leg has no such section. Words
+inside "### What ends it" do not count. Two or more risk words require the section with
+at least one "- " bullet; a leg without it aborts the run. Use it to state the end of
+each wait before the executor writes the code
+(SOP new-project-issue-authoring Rule 3e).
+
 Usage:
     nav-dispatch-legs.py TASK.md --checkout qf-studio/x=~/Projects/x [--only S3,S4] [--dry-run]
 """
@@ -50,6 +63,14 @@ DOC_SECTION_RE = re.compile(r"^## (Legs|Held|Refs|Dispatched|Known pitfalls)\b")
 SPAN_RE = re.compile(r"`([^`\s]+)`")
 PROBE_RE = re.compile(r"^probe:\s+(?P<mode>present|absent)\s+(?P<repo>[\w.-]+/[\w.-]+)\s+(?P<regex>.+?)\s*$")
 URL_RE = re.compile(r"^[a-z]+://")
+HEADING_RE = re.compile(r"^#{1,6} ")
+BULLET_RE = re.compile(r"^- +\S")
+RISK_RE = re.compile(
+    r"\b(?:locks?|mutex|timeout|time\s+limit|deadline|SIGTERM|SIGKILL|kill(?:s|ed)?"
+    r"|cancel(?:s|led|ed)?|drain(?:s|ed)?|hangs?)\b", re.I)
+SCOPE_HEADING = "## Scope"
+ENDS_HEADING = "### What ends it"
+RISK_WORD_LIMIT = 2
 
 
 def parse_legs(text: str):
@@ -97,6 +118,33 @@ def referenced_paths(body: str):
     return out
 
 
+def split_ends_section(text: str):
+    """Split text into (lines outside, lines under) the ENDS_HEADING section."""
+    outside, under, inside = [], [], False
+    for line in text.splitlines():
+        if HEADING_RE.match(line):
+            inside = line.rstrip() == ENDS_HEADING
+            if inside:
+                continue
+        (under if inside else outside).append(line)
+    return outside, under
+
+
+def risk_words(body: str):
+    """Risk words of the leg's Scope section (whole body without one), in order, with repeats."""
+    lines, _ = split_ends_section(body)
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == SCOPE_HEADING), None)
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        lines = lines[start + 1:end]
+    return [" ".join(w.split()) for w in RISK_RE.findall("\n".join(lines))]
+
+
+def has_ends_bullet(body: str) -> bool:
+    _, under = split_ends_section(body)
+    return any(BULLET_RE.match(line) for line in under)
+
+
 def grep_matches_on_main(checkout: Path, regex: str) -> bool:
     r = subprocess.run(["git", "-C", str(checkout), "grep", "-qE", regex, "origin/main", "--"],
                        capture_output=True)
@@ -134,9 +182,14 @@ def main() -> int:
         print("no legs found", file=sys.stderr)
         return 1
 
-    # pre-flight: paths + refs
+    # pre-flight: risk words + paths + refs
     problems = []
     for leg in legs:
+        words = risk_words(leg["body"])
+        if len(words) >= RISK_WORD_LIMIT and not has_ends_bullet(leg["body"]):
+            different = list({w.lower(): w for w in words}.values())[:5]
+            problems.append(f"{leg['id']}: {len(words)} risk words ({', '.join(different)}) "
+                            f"but no \"{ENDS_HEADING}\" section with a \"- \" bullet")
         co = checkouts.get(leg["repo"])
         if co is None:
             problems.append(f"{leg['id']}: no --checkout for {leg['repo']}")
