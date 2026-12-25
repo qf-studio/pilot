@@ -1,6 +1,6 @@
 # TASK-699: Four user reports of December — the fix of a gate retry is in the pull request, all check runs are read, a GitHub outage is no code failure, and test files do not block parallel runs
 
-**Status**: 🚀 **12-25 15:12Z: four of six tickets are merged and reviewed after the merge: a GitHub outage in a step (#7243, [PR 7247](https://github.com/qf-studio/pilot/pull/7247)), file names with two dots (#7244, [PR 7248](https://github.com/qf-studio/pilot/pull/7248); studio-sdk#205), all check runs (studio-sdk#204). Each mutation of these tickets makes a test fail. studio-sdk v0.41.0 holds both SDK repairs; the ticket for this version in Pilot is dispatched as [pilot#7250](https://github.com/qf-studio/pilot/issues/7250). Open: #7245 (the edits of a gate retry) and #7250. None of the merged repairs is in v2.348.0. KNOWN LIMITS from the reviews (session decision, no ticket): (1) a step that prints a 5xx of gh, goes on, and then fails on a command with no output is read as an outage, and so is "HttpError: Bad Gateway" of an action that calls a different server: two re-runs before the merge, a hold after it; (2) with more than 100 check runs, a re-run of a check between the reads of two pages can hide one run until the next poll, and a short page ends the read also when total_count is higher; (3) a ticket that gives only the bare name of a file and a ticket that gives its full path do not wait for each other, and a file in a folder such as [id] is not seen, as for files with one dot before; base.tsconfig.json counts as two keys in the split of an epic.** Before: 🚀 **12-25: five tickets dispatched with the founder's go (`pilot` + `no-decompose`): the edits of a gate retry [pilot#7245](https://github.com/qf-studio/pilot/issues/7245), a GitHub outage in a step [pilot#7243](https://github.com/qf-studio/pilot/issues/7243), file names with two dots [pilot#7244](https://github.com/qf-studio/pilot/issues/7244) and [studio-sdk#205](https://github.com/qf-studio/studio-sdk/issues/205), all check runs [studio-sdk#204](https://github.com/qf-studio/studio-sdk/issues/204). Held: the ticket for the new SDK version in Pilot (it needs a studio-sdk version with #204 and #205).** Before: 📝 12-25: planned; each report is checked in the code on main and is correct.
+**Status**: 🚀 **12-25 16:38Z: all six tickets are merged and reviewed after the merge (#7245 by [PR 7252](https://github.com/qf-studio/pilot/pull/7252), #7250 by [PR 7253](https://github.com/qf-studio/pilot/pull/7253)); each mutation of the tickets makes a test fail. The review of PR 7252 found faults in the rules of its ticket: a commit that a hook refuses loses the work of the task, and the text of a hook can be read as a rate limit. One repair ticket is dispatched: [pilot#7254](https://github.com/qf-studio/pilot/issues/7254). Open: #7254, and the release of 12-26 (15:00Z), which should hold it. KNOWN LIMITS (session decision, no ticket): with more than about 35 failed or cancelled checks the fix ticket can lose the log of the real failure and the Telegram message can be too long; more than 1000 check runs give no verdict; in a gate retry a new file of the exclude list is not committed, a file that a gate wrote and git does not ignore is, and a session that leaves HEAD on a different branch commits there.** Before: 🚀 **12-25 15:12Z: four of six tickets are merged and reviewed after the merge: a GitHub outage in a step (#7243, [PR 7247](https://github.com/qf-studio/pilot/pull/7247)), file names with two dots (#7244, [PR 7248](https://github.com/qf-studio/pilot/pull/7248); studio-sdk#205), all check runs (studio-sdk#204). Each mutation of these tickets makes a test fail. studio-sdk v0.41.0 holds both SDK repairs; the ticket for this version in Pilot is dispatched as [pilot#7250](https://github.com/qf-studio/pilot/issues/7250). Open: #7245 (the edits of a gate retry) and #7250. None of the merged repairs is in v2.348.0. KNOWN LIMITS from the reviews (session decision, no ticket): (1) a step that prints a 5xx of gh, goes on, and then fails on a command with no output is read as an outage, and so is "HttpError: Bad Gateway" of an action that calls a different server: two re-runs before the merge, a hold after it; (2) with more than 100 check runs, a re-run of a check between the reads of two pages can hide one run until the next poll, and a short page ends the read also when total_count is higher; (3) a ticket that gives only the bare name of a file and a ticket that gives its full path do not wait for each other, and a file in a folder such as [id] is not seen, as for files with one dot before; base.tsconfig.json counts as two keys in the split of an epic.** Before: 🚀 **12-25: five tickets dispatched with the founder's go (`pilot` + `no-decompose`): the edits of a gate retry [pilot#7245](https://github.com/qf-studio/pilot/issues/7245), a GitHub outage in a step [pilot#7243](https://github.com/qf-studio/pilot/issues/7243), file names with two dots [pilot#7244](https://github.com/qf-studio/pilot/issues/7244) and [studio-sdk#205](https://github.com/qf-studio/studio-sdk/issues/205), all check runs [studio-sdk#204](https://github.com/qf-studio/studio-sdk/issues/204). Held: the ticket for the new SDK version in Pilot (it needs a studio-sdk version with #204 and #205).** Before: 📝 12-25: planned; each report is checked in the code on main and is correct.
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -43,7 +43,7 @@ The code that passed the gates is the code in the pull request. A green pull req
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. The edits of a gate retry are committed before the gates run again, so the pull request holds the code that passed. (#7245)
+- [x] 1. The edits of a gate retry are committed before the gates run again, so the pull request holds the code that passed. (#7245)
 - [x] 2. The GitHub client of the studio-sdk reads all check runs of a commit and not only the first 30. (qf-studio/studio-sdk#204)
 - [x] 3. A short GitHub outage inside a workflow step starts a re-run and does not close the pull request. (#7243)
 - [x] 4. A path such as Axis.test.tsx counts for its directory and not for the root of the repository. (#7244)
@@ -51,10 +51,12 @@ The code that passed the gates is the code in the pull request. A green pull req
 
 ### Phase 2: The new SDK in Pilot
 - [x] 6. The studio-sdk gets a new version (v0.41.0). (operator, needs 2, 5)
-- [ ] 7. Pilot uses the new version, and a test proves that a check on page 2 counts. (#7250, needs 6)
+- [x] 7. Pilot uses the new version, and a test proves that a check on page 2 counts. (#7250, needs 6)
+
+- [ ] 9. A commit that a hook refuses loses no work, and its text is not read as a rate limit. (#7254, needs 1)
 
 ### Phase 3: After the release
-- [ ] 8. The reporter gets the version on each of the four issues, and the issues are closed. (operator, needs 1, 3, 4, 7)
+- [ ] 8. The reporter gets the version on each of the four issues, and the issues are closed. (operator, needs 1, 3, 4, 7, 9)
 
 ### Waits for you
 - [x] The dispatch of the five tickets.
@@ -316,6 +318,72 @@ In a test file of the package `sdk/integrations/github`, a table for extractDire
 
 Files of the root of a repository, which this poller does not see today. Directories with a dot in their name. A new version of the SDK.
 
+### LEG E2 — repo: qf-studio/pilot — title: fix(executor): a refused commit of the gate retry edits loses no work — a second try for a hook that formats, the next retry reads the hook output, and the edits stay under a recovery ref
+
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*Runner\)[[:space:]]commitRetryEdits\(
+probe: absent  qf-studio/pilot func[[:space:]].*pinRetryEdits\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It follows #7245 (PR 7252), which is on main and in no release.
+
+commitRetryEdits in `internal/executor/runner_retry_commit.go` commits what a quality-gate retry left uncommitted. The review after the merge found faults in the rules of that ticket:
+
+- A pre-commit hook that formats files and ends with exit code 1 is common (the pre-commit framework does it). The first commit is refused, a second one would pass. Today the task fails at once, also when one more retry is left, and the cleanup deletes the worktree with the fix and the commits of the first session.
+- The failure sets no result.Outcome. TerminalStatus in `internal/executor/runner.go` then searches the text of the error, which holds the output of the hook. A hook that prints "rate limit" makes the task rate_limited, and that stops the admission of all tasks.
+- pathsToUnstage keeps a rename from outside into .agent complete. Git pairs any deleted file with a similar new file. Pilot copies untracked files of the .agent folder of the clone into the worktree, so a private file there can enter the pull request.
+- buildRetryPrompt in `internal/executor/prompt_builder.go` tells each task to commit, also a local task, for which Pilot never commits.
+- On a system that is not Unix, runGitInGroup replaces the kill of os/exec with a SIGTERM that has no effect there, so a git command that hangs never ends.
+
+## Scope
+
+1. When the commit is refused, the limit is not reached and the hook changed the working tree (it is different from the index that was staged), commitRetryEdits stages again and tries the commit one more time. Both tries are inside the one limit of today. When the second try reaches the limit, the error holds the output of the first refusal too.
+2. When the commit still fails and one more retry is left (retryAttempt < maxAutoRetries), the task does not fail and the gates do not run. The next retry starts at once, in the same way as after a failed gate, and counts as one. In worktree mode it gets an own short prompt from a new function buildCommitRefusedPrompt and not buildRetryPrompt, which tells the agent to delete its work. The prompt says: the fix of the gates is in the working tree and is not tested yet, keep it; git refused its commit; repair only what the output names; commit and end. It holds the last 3000 characters of the error of the commit and the description of the task, and it goes through sanitizePromptReturn like the other prompts. In direct mode the reset before a retry removes the edits, so there the prompt is buildRetryPrompt, with these last 3000 characters as the feedback. The error text of the task (result.Error) holds at most the last 3000 characters of the output of git too.
+3. When no retry is left, the task fails as today (category commit_failed) with two additions:
+   - result.Outcome is OutcomeQualityGateFailed, so TerminalStatus gives "failed" and does not search the text.
+   - A new method pinRetryEdits keeps the work before the cleanup: it commits the staged edits with no hooks (core.hooksPath set to an empty folder or /dev/null for this command, and --no-verify), and puts HEAD under a recovery ref with CreateRecoveryRef. It has a new limit, finalizeGitTimeout for all its commands together, and runs git with runGitInGroup. It pushes nothing to the remote. In an agent workspace CreateRecoveryRef takes the last hand-over commit of the run, which can be older; so hand the task branch over first (handOverBranch, setHandOver). After it, compare the commit of the ref with the new commit: only when they are equal does the error text name the ref as the place of the edits; else it says that the edits are not kept, and a warning is logged. In direct mode the task branch goes back to the HEAD from before this commit after the ref exists (ResetHardToCommit), so that the refused edits are not the base of the next run. When this commit fails, the ref is made for the HEAD of that moment, and a warning is logged. When the ref cannot be made, a warning is logged and the failure stays the same.
+   - pinRetryEdits also runs when a retry that follows a refused commit ends with an error of the backend (a rate limit, a time limit, an API error), before that branch returns; its status and its error class stay as they are, and the error text gets the name of the ref at its end.
+4. One time in a run, after Pilot prepared the worktree and before the first call of the backend, where commitRetryEdits applies, record the untracked files below .agent and .claude (git status with all untracked files, only these two folders). pathsToUnstage takes the target of a rename out of the index when it is in this record; the deletion of the other side stays. A rename to a target that is not in the record stays complete, as today. When the list cannot be read, no rename into the two folders is kept: both sides leave the index, and a warning is logged.
+5. buildRetryPrompt leaves the sentence about the commit out for a task with LocalMode. Each other task keeps it: a subtask of a split ticket has no branch, and only its own session commits its work.
+6. In runGitInGroup, the own group and the own cancel are set only on Unix. On other systems the default kill of os/exec stays, with a wait delay of 5 seconds.
+
+### What ends it
+- The two tries of the commit: git, or the limit finalizeGitTimeout (5 minutes) for both; the run waits for them. At the limit there is no second try, and point 2 or 3 follows.
+- The retry loop: maxAutoRetries, two retries, as today; a refused commit uses one retry and never adds one.
+- pinRetryEdits: git, or its limit of 5 minutes; then the task fails with a warning in the log. The run waits for it.
+- A git command that hangs on a system that is not Unix: the default kill at the end of the context, and the wait delay for its output.
+
+## Tests
+
+In `internal/executor/runner_retry_worktree_test.go`, more cases of TestRunner_QualityRetry_CommitsEdits, with hooks as shell scripts as there:
+
+- A hook that changes a file and ends with 1 the first time: the task succeeds with one retry, and the pushed branch holds the edit and the change of the hook.
+- A hook that refuses the first retry until a second file exists; the second retry writes that file: the call of the backend after the refused commit has the output of the hook in its prompt and not the word DELETE, no gate ran between, and the pushed branch holds both files.
+- A hook that always refuses, with two retries: the task fails with commit_failed, three calls of the backend in total, the recovery ref of the error exists in the clone and holds the edits and the commit of the first session, and nothing is pushed. Change the present case of a refused commit to this. The same case in direct mode: the task branch of the clone does not hold the refused edits after the run, and the recovery ref does.
+- A hook that prints "rate limit" and refuses: TerminalStatus of the result is "failed".
+- An untracked file .agent/private.md of the clone that is similar to docs/plan.md, and a retry that deletes docs/plan.md: the pushed branch has neither file. The present case with git mv into .agent still passes, also when the first session moved the file with a plain mv and left it with no commit.
+
+- A refused commit, and then a backend call that fails with a rate limit: the terminal status is rate_limited as today, and the recovery ref holds the edits.
+
+One test for buildRetryPrompt: a task with LocalMode has no sentence about a commit; a task with a branch and a subtask with no branch have it.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'QualityRetry|BuildRetryPrompt|TerminalStatus'` passes; paste the output into the PR body.
+- [ ] Remove the second try -> the case with the hook that changes a file fails
+- [ ] Fail at once when a retry is left -> the case with the second file fails
+- [ ] Record the untracked files before the retry and not before the first session -> the case with the plain mv fails
+- [ ] Leave result.Outcome empty -> the case with "rate limit" fails
+- [ ] Remove the call of pinRetryEdits -> the case with the hook that always refuses fails
+- [ ] Remove the reset after the pin in direct mode -> its case fails
+- [ ] Keep each rename into .agent -> the case with private.md fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+New files of the exclude list and files that a gate wrote (named in #7245). A session that leaves HEAD on a different branch. A post-commit hook that runs in the foreground past the limit. A config key for the limit. The context of the task.failed webhook after the deadline of the task. The reset in direct mode.
+
 ### LEG B1 — repo: qf-studio/pilot — title: fix(autopilot): pin studio-sdk v0.41.0 — the CI monitor reads all check runs of a commit, so a green pull request with more than 30 is not failed
 
 probe: present qf-studio/pilot studio-sdk[[:space:]]v0\.39\.6
@@ -369,3 +437,4 @@ The method ListCheckRuns in `internal/adapters/github/client.go`, which no code 
 - K2 → https://github.com/qf-studio/studio-sdk/issues/205
 - E1 → https://github.com/qf-studio/pilot/issues/7245
 - B1 → https://github.com/qf-studio/pilot/issues/7250
+- E2 → https://github.com/qf-studio/pilot/issues/7254
