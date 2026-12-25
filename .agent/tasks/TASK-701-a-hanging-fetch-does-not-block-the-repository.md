@@ -1,6 +1,6 @@
 # TASK-701: A fetch that hangs does not block the repository — a limit for the fetch before a run, and an end that does not wait for its children
 
-**Status**: 📝 **12-25: planned, each fact checked in the code and with a small test program. Waits for the founder: the dispatch.**
+**Status**: 🚀 **12-25 20:11Z: #7263 is merged ([PR 7265](https://github.com/qf-studio/pilot/pull/7265), 19:52Z) and reviewed; each mutation makes a test fail. One small repair is dispatched: [pilot#7267](https://github.com/qf-studio/pilot/issues/7267) (the error names a cancel by the caller again).** KNOWN LIMIT (the choice of the ticket): the 10 minutes are the whole time of one try, so a fetch that is slow but alive is cut too, and there is no config key. Before: 🚀 **12-25: dispatched with the founder's word as [pilot#7263](https://github.com/qf-studio/pilot/issues/7263) (`pilot` + `no-decompose`).** Before: 📝 12-25: planned, each fact checked in the code and with a small test program.
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -36,10 +36,12 @@ A connection that hangs costs one run at most some minutes, and the other runs o
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The fetch before a run has a limit, and at the limit Pilot goes on, also when a child of git still hangs. (needs nothing)
+- [x] 1. The fetch before a run has a limit, and at the limit Pilot goes on, also when a child of git still hangs. (#7263)
+
+- [ ] 2. The error names a cancel by the caller again. (#7267, needs 1)
 
 ### Waits for you
-- [ ] The dispatch.
+- [x] The dispatch.
 
 ---
 
@@ -123,6 +125,40 @@ In `internal/executor/worktree_test.go`, with a real repository whose origin is 
 
 A smaller section under the lock, and a wait for the lock that ends with its context. The fetches of other places in Pilot. A config key for the limit. The status of a task whose fetch failed: two equal errors stop the task also when only the network was away; this is so today for each failed fetch. A child of git that lives on after the cut.
 
+### LEG L2 — repo: qf-studio/pilot — title: fix(executor): the error of a fetch that the caller ended says so — "context canceled" is in the text again, so a canceled run is not stored as a failure of git
+
+probe: present qf-studio/pilot errWorktreeFetchLimit[[:space:]]+=
+probe: absent  qf-studio/pilot func[[:space:]]TestFetchOriginBranch_CallerEndIsNamed\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It follows #7263 (PR 7265), which is in no release yet.
+
+fetchOriginBranchForWorktree in `internal/executor/worktree.go` makes no second try after the context of the caller ended. Before #7263 the second try failed at its start with the error of the context, so the error of the function held "context canceled" or "context deadline exceeded", and errors.Is found it. Now the error holds only the end of git, for example "signal: terminated". The text "context canceled" is one of the skippedSignatures in `internal/executor/runner.go`, and reclassifyLegacyOutcomes in `internal/memory/store.go` reads it too. So a run that is canceled during the fetch gets the wrong status.
+
+## Scope
+
+When the context of the caller has ended (ctx.Err() is not nil) and the function returns an error, that error wraps the error of the context too, first in the text: "worktree base fetch failed: context canceled: ...". errors.Is finds both the error of the context and the error of git. This is so after the first try, in the pause and after the second try. An error at the limit of the fetch, with a live context of the caller, stays as it is and holds no error of the context.
+
+## Tests
+
+In `internal/executor/worktree_test.go`, TestFetchOriginBranch_CallerEndIsNamed, with the helpers of TestFetchOriginBranch_CallerContextEnds:
+
+- A cancel during the first try, a cancel in the pause and a deadline of the caller during the first try: errors.Is finds the right error of the context, and the text holds it after "worktree base fetch failed: ".
+- The limit of the fetch: errors.Is finds neither context.Canceled nor context.DeadlineExceeded, and the text names the limit.
+- TerminalStatus of a result whose Error is "failed to create worktree: " and the text of the cancel gives "skipped".
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'FetchOriginBranch|TerminalStatus'` passes; paste the output into the PR body.
+- [ ] Leave out the error of the context -> the three cases with an end by the caller fail
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The length of the limit. The status of a run whose fetch reached the limit.
+
 ## Refs
 
 - TASK-698 (the experiment that found it), #6804 and #6810 (the lock).
@@ -130,3 +166,8 @@ A smaller section under the lock, and a wait for the lock that ends with its con
 ---
 
 **Last Updated**: 2026-12-25
+
+## Refs
+
+- L1 → https://github.com/qf-studio/pilot/issues/7263
+- L2 → https://github.com/qf-studio/pilot/issues/7267
