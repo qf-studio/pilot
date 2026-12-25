@@ -51,6 +51,7 @@ export interface AutopilotStatus {
   autoRelease: boolean
   activePRs: ActivePR[]
   failureCount: number
+  error?: string
 }
 
 export interface LogEntry {

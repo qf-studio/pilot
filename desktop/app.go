@@ -13,8 +13,17 @@ import (
 
 	"github.com/qf-studio/pilot/internal/config"
 	"github.com/qf-studio/pilot/internal/dashboard"
+	"github.com/qf-studio/pilot/internal/gateway"
 	"github.com/qf-studio/pilot/internal/memory"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// Texts of AutopilotStatus.Error (GH-7260). They are fixed: an error of
+// config.Load can quote a value of the file, so it is never part of them.
+const (
+	autopilotErrNoToken      = "no access: the daemon needs a token (auth.token in the config)"
+	autopilotErrTokenRefused = "no access: the daemon refused the token of the config"
+	autopilotErrConfig       = "the config could not be read; run pilot doctor in a terminal to see the cause (an app that starts from the Finder does not see the variables of the shell)"
 )
 
 // App is the Wails application struct. Its exported methods are bound to the
@@ -24,6 +33,13 @@ type App struct {
 	store      *memory.Store
 	httpClient *http.Client
 	gatewayURL string // e.g. "http://127.0.0.1:9090"
+
+	// gatewayToken is auth.token of the config, set only for the auth type
+	// api-token. It must not reach a log, an error text or the frontend.
+	gatewayToken string
+	// configUnreadable is true when config.Load failed; gatewayURL is then
+	// only a guess.
+	configUnreadable bool
 }
 
 // NewApp creates a new App instance.
@@ -33,9 +49,13 @@ func NewApp() *App {
 	}
 }
 
-// startup is called when the app starts. Opens the SQLite database.
+// startup is called when the app starts. Reads the gateway config and opens
+// the SQLite database.
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+
+	// First: the daemon can be reachable even when the database is not.
+	a.loadGateway()
 
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -48,14 +68,40 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	a.store = store
+}
 
-	// Load config to determine gateway address
+// loadGateway reads the config once and sets the address of the daemon and
+// the token for it. A config file that does not exist is no error:
+// config.Load then returns the defaults.
+func (a *App) loadGateway() {
+	a.gatewayURL = "http://127.0.0.1:9090"
+	a.gatewayToken = ""
+	a.configUnreadable = false
+
 	cfg, err := config.Load(config.DefaultConfigPath())
-	if err == nil && cfg.Gateway != nil {
-		a.gatewayURL = fmt.Sprintf("http://%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
-	} else {
-		a.gatewayURL = "http://127.0.0.1:9090"
+	if err != nil {
+		a.configUnreadable = true
+		return
 	}
+	if cfg.Gateway != nil {
+		a.gatewayURL = fmt.Sprintf("http://%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
+	}
+	if cfg.Auth != nil && cfg.Auth.Type == gateway.AuthTypeAPIToken {
+		a.gatewayToken = strings.TrimSpace(cfg.Auth.Token)
+	}
+}
+
+// getAPI sends a GET request to a route of the daemon under /api/v1/, with
+// the token of the config when there is one.
+func (a *App) getAPI(route string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, a.gatewayURL+"/api/v1/"+route, nil)
+	if err != nil {
+		return nil, err
+	}
+	if a.gatewayToken != "" {
+		req.Header.Set("Authorization", "Bearer "+a.gatewayToken)
+	}
+	return a.httpClient.Do(req)
 }
 
 // shutdown is called when the app is about to quit.
@@ -226,11 +272,17 @@ func (a *App) GetHistory(limit int) []HistoryEntry {
 }
 
 // GetAutopilotStatus returns autopilot state by querying the running daemon's gateway API.
-// Falls back to SQLite metrics when the daemon is not reachable.
+// Falls back to SQLite metrics when the daemon is not reachable. When the daemon
+// refuses access, or the config could not be read, only Error is set: numbers of
+// the local database would look like an answer of the daemon (GH-7260).
 func (a *App) GetAutopilotStatus() AutopilotStatus {
 	// Try live daemon API first (GH-1585)
-	if status, ok := a.fetchAutopilotFromDaemon(); ok {
+	status, code, ok := a.fetchAutopilotFromDaemon()
+	if ok {
 		return status
+	}
+	if msg := a.autopilotError(code); msg != "" {
+		return AutopilotStatus{ActivePRs: []ActivePR{}, Error: msg}
 	}
 
 	// Fallback: read from SQLite metrics snapshot
@@ -246,6 +298,23 @@ func (a *App) GetAutopilotStatus() AutopilotStatus {
 		Enabled:      r.ActivePRs > 0 || r.PRsMerged > 0,
 		FailureCount: r.PRsFailed,
 		ActivePRs:    []ActivePR{},
+	}
+}
+
+// autopilotError returns the text for the autopilot panel when the daemon gave
+// no valid answer, or "" when the local database is the fallback. code is the
+// HTTP status of the answer, 0 with no answer.
+func (a *App) autopilotError(code int) string {
+	denied := code == http.StatusUnauthorized || code == http.StatusForbidden
+	switch {
+	case a.configUnreadable:
+		return autopilotErrConfig
+	case denied && a.gatewayToken == "":
+		return autopilotErrNoToken
+	case denied:
+		return autopilotErrTokenRefused
+	default:
+		return ""
 	}
 }
 
@@ -282,17 +351,17 @@ func (a *App) GetLogs(limit int) []LogEntry {
 }
 
 // fetchAutopilotFromDaemon queries the running daemon's /api/v1/autopilot endpoint.
-// Returns the parsed status and true if the daemon is reachable, or zero value and false otherwise.
-func (a *App) fetchAutopilotFromDaemon() (AutopilotStatus, bool) {
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(a.gatewayURL + "/api/v1/autopilot")
+// Returns the parsed status and true on a valid answer, or zero value and false otherwise.
+// The int is the HTTP status of the answer, 0 when the daemon is not reachable.
+func (a *App) fetchAutopilotFromDaemon() (AutopilotStatus, int, bool) {
+	resp, err := a.getAPI("autopilot")
 	if err != nil {
-		return AutopilotStatus{}, false
+		return AutopilotStatus{}, 0, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return AutopilotStatus{}, false
+		return AutopilotStatus{}, resp.StatusCode, false
 	}
 
 	var data struct {
@@ -311,7 +380,7 @@ func (a *App) fetchAutopilotFromDaemon() (AutopilotStatus, bool) {
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return AutopilotStatus{}, false
+		return AutopilotStatus{}, resp.StatusCode, false
 	}
 
 	prs := make([]ActivePR, 0, len(data.ActivePRs))
@@ -332,7 +401,7 @@ func (a *App) fetchAutopilotFromDaemon() (AutopilotStatus, bool) {
 		AutoRelease:  data.AutoRelease,
 		ActivePRs:    prs,
 		FailureCount: data.FailureCount,
-	}, true
+	}, resp.StatusCode, true
 }
 
 // GetServerStatus checks whether the pilot daemon gateway is reachable.
@@ -360,7 +429,7 @@ func (a *App) GetServerStatus() ServerStatus {
 	}
 
 	// Try to get version from /api/v1/status (best-effort, may require auth)
-	if vResp, err := a.httpClient.Get(a.gatewayURL + "/api/v1/status"); err == nil {
+	if vResp, err := a.getAPI("status"); err == nil {
 		defer func() { _ = vResp.Body.Close() }()
 		if vResp.StatusCode == http.StatusOK {
 			var body struct {
