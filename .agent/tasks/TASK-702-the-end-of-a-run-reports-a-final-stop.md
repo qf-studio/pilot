@@ -141,3 +141,7 @@ The stops that depend on the count of the pickup: the repick cap, the stall cap,
 ---
 
 **Last Updated**: 2026-12-25
+
+## Refs
+
+- R1 → https://github.com/qf-studio/pilot/issues/7272
