@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,6 +206,10 @@ type retryEditsRun struct {
 	// gate run.
 	heads []string
 	dirty []string
+	// prompts are the prompts of the backend calls; steps is the order of the
+	// backend calls ("session") and the gate runs ("gates").
+	prompts []string
+	steps   []string
 	// afterRetry is the time from the end of the last retry to the end of the run.
 	afterRetry time.Duration
 }
@@ -270,9 +276,31 @@ func (o *retryEditsRun) wantCommitFailure(t *testing.T, inError ...string) {
 	}
 }
 
+// recoveryRefRe finds the recovery ref in the error of a task.
+var recoveryRefRe = regexp.MustCompile(`refs/pilot-recovery/\S+`)
+
+// wantRecoveryRef checks that the error of the run names a recovery ref of the
+// clone, that the ref holds file with the content want, and that its commits
+// above main are subjects, the newest first.
+func (o *retryEditsRun) wantRecoveryRef(t *testing.T, file, want string, subjects ...string) {
+	t.Helper()
+	ref := recoveryRefRe.FindString(o.result.Error)
+	if ref == "" {
+		t.Fatalf("the error names no recovery ref: %s", o.result.Error)
+	}
+	if got := gitOutput(t, o.local, "show", ref+":"+file); got != want {
+		t.Errorf("%s in %s = %q, want %q", file, ref, got, want)
+	}
+	got := strings.Split(strings.TrimSpace(gitOutput(t, o.local, "log", "--format=%s", "main.."+ref)), "\n")
+	if !slices.Equal(got, subjects) {
+		t.Errorf("commits of %s = %q, want %q", ref, got, subjects)
+	}
+}
+
 // TestRunner_QualityRetry_CommitsEdits pins GH-7245: what a quality-gate retry
 // leaves uncommitted is committed before the gates run again, so the pushed
-// branch holds the code that passed them.
+// branch holds the code that passed them. The cases with a hook that refuses pin
+// GH-7254: a refused commit loses no work.
 //
 // mutation pin: no call of commitRetryEdits -> the cases with a tracked file and with a new file fail
 // mutation pin: stage with the path list of GitOperations.Commit -> the case with git rm fails
@@ -280,12 +308,22 @@ func (o *retryEditsRun) wantCommitFailure(t *testing.T, inError ...string) {
 // mutation pin: runGitInGroup signals only git and not its group -> the cases with a hook that hangs fail
 // mutation pin: commit after the gates pass -> the case that reads HEAD in the second gate run fails
 // mutation pin: commitRetryEdits does not set result.CommitSHA -> the case with two retries and a refused push fails
+// mutation pin: no second try of the commit -> the case with the hook that changes a file fails
+// mutation pin: a refused commit ends the task with a retry left -> the case with the second file fails
+// mutation pin: record the untracked files before the retry and not before the first session -> the case with the plain mv fails
+// mutation pin: leave result.Outcome empty -> the case with "rate limit" fails
+// mutation pin: no call of pinRetryEdits -> the case with the hook that always refuses fails
+// mutation pin: no reset after the pin in direct mode -> the case in direct mode fails
+// mutation pin: keep each rename into .agent -> the case with private.md fails
 func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 	setUpFakeGhPRCreatePATH(t)
 
 	const (
-		first = "feat: first session"
-		retry = "fix(GH-7245): quality gate retry 1"
+		first  = "feat: first session"
+		retry  = "fix(GH-7245): quality gate retry 1"
+		retry2 = "fix(GH-7245): quality gate retry 2"
+		pinned = "wip(GH-7245): edits of the quality-gate retry that git refused"
+		plan   = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
 	)
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	// hangingHook starts a child in the background and waits for it.
@@ -343,11 +381,19 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 		// below .agent into the worktree.
 		dirtyClone map[string]string
 		noBranch   bool
+		// direct runs the task in the clone and not in a worktree.
+		direct     bool
 		refusePush bool
 		limit      time.Duration
-		// retries are the edits of the retries; the gates fail once for each.
+		// firstEdit are edits that the first session leaves uncommitted.
+		firstEdit func(t *testing.T, wt string)
+		// retries are the edits of the retries.
 		retries []func(t *testing.T, wt string)
-		check   func(t *testing.T, o *retryEditsRun)
+		// gateFailures is the number of gate runs that fail, 0: one for each retry.
+		gateFailures int
+		// rateLimited ends the last retry with a rate limit of the backend.
+		rateLimited bool
+		check       func(t *testing.T, o *retryEditsRun)
 	}{
 		{
 			name:    "a tracked file",
@@ -485,28 +531,174 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 			},
 		},
 		{
-			name:    "a pre-commit hook refuses the commit",
-			hooks:   map[string]string{"pre-commit": "echo refused by the hook\nexit 1\n"},
+			name:    "a pre-commit hook changes a file and refuses the first try",
+			hooks:   map[string]string{"pre-commit": "grep -q formatted README.md && exit 0\necho formatted >> README.md\nexit 1\n"},
 			retries: []func(*testing.T, string){editReadme},
 			check: func(t *testing.T, o *retryEditsRun) {
-				o.wantCommitFailure(t, "README.md", "refused by the hook")
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "README.md", "retry\nformatted\n")
 			},
 		},
 		{
-			name:    "a pre-commit hook hangs",
-			hooks:   hangingHook(""),
-			limit:   3 * time.Second,
+			name:         "a pre-commit hook refuses until the next retry writes a second file",
+			hooks:        map[string]string{"pre-commit": "test -e second.txt && exit 0\necho second.txt is missing\nexit 1\n"},
+			gateFailures: 1,
+			retries: []func(*testing.T, string){editReadme, func(t *testing.T, wt string) {
+				writeTestFile(t, filepath.Join(wt, "second.txt"), "second\n")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry2, first)
+				o.wantPushed(t, "README.md", "retry\n")
+				o.wantPushed(t, "second.txt", "second\n")
+				if want := []string{"session", "gates", "session", "session", "gates"}; !slices.Equal(o.steps, want) {
+					t.Errorf("steps = %q, want no gate run after the refused commit: %q", o.steps, want)
+				}
+				prompt := o.prompts[2]
+				for _, want := range []string{"second.txt is missing", "Keep it.", "exercise the no_op decline contract"} {
+					if !strings.Contains(prompt, want) {
+						t.Errorf("the prompt after the refused commit does not hold %q:\n%s", want, prompt)
+					}
+				}
+				if strings.Contains(prompt, "DELETE") {
+					t.Errorf("the prompt after the refused commit tells the agent to delete its work:\n%s", prompt)
+				}
+			},
+		},
+		{
+			name:         "a pre-commit hook always refuses",
+			hooks:        map[string]string{"pre-commit": "echo refused by the hook\nexit 1\n"},
+			gateFailures: 1,
+			retries: []func(*testing.T, string){editReadme, func(t *testing.T, wt string) {
+				writeTestFile(t, filepath.Join(wt, "README.md"), "second retry\n")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantCommitFailure(t, "README.md", "refused by the hook")
+				o.wantRecoveryRef(t, "README.md", "second retry\n", pinned, first)
+			},
+		},
+		{
+			name:         "a pre-commit hook always refuses in direct mode",
+			direct:       true,
+			hooks:        map[string]string{"pre-commit": "echo refused by the hook\nexit 1\n"},
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantCommitFailure(t, "README.md", "refused by the hook")
+				// The reset before each retry takes the first commit away.
+				o.wantRecoveryRef(t, "README.md", "retry\n", pinned)
+				if got, want := headSHA(t, o.local), gitOutput(t, o.local, "rev-parse", "main"); got != want {
+					t.Errorf("the task branch of the clone is at %s, want %s without the refused edits", got, want)
+				}
+				if got := gitOutput(t, o.local, "rev-parse", o.branch); got != headSHA(t, o.local) {
+					t.Errorf("HEAD of the clone is not the task branch: %s", got)
+				}
+				// The reset removed the edits, so the prompt does not say to keep them.
+				if prompt := o.prompts[2]; !strings.Contains(prompt, "refused by the hook") || strings.Contains(prompt, "Keep it.") {
+					t.Errorf("the prompt of the second retry in direct mode:\n%s", prompt)
+				}
+			},
+		},
+		{
+			name:         "a pre-commit hook prints rate limit after a long output and refuses",
+			hooks:        map[string]string{"pre-commit": "printf 'start%09000d\\n' 0\necho rate limit\nexit 1\n"},
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantCommitFailure(t, "rate limit")
+				if got := TerminalStatus(o.result); got != "failed" {
+					t.Errorf("TerminalStatus = %q, want failed", got)
+				}
+				if zeros := strings.Count(o.result.Error, "0"); zeros < 2900 || zeros > retryCommitMaxOutput {
+					t.Errorf("the error holds %d characters of the long line, want the end of it only", zeros)
+				}
+			},
+		},
+		{
+			name:         "a refused commit and then a rate limit of the backend",
+			hooks:        map[string]string{"pre-commit": "echo refused by the hook\nexit 1\n"},
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, func(*testing.T, string) {}},
+			rateLimited:  true,
+			check: func(t *testing.T, o *retryEditsRun) {
+				if got := TerminalStatus(o.result); got != "rate_limited" {
+					t.Errorf("TerminalStatus = %q, want rate_limited", got)
+				}
+				if want := "retry execution failed: rate_limit: You've hit your limit; "; !strings.HasPrefix(o.result.Error, want) {
+					t.Errorf("error = %q, want the prefix %q", o.result.Error, want)
+				}
+				o.wantRecoveryRef(t, "README.md", "retry\n", pinned, first)
+			},
+		},
+		{
+			name:       "an untracked private file below .agent similar to a deleted document",
+			tracked:    map[string]string{"docs/plan.md": plan, ".agent/index.md": "index\n"},
+			dirtyClone: map[string]string{".agent/private.md": plan + "private\n"},
+			retries: []func(*testing.T, string){func(t *testing.T, wt string) {
+				runGit(t, wt, "rm", "-q", "docs/plan.md")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				if !strings.Contains(o.dirty[0], ".agent/private.md") {
+					t.Fatalf("test setup: .agent/private.md is not in the worktree: %q", o.dirty[0])
+				}
+				o.wantSubjects(t, retry, first)
+				for _, file := range []string{".agent/private.md", "docs/plan.md"} {
+					if slices.Contains(o.pushedFiles(t), file) {
+						t.Errorf("the pushed branch holds %s", file)
+					}
+				}
+			},
+		},
+		{
+			name:    "a document that the first session moved into .agent with a plain mv",
+			tracked: map[string]string{"docs/plan.md": plan, ".agent/index.md": "index\n"},
+			firstEdit: func(t *testing.T, wt string) {
+				if err := os.Rename(filepath.Join(wt, "docs", "plan.md"), filepath.Join(wt, ".agent", "plan.md")); err != nil {
+					t.Fatal(err)
+				}
+			},
 			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, ".agent/plan.md", plan)
+				if slices.Contains(o.pushedFiles(t), "docs/plan.md") {
+					t.Error("the pushed branch still holds docs/plan.md")
+				}
+			},
+		},
+		{
+			// The second retry hangs at once, so only the prompt of the second
+			// retry quotes the first refusal.
+			name:         "a pre-commit hook changes a file and hangs on the second try",
+			hooks:        map[string]string{"pre-commit": "grep -q formatted README.md || { echo formatted >> README.md; echo refused by the hook; exit 1; }\n" + hangingHook("")["pre-commit"]},
+			limit:        3 * time.Second,
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, func(*testing.T, string) {}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				wantHookEnded(t, o, 3*time.Second+2*procgroup.DefaultWaitDelay)
+				for _, want := range []string{"the limit of 3s was reached", "refused by the hook"} {
+					if !strings.Contains(o.prompts[2], want) {
+						t.Errorf("the prompt of the second retry does not hold %q:\n%s", want, o.prompts[2])
+					}
+				}
+			},
+		},
+		{
+			name:         "a pre-commit hook hangs",
+			hooks:        hangingHook(""),
+			limit:        3 * time.Second,
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, editReadme},
 			check: func(t *testing.T, o *retryEditsRun) {
 				// Less than the limit and the wait delay: SIGTERM ends the group.
 				wantHookEnded(t, o, 3*time.Second+procgroup.DefaultWaitDelay-500*time.Millisecond)
 			},
 		},
 		{
-			name:    "a pre-commit hook hangs and ignores SIGTERM",
-			hooks:   hangingHook("trap '' TERM\n"),
-			limit:   3 * time.Second,
-			retries: []func(*testing.T, string){editReadme},
+			name:         "a pre-commit hook hangs and ignores SIGTERM",
+			hooks:        hangingHook("trap '' TERM\n"),
+			limit:        3 * time.Second,
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, editReadme},
 			check: func(t *testing.T, o *retryEditsRun) {
 				wantHookEnded(t, o, 3*time.Second+2*procgroup.DefaultWaitDelay)
 			},
@@ -591,14 +783,25 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 			var retryEnd time.Time
 			backend := &ctxRespectingBackend{run: func(_ context.Context, call int, opts ExecuteOptions) (*BackendResult, error) {
 				wt = opts.ProjectPath
+				o.prompts = append(o.prompts, opts.Prompt)
+				o.steps = append(o.steps, "session")
+				if call > 1+len(tt.retries) {
+					return nil, fmt.Errorf("the case has no retry %d", call-1)
+				}
 				if call > 1 {
 					tt.retries[call-2](t, wt)
 					retryEnd = time.Now()
+					if tt.rateLimited && call == 1+len(tt.retries) {
+						return nil, &ClaudeCodeError{Type: ErrorTypeRateLimit, Message: "You've hit your limit"}
+					}
 					return &BackendResult{Success: true, Output: "fixed"}, nil
 				}
 				writeTestFile(t, filepath.Join(wt, "feature.txt"), "feature\n")
 				runGit(t, wt, "add", "feature.txt")
 				runGit(t, wt, "-c", "core.hooksPath=/dev/null", "commit", "-m", first)
+				if tt.firstEdit != nil {
+					tt.firstEdit(t, wt)
+				}
 				opts.EventHandler(BackendEvent{
 					Type:       EventTypeToolResult,
 					ToolResult: fmt.Sprintf("[%s %s] %s", o.branch, strings.TrimSpace(headSHA(t, wt))[:7], first),
@@ -608,14 +811,15 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 			checker := &gh5718Checker{fn: func(call int) (*QualityOutcome, error) {
 				o.heads = append(o.heads, strings.TrimSpace(headSHA(t, wt)))
 				o.dirty = append(o.dirty, strings.TrimSpace(gitOutput(t, wt, "status", "--porcelain")))
-				if call <= len(tt.retries) {
+				o.steps = append(o.steps, "gates")
+				if call <= cmp.Or(tt.gateFailures, len(tt.retries)) {
 					return &QualityOutcome{ShouldRetry: true, RetryFeedback: "synthetic gate failure", Attempt: 1}, nil
 				}
 				return &QualityOutcome{Passed: true}, nil
 			}}
 
 			runner := newGH4964Runner(backend)
-			runner.config.UseWorktree = boolPtr(true)
+			runner.config.UseWorktree = boolPtr(!tt.direct)
 			runner.SetAlertProcessor(o.alerts)
 			runner.retryCommitTimeout = tt.limit
 			runner.SetQualityCheckerFactory(func(string, string, string) QualityChecker { return checker })
@@ -633,12 +837,104 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 			if got, want := backend.callCount(), 1+len(tt.retries); got != want {
 				t.Fatalf("%d backend calls, want %d (error of the task: %q)", got, want, result.Error)
 			}
-			if !tt.noBranch && !strings.Contains(wt, "pilot-worktree-") {
+			if !tt.noBranch && !tt.direct && !strings.Contains(wt, "pilot-worktree-") {
 				t.Fatalf("the retry ran in %q, want a worktree", wt)
 			}
 			o.result, o.afterRetry = result, time.Since(retryEnd)
 			tt.check(t, o)
 		})
+	}
+}
+
+// TestQualityRetry_PathsToUnstage pins GH-7254: the record of the untracked
+// files before the first session tells a private file from a moved document.
+func TestQualityRetry_PathsToUnstage(t *testing.T) {
+	t.Parallel()
+	const intoAgent = "R090\x00docs/plan.md\x00.agent/plan.md\x00"
+	tests := []struct {
+		name       string
+		nameStatus string
+		untracked  map[string]bool
+		want       []string
+	}{
+		{"a move into .agent", intoAgent, map[string]bool{}, nil},
+		{"the target was untracked before", intoAgent, map[string]bool{".agent/plan.md": true}, []string{".agent/plan.md"}},
+		{"no record", intoAgent, nil, []string{"docs/plan.md", ".agent/plan.md"}},
+		{"a move out of .agent with no record", "R100\x00.agent/plan.md\x00docs/plan.md\x00", nil, nil},
+		{"a move inside .agent", "R100\x00.agent/a.md\x00.agent/b.md\x00", map[string]bool{}, []string{".agent/a.md", ".agent/b.md"}},
+		{"a move of code with no record", "R100\x00a.go\x00b.go\x00M\x00c.go\x00", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := pathsToUnstage(tt.nameStatus, tt.untracked); !slices.Equal(got, tt.want) {
+				t.Errorf("pathsToUnstage = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQualityRetry_PinInAgentWorkspace pins GH-7254 for an agent workspace: the
+// recovery ref of the daemon's repository holds the refused edits also when an
+// older hand-over of the run exists, and the text says so only then.
+func TestQualityRetry_PinInAgentWorkspace(t *testing.T) {
+	for _, failHandOver := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failHandOver=%v", failHandOver), func(t *testing.T) {
+			e := newHandOverPushEnv(t)
+			ctx := context.Background()
+			logs := captureLog(t)
+			older := commitFile(t, e.ws, "a.txt", "one")
+			if err := e.git.handOverTaskBranch(ctx, handOverTestTask); err != nil {
+				t.Fatalf("handOverTaskBranch: %v", err)
+			}
+			writeTestFile(t, filepath.Join(e.ws, "a.txt"), "refused\n")
+			if failHandOver {
+				e.git.handOverBase = ""
+			}
+
+			text := NewRunner().pinRetryEdits(ctx, &Task{ID: handOverTestTask}, e.git, false, slog.Default())
+
+			ref := recoveryRefName(handOverTestTask)
+			head := wsGit(t, e.ws, "rev-parse", "HEAD")
+			if head == older {
+				t.Fatal("no commit with the edits in the workspace")
+			}
+			want, wantText := head, "are kept under "+ref
+			if failHandOver {
+				want, wantText = older, "are not kept"
+				if warnings := logLines(logs.String(), "WARN", "The recovery ref does not hold the edits"); len(warnings) != 1 {
+					t.Errorf("warnings about the ref = %q, want one", warnings)
+				}
+			}
+			if got := wsGit(t, e.repo, "rev-parse", ref); got != want {
+				t.Errorf("recovery ref = %s, want %s", got, want)
+			}
+			if !strings.HasSuffix(text, wantText) {
+				t.Errorf("text = %q, want the end %q", text, wantText)
+			}
+		})
+	}
+}
+
+// TestQualityRetry_PinWithNoCommit pins GH-7254: when the commit without hooks
+// fails too, the recovery ref holds HEAD and the text does not name it as the
+// place of the edits.
+func TestQualityRetry_PinWithNoCommit(t *testing.T) {
+	logs := captureLog(t)
+	local, _ := setupTestRepoWithRemote(t)
+	writeTestFile(t, filepath.Join(local, "README.md"), "refused\n")
+	writeTestFile(t, filepath.Join(local, ".git", "index.lock"), "")
+	head := headSHA(t, local)
+
+	text := NewRunner().pinRetryEdits(context.Background(), &Task{ID: "GH-7254"}, NewGitOperations(local), true, slog.Default())
+
+	if !strings.HasSuffix(text, "are not kept") {
+		t.Errorf("text = %q, want that the edits are not kept", text)
+	}
+	if got := gitOutput(t, local, "rev-parse", recoveryRefName("GH-7254")); got != head {
+		t.Errorf("recovery ref = %s, want HEAD %s", got, head)
+	}
+	if warnings := logLines(logs.String(), "WARN", "Could not commit the edits"); len(warnings) != 1 {
+		t.Errorf("warnings about the commit = %q, want one", warnings)
 	}
 }
 

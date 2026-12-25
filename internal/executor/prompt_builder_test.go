@@ -1381,12 +1381,32 @@ func TestBuildRetryPrompt_StripsInvisibleFromFeedback(t *testing.T) {
 }
 
 // TestBuildRetryPrompt_TellsTheAgentToCommit: GH-7245, the prompt of a
-// quality-gate retry asks for a commit of the fix.
+// quality-gate retry asks for a commit of the fix; not for a LocalMode task,
+// which ends with files and no commit (GH-7254).
 func TestBuildRetryPrompt_TellsTheAgentToCommit(t *testing.T) {
 	t.Parallel()
-	prompt := NewRunner().buildRetryPrompt(&Task{ID: "GH-7245", Description: "Something to retry"}, "gate failed", 1)
-	if want := "Commit the fix before you end.\nWork autonomously."; !strings.Contains(prompt, want) {
-		t.Errorf("the retry prompt does not hold %q:\n%s", want, prompt)
+	const commit, end = "Commit the fix before you end.\n", "Work autonomously."
+	tests := []struct {
+		name       string
+		task       Task
+		wantCommit bool
+	}{
+		{"a task with a branch", Task{ID: "GH-7245", Branch: "pilot/GH-7245", CreatePR: true}, true},
+		{"a subtask with no branch", Task{ID: "GH-7245-1"}, true},
+		{"a LocalMode task", Task{ID: "LOCAL-1", LocalMode: true}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.task.Description = "Something to retry"
+			prompt := NewRunner().buildRetryPrompt(&tt.task, "gate failed", 1)
+			if got := strings.Contains(prompt, commit+end); got != tt.wantCommit {
+				t.Errorf("the prompt holds %q: %v, want %v:\n%s", commit+end, got, tt.wantCommit, prompt)
+			}
+			if !tt.wantCommit && strings.Contains(strings.ToLower(prompt), "commit") {
+				t.Errorf("the prompt of a LocalMode task speaks of a commit:\n%s", prompt)
+			}
+		})
 	}
 }
 

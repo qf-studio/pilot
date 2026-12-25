@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// Supported reports whether Configure and Kill work on a process group here.
+const Supported = false
+
 // Configure is a no-op on non-Unix platforms (GH-4503): there is no setpgid
 // equivalent wired up here, so subprocess trees keep their current behavior —
 // this file intentionally preserves pre-GH-4503 semantics rather than

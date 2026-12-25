@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// Supported reports whether Configure and Kill work on a process group here.
+const Supported = true
+
 // Configure puts the subprocess in its own process group (setpgid) so Kill
 // can reach any children it forks — rather than just the single tracked PID —
 // and sets WaitDelay so cmd.Wait() cannot hang forever on inherited pipe fds

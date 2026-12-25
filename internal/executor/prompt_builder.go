@@ -626,7 +626,40 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int) (pro
 	sb.WriteString("3. Implement a COMPLETELY DIFFERENT solution\n")
 	sb.WriteString("4. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
 	sb.WriteString("5. If tests pass, STOP.\n\n")
-	sb.WriteString("Commit the fix before you end.\n")
+	// GH-7254: a LocalMode task ends with the files of the workspace, not with a
+	// commit. A task with no branch keeps the sentence: a subtask of a split
+	// ticket has none, and only its own session commits its work.
+	if !task.LocalMode {
+		sb.WriteString("Commit the fix before you end.\n")
+	}
+	sb.WriteString("Work autonomously. Do not ask for confirmation.\n")
+
+	return sb.String()
+}
+
+// buildCommitRefusedPrompt constructs the prompt of the retry after git refused
+// the commit of a quality-gate fix (GH-7254). gitError is the end of the error
+// of that commit. The fix is still in the working tree, so this is not
+// buildRetryPrompt, which tells the agent to start over.
+func (r *Runner) buildCommitRefusedPrompt(task *Task, gitError string, attempt int) (prompt string) {
+	defer sanitizePromptReturn("buildCommitRefusedPrompt", &prompt)
+	var sb strings.Builder
+
+	fmt.Fprintf(&sb, "## Commit Refused (Attempt %d)\n\n", attempt)
+	sb.WriteString("The fix of the quality gates is in the working tree. It is not tested yet. Keep it.\n")
+	sb.WriteString("Git refused the commit of this fix.\n\n")
+
+	sb.WriteString("## Output Of Git\n\n")
+	sb.WriteString(gitError)
+	sb.WriteString("\n\n")
+
+	sb.WriteString("## Original Task\n\n")
+	sb.WriteString(task.Description)
+	sb.WriteString("\n\n")
+
+	sb.WriteString("## Instructions\n\n")
+	sb.WriteString("1. Repair only what the output of git names.\n")
+	sb.WriteString("2. Commit all changes of the fix, then end.\n\n")
 	sb.WriteString("Work autonomously. Do not ask for confirmation.\n")
 
 	return sb.String()

@@ -5578,6 +5578,17 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 		runWorkflowHook(ctx, "before_run", repoWorkflow.Hooks.BeforeRun, executionPath, task.ID, log)
 	}
 
+	// GH-7254: before the first session, so that a file it moves below .agent is
+	// told from a private file of the clone that Pilot copied there.
+	if commitsRetryEdits(task, git) {
+		if err := git.recordUntrackedAgentState(ctx); err != nil {
+			log.Warn("The commit of a quality-gate retry will hold no move into .agent or .claude",
+				slog.String("task_id", task.ID),
+				slog.Any("error", err),
+			)
+		}
+	}
+
 	// GH-4129: mirror the epic path's :1919 pattern — record the milestone
 	// right before the real Claude invocation so the direct path's
 	// execution_events timeline no longer goes silent after spec_validated.
@@ -6753,11 +6764,19 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 					}
 				}
 
-				for retryAttempt := 0; retryAttempt <= maxAutoRetries; retryAttempt++ {
-					r.reportProgress(task.ID, "Quality Gates", 91, "Running quality checks...")
-					r.saveLogEntry(task.LogExecutionID(), "info", "Running tests...")
+				// refusedCommit is the end of the error of the commit of the last
+				// retry when git refused it (GH-7254), else "". The next pass then
+				// runs no gates: it starts one more retry with this text.
+				var refusedCommit string
 
-					checker := guardGateChecker(r.qualityCheckerFactory(task.ID, qualityLookupPath(task, executionPath), executionPath))
+				for retryAttempt := 0; retryAttempt <= maxAutoRetries; retryAttempt++ {
+					var checker QualityChecker
+					if refusedCommit == "" {
+						r.reportProgress(task.ID, "Quality Gates", 91, "Running quality checks...")
+						r.saveLogEntry(task.LogExecutionID(), "info", "Running tests...")
+
+						checker = guardGateChecker(r.qualityCheckerFactory(task.ID, qualityLookupPath(task, executionPath), executionPath))
+					}
 
 					// GH-5060/GH-5346: the first-pass gate check (retryAttempt == 0)
 					// runs on ctx, which by this point is the finalization ctx set up
@@ -6777,7 +6796,9 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 					// after a successful retry.
 					var outcome *QualityOutcome
 					var qErr error
-					if retryAttempt > 0 {
+					if refusedCommit != "" {
+						outcome = &QualityOutcome{ShouldRetry: true, RetryFeedback: refusedCommit}
+					} else if retryAttempt > 0 {
 						// TASK-651: the fresh context keeps the token file of the
 						// run, so the gates of the agent user keep its git helper.
 						checkCtx, checkCancel := context.WithTimeout(withAgentTokenFile(context.Background(), agentTokenFileFrom(ctx)), timeout)
@@ -6847,11 +6868,13 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 					finalOutcome = outcome
 
 					// Quality gates failed
-					log.Warn("Quality gates failed",
-						slog.Bool("should_retry", outcome.ShouldRetry),
-						slog.Int("attempt", outcome.Attempt),
-						slog.Int("retry_attempt", retryAttempt),
-					)
+					if refusedCommit == "" {
+						log.Warn("Quality gates failed",
+							slog.Bool("should_retry", outcome.ShouldRetry),
+							slog.Int("attempt", outcome.Attempt),
+							slog.Int("retry_attempt", retryAttempt),
+						)
+					}
 
 					// GH-5399: taskCtxWasDone (captured before finalizeCtx ran, at the
 					// top of this block) means the task's own deadline had already
@@ -6967,6 +6990,11 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 
 						// Build retry prompt with feedback
 						retryPrompt := r.buildRetryPrompt(task, outcome.RetryFeedback, retryAttempt+1)
+						if refusedCommit != "" && preAttemptSHA == "" {
+							// GH-7254: the edits are still there. In direct mode the
+							// reset above removed them, so the retry starts over.
+							retryPrompt = r.buildCommitRefusedPrompt(task, refusedCommit, retryAttempt+1)
+						}
 
 						log.Info("Re-invoking Claude Code with retry feedback",
 							slog.String("task_id", task.ID),
@@ -7051,6 +7079,11 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 								r.reportProgress(task.ID, "Retry Failed", 100, result.Error)
 							}
 
+							if refusedCommit != "" {
+								// GH-7254: no commit holds the edits yet.
+								result.Error += "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", log)
+							}
+
 							if !suppressAlert {
 								r.emitAlertEvent(AlertEvent{
 									Type:      alertType,
@@ -7103,8 +7136,20 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						// the branch, so the edits of the retry are committed before
 						// the gates run again.
 						if commitErr := r.commitRetryEdits(ctx, task, git, result, retryAttempt+1, log); commitErr != nil {
+							if retryAttempt+1 < maxAutoRetries {
+								log.Warn("The edits of the quality-gate retry could not be committed, the next retry gets the error",
+									slog.String("task_id", task.ID),
+									slog.Int("retry_attempt", retryAttempt+1),
+									slog.Any("error", commitErr),
+								)
+								refusedCommit = lastChars(commitErr.Error(), retryCommitMaxOutput)
+								continue
+							}
 							result.Success = false
-							result.Error = commitErr.Error()
+							// The error quotes the output of a hook, which
+							// TerminalStatus must not search.
+							result.Outcome = OutcomeQualityGateFailed
+							result.Error = commitErr.Error() + "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", log)
 							log.Error("Aborting quality-gate retry: the edits of the retry could not be committed",
 								slog.String("task_id", task.ID),
 								slog.Int("retry_attempt", retryAttempt+1),
@@ -7113,6 +7158,8 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 							failQualityRetry("commit_failed")
 							return result, nil
 						}
+
+						refusedCommit = ""
 
 						// Continue to next iteration to re-check quality gates
 						r.reportProgress(task.ID, "Re-testing", 93, "Re-running quality gates...")
