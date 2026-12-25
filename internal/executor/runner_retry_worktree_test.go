@@ -315,7 +315,7 @@ func (o *retryEditsRun) wantRecoveryRef(t *testing.T, file, want string, subject
 // mutation pin: no call of pinRetryEdits -> the case with the hook that always refuses fails
 // mutation pin: no reset after the pin in direct mode -> the case in direct mode fails
 // mutation pin: pinRetryEdits does not compare HEAD with base -> the cases with a rate limit and no edits left fail
-// mutation pin: keep each rename into .agent -> the case with private.md fails
+// mutation pin: no call of unstageUntrackedAgentState -> the case with private.md fails
 func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 	setUpFakeGhPRCreatePATH(t)
 
@@ -899,28 +899,207 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 	}
 }
 
-// TestQualityRetry_PathsToUnstage pins GH-7254: the record of the untracked
-// files before the first session tells a private file from a moved document.
+// TestQualityRetry_PathsToUnstage pins GH-7254: a move into .agent stays
+// complete only with a record of the untracked files before the first session.
 func TestQualityRetry_PathsToUnstage(t *testing.T) {
 	t.Parallel()
 	const intoAgent = "R090\x00docs/plan.md\x00.agent/plan.md\x00"
 	tests := []struct {
 		name       string
 		nameStatus string
-		untracked  map[string]bool
+		recorded   bool
 		want       []string
 	}{
-		{"a move into .agent", intoAgent, map[string]bool{}, nil},
-		{"the target was untracked before", intoAgent, map[string]bool{".agent/plan.md": true}, []string{".agent/plan.md"}},
-		{"no record", intoAgent, nil, []string{"docs/plan.md", ".agent/plan.md"}},
-		{"a move out of .agent with no record", "R100\x00.agent/plan.md\x00docs/plan.md\x00", nil, nil},
-		{"a move inside .agent", "R100\x00.agent/a.md\x00.agent/b.md\x00", map[string]bool{}, []string{".agent/a.md", ".agent/b.md"}},
-		{"a move of code with no record", "R100\x00a.go\x00b.go\x00M\x00c.go\x00", nil, nil},
+		{"a move into .agent", intoAgent, true, nil},
+		{"no record", intoAgent, false, []string{"docs/plan.md", ".agent/plan.md"}},
+		{"a move out of .agent with no record", "R100\x00.agent/plan.md\x00docs/plan.md\x00", false, nil},
+		{"a move inside .agent", "R100\x00.agent/a.md\x00.agent/b.md\x00", true, []string{".agent/a.md", ".agent/b.md"}},
+		{"a move of code with no record", "R100\x00a.go\x00b.go\x00M\x00c.go\x00", false, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := pathsToUnstage(tt.nameStatus, tt.untracked); !slices.Equal(got, tt.want) {
+			if got := pathsToUnstage(tt.nameStatus, tt.recorded); !slices.Equal(got, tt.want) {
 				t.Errorf("pathsToUnstage = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQualityRetry_MoveIntoAgentWithPrivateFile pins GH-7257: the commit holds
+// both sides of a move into .agent and no private file, also when a private
+// file is more similar to the deleted document than the moved one.
+//
+// mutation pin: a private file more similar than the moved one hides the move into .agent -> this test fails
+func TestQualityRetry_MoveIntoAgentWithPrivateFile(t *testing.T) {
+	const plan = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
+	for _, moved := range []bool{true, false} {
+		t.Run(fmt.Sprintf("moved=%v", moved), func(t *testing.T) {
+			local, _ := setupTestRepoWithRemote(t)
+			ctx := context.Background()
+			git := NewGitOperations(local)
+			writeTestFile(t, filepath.Join(local, "docs", "plan.md"), plan)
+			runGit(t, local, "add", "-A")
+			runGit(t, local, "commit", "-m", "tracked files")
+			for _, file := range []string{"private.md", "private2.md"} {
+				writeTestFile(t, filepath.Join(local, ".agent", file), plan) // The same text: git takes it first.
+			}
+			if err := git.recordUntrackedAgentState(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			runGit(t, local, "rm", "-q", "docs/plan.md")
+			want := []string{"D\tdocs/plan.md"}
+			if moved {
+				writeTestFile(t, filepath.Join(local, ".agent", "moved.md"), plan+"changed\n")
+				want = []string{"A\t.agent/moved.md", "D\tdocs/plan.md"}
+			}
+			if err := git.commitWorkspaceEdits(ctx, "retry"); err != nil {
+				t.Fatal(err)
+			}
+
+			got := strings.Split(strings.TrimSpace(gitOutput(t, local, "show", "--format=", "--name-status", "--no-renames", "HEAD")), "\n")
+			if !slices.Equal(got, want) {
+				t.Errorf("the commit holds %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// failGitCommand puts a git first on PATH that fails, while the returned file
+// exists, each command whose arguments match the shell pattern.
+func failGitCommand(t *testing.T, pattern string) (flag string) {
+	t.Helper()
+	next, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not found")
+	}
+	dir := t.TempDir()
+	flag = filepath.Join(t.TempDir(), "failing")
+	writeTestFile(t, flag, "")
+	wrapper := filepath.Join(dir, "git")
+	writeTestFile(t, wrapper, fmt.Sprintf("#!/bin/sh\nif [ -e '%s' ]; then case \"$*\" in %s) echo made to fail >&2; exit 128;; esac; fi\nexec '%s' \"$@\"\n", flag, pattern, next))
+	if err := os.Chmod(wrapper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return flag
+}
+
+// TestRunner_QualityRetry_NoUntrackedRecord pins GH-7257: when the untracked
+// files cannot be listed before the first session, there is one warning and the
+// commit of the retry holds no side of a move into .agent.
+//
+// mutation pin: the error of the read of the untracked list is dropped, or gives an empty record -> this test fails
+func TestRunner_QualityRetry_NoUntrackedRecord(t *testing.T) {
+	setUpFakeGhPRCreatePATH(t)
+	logs := captureLog(t)
+	local, remote := setupTestRepoWithRemote(t)
+	writeTestFile(t, filepath.Join(local, "docs", "plan.md"), "the plan\n")
+	runGit(t, local, "add", "-A")
+	runGit(t, local, "commit", "-m", "tracked files")
+	runGit(t, local, "push", "origin", "main")
+	failGitCommand(t, `*" status "*":(top).agent"*`)
+
+	const first, branch = "feat: first session", "pilot/GH-7257"
+	backend := &ctxRespectingBackend{run: func(_ context.Context, call int, opts ExecuteOptions) (*BackendResult, error) {
+		wt := opts.ProjectPath
+		if call == 1 {
+			writeTestFile(t, filepath.Join(wt, "feature.txt"), "feature\n")
+			runGit(t, wt, "add", "feature.txt")
+			runGit(t, wt, "commit", "-m", first)
+			return &BackendResult{Success: true, Output: "done"}, nil
+		}
+		writeTestFile(t, filepath.Join(wt, "README.md"), "retry\n")
+		writeTestFile(t, filepath.Join(wt, ".agent", "plan.md"), "the plan\n")
+		runGit(t, wt, "rm", "-q", "docs/plan.md")
+		return &BackendResult{Success: true, Output: "fixed"}, nil
+	}}
+	runner := newGH4964Runner(backend)
+	runner.log = slog.Default()
+	runner.config.UseWorktree = boolPtr(true)
+	checker := &gh5718Checker{fn: func(call int) (*QualityOutcome, error) {
+		return &QualityOutcome{Passed: call > 1, ShouldRetry: call == 1, RetryFeedback: "synthetic gate failure", Attempt: 1}, nil
+	}}
+	runner.SetQualityCheckerFactory(func(string, string, string) QualityChecker { return checker })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	result, err := runner.Execute(ctx, newGH4964Task("GH-7257", branch, local))
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	o := &retryEditsRun{result: result, local: local, remote: remote, branch: branch}
+	o.wantSubjects(t, "fix(GH-7257): quality gate retry 1", first)
+	o.wantPushed(t, "README.md", "retry\n")
+	o.wantPushed(t, "docs/plan.md", "the plan\n")
+	if slices.Contains(o.pushedFiles(t), ".agent/plan.md") {
+		t.Error("the pushed branch holds .agent/plan.md with no record of the private files")
+	}
+	warnings := logLines(logs.String(), "WARN", "will hold no move into .agent or .claude")
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "failed to list the untracked files") {
+		t.Errorf("warnings about the record = %q, want one with the error", warnings)
+	}
+}
+
+// TestRunner_QualityRetry_PinWithNoPreAttemptSHA pins GH-7257: a run in the
+// clone whose pre-attempt SHA is not known is still a run in the clone, so the
+// recovery ref holds the refused edits and the task branch does not.
+//
+// mutation pin: the direct flag of the pin comes from the pre-attempt SHA -> this test fails
+func TestRunner_QualityRetry_PinWithNoPreAttemptSHA(t *testing.T) {
+	for _, rateLimited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rateLimited=%v", rateLimited), func(t *testing.T) {
+			setUpFakeGhPRCreatePATH(t)
+			logs := captureLog(t)
+			local, remote := setupTestRepoWithRemote(t)
+			hook := filepath.Join(local, ".git", "hooks", "pre-commit")
+			writeTestFile(t, hook, "#!/bin/sh\nexit 1\n")
+			if err := os.Chmod(hook, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			failing := failGitCommand(t, `*"rev-parse HEAD"`)
+
+			const first, branch = "feat: first session", "pilot/GH-7257"
+			var firstSHA string
+			backend := &ctxRespectingBackend{run: func(_ context.Context, call int, opts ExecuteOptions) (*BackendResult, error) {
+				if call == 1 {
+					if err := os.Remove(failing); err != nil {
+						return nil, err
+					}
+					writeTestFile(t, filepath.Join(local, "feature.txt"), "feature\n")
+					runGit(t, local, "add", "feature.txt")
+					runGit(t, local, "commit", "--no-verify", "-m", first)
+					firstSHA = headSHA(t, local)
+					return &BackendResult{Success: true, Output: "done"}, nil
+				}
+				if call == 3 && rateLimited {
+					return nil, &ClaudeCodeError{Type: ErrorTypeRateLimit, Message: "You've hit your limit"}
+				}
+				writeTestFile(t, filepath.Join(local, "README.md"), "retry\n")
+				return &BackendResult{Success: true, Output: "fixed"}, nil
+			}}
+			runner := newGH4964Runner(backend)
+			runner.log = slog.Default()
+			runner.SetQualityCheckerFactory(func(string, string, string) QualityChecker { return &failingQualityChecker{} })
+
+			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+			defer cancel()
+			result, err := runner.Execute(ctx, newGH4964Task("GH-7257", branch, local))
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+
+			if warnings := logLines(logs.String(), "WARN", "Failed to capture pre-attempt commit SHA"); len(warnings) != 1 {
+				t.Fatalf("test setup: warnings about the pre-attempt SHA = %q, want one", warnings)
+			}
+			if got := strings.HasPrefix(result.Error, "retry execution failed: rate_limit"); got != rateLimited {
+				t.Errorf("error = %q, want one of the backend: %v", result.Error, rateLimited)
+			}
+			o := &retryEditsRun{result: result, local: local, remote: remote, branch: branch}
+			o.wantRecoveryRef(t, "README.md", "retry\n", "wip(GH-7257): edits of the quality-gate retry that git refused", first)
+			if got := gitOutput(t, local, "rev-parse", "refs/heads/"+branch); got != firstSHA {
+				t.Errorf("the task branch of the clone is at %s, want the commit of the first session %s", strings.TrimSpace(got), firstSHA)
 			}
 		})
 	}
