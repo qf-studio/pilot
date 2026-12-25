@@ -761,6 +761,10 @@ type originFetchOptions struct {
 // step 3 is left out: a connection that hung once would hold the creation lock
 // of the repository for the same time again (GH-7263).
 //
+// An error after the end of the context of the caller wraps the error of that
+// context too, first in the text: TerminalStatus reads "context canceled" there
+// and git itself reports only its signal (GH-7267).
+//
 // Decision: git stays in the process group of Pilot. A run that a person
 // starts in a terminal can ask for the passphrase of an ssh key, and a new
 // group could not read the terminal. So a child that hangs can live on after
@@ -816,6 +820,13 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, o
 		return string(out), fetchHeadWasWritten(string(out)), fetchCtx.Err() != nil, fetchErr
 	}
 
+	failed := func(err error, output string) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("worktree base fetch failed: %w: %w: %s", ctxErr, err, output)
+		}
+		return fmt.Errorf("worktree base fetch failed: %w: %s", err, output)
+	}
+
 	output, headWritten, ended, err := runFetch()
 	if err == nil {
 		return baseRef, nil
@@ -841,7 +852,7 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, o
 		}
 	}
 	if ended {
-		return "", fmt.Errorf("worktree base fetch failed: %w: %s", err, output)
+		return "", failed(err, output)
 	}
 
 	output, headWritten, _, err = runFetch()
@@ -856,7 +867,7 @@ func fetchOriginBranchForWorktree(ctx context.Context, repoDir, branch string, o
 		return "FETCH_HEAD", nil
 	}
 
-	return "", fmt.Errorf("worktree base fetch failed: %w: %s", err, output)
+	return "", failed(err, output)
 }
 
 // logWorktreeBaseResolved logs the resolved base commit SHA and commit date
