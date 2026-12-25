@@ -7,10 +7,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/qf-studio/pilot/internal/procgroup"
 )
 
 // retryPathRecordingBackend records the ProjectPath of every Execute call so a
@@ -186,6 +190,455 @@ func TestRunner_QualityRetry_RunsInWorktree(t *testing.T) {
 		if !strings.Contains(p, "pilot-worktree-") {
 			t.Errorf("backend call %d ProjectPath %q should be the isolated worktree (contain 'pilot-worktree-')", i, p)
 		}
+	}
+}
+
+// retryEditsRun is what one case of TestRunner_QualityRetry_CommitsEdits left.
+type retryEditsRun struct {
+	result *ExecutionResult
+	alerts *recordingAlertProcessor
+	local  string
+	remote string
+	branch string
+	// heads and dirty are HEAD and the short status of the worktree at each
+	// gate run.
+	heads []string
+	dirty []string
+	// afterRetry is the time from the end of the last retry to the end of the run.
+	afterRetry time.Duration
+}
+
+// pushedFiles is the file list of the branch on the remote.
+func (o *retryEditsRun) pushedFiles(t *testing.T) []string {
+	t.Helper()
+	return strings.Fields(gitOutput(t, o.remote, "ls-tree", "-r", "--name-only", o.branch))
+}
+
+// wantPushed checks the content of one file of the branch on the remote.
+func (o *retryEditsRun) wantPushed(t *testing.T, file, want string) {
+	t.Helper()
+	if !slices.Contains(o.pushedFiles(t), file) {
+		t.Errorf("the pushed branch does not hold %s, it holds %v", file, o.pushedFiles(t))
+		return
+	}
+	if got := gitOutput(t, o.remote, "show", o.branch+":"+file); got != want {
+		t.Errorf("%s on the pushed branch = %q, want %q", file, got, want)
+	}
+}
+
+// wantSubjects checks the commits of the pushed branch that main does not have,
+// the newest first, and that the run succeeded.
+func (o *retryEditsRun) wantSubjects(t *testing.T, want ...string) {
+	t.Helper()
+	if !o.result.Success {
+		t.Fatalf("the task failed: %s", o.result.Error)
+	}
+	got := strings.Split(strings.TrimSpace(gitOutput(t, o.remote, "log", "--format=%s", "main.."+o.branch)), "\n")
+	if !slices.Equal(got, want) {
+		t.Errorf("commits of the pushed branch = %q, want %q", got, want)
+	}
+}
+
+// wantCommitFailure checks that the run failed on the commit of the retry
+// edits: the text, the category, one gate run and no branch on the remote.
+func (o *retryEditsRun) wantCommitFailure(t *testing.T, inError ...string) {
+	t.Helper()
+	if o.result.Success {
+		t.Fatal("the task succeeded, want a failure")
+	}
+	for _, want := range append(inError, "the edits of the quality-gate retry could not be committed") {
+		if !strings.Contains(o.result.Error, want) {
+			t.Errorf("the error does not hold %q: %s", want, o.result.Error)
+		}
+	}
+	if len(o.heads) != 1 {
+		t.Errorf("%d gate runs, want no gate run after the failed commit", len(o.heads))
+	}
+	if refs := gitOutput(t, o.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads"); strings.TrimSpace(refs) != "main" {
+		t.Errorf("branches on the remote = %q, want only main", refs)
+	}
+	var categories []string
+	o.alerts.mu.Lock()
+	defer o.alerts.mu.Unlock()
+	for _, e := range o.alerts.events {
+		if e.Type == AlertEventTypeTaskFailed {
+			categories = append(categories, e.Metadata["error_category"])
+		}
+	}
+	if !slices.Equal(categories, []string{"commit_failed"}) {
+		t.Errorf("categories of the task_failed alerts = %q, want one commit_failed", categories)
+	}
+}
+
+// TestRunner_QualityRetry_CommitsEdits pins GH-7245: what a quality-gate retry
+// leaves uncommitted is committed before the gates run again, so the pushed
+// branch holds the code that passed them.
+//
+// mutation pin: no call of commitRetryEdits -> the cases with a tracked file and with a new file fail
+// mutation pin: stage with the path list of GitOperations.Commit -> the case with git rm fails
+// mutation pin: take only new excluded paths out of the index -> the case with the tracked file below .agent fails
+// mutation pin: runGitInGroup signals only git and not its group -> the cases with a hook that hangs fail
+// mutation pin: commit after the gates pass -> the case that reads HEAD in the second gate run fails
+// mutation pin: commitRetryEdits does not set result.CommitSHA -> the case with two retries and a refused push fails
+func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
+	setUpFakeGhPRCreatePATH(t)
+
+	const (
+		first = "feat: first session"
+		retry = "fix(GH-7245): quality gate retry 1"
+	)
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	// hangingHook starts a child in the background and waits for it.
+	hangingHook := func(before string) map[string]string {
+		return map[string]string{"pre-commit": before + "sleep 300 &\necho $! > '" + pidFile + "'\nwait\n"}
+	}
+	childPID := func(t *testing.T) int {
+		t.Helper()
+		raw, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatalf("the hook did not run: %v", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	wantHookEnded := func(t *testing.T, o *retryEditsRun, max time.Duration) {
+		t.Helper()
+		pid := childPID(t)
+		o.wantCommitFailure(t, "README.md", "the limit of 3s was reached")
+		if o.afterRetry > max {
+			t.Errorf("the run ended %v after the retry, want at most %v", o.afterRetry, max)
+		}
+		if procgroup.Alive(pid) {
+			_ = exec.Command("kill", "-9", strconv.Itoa(pid)).Run()
+			t.Error("the child of the hook is still alive")
+		}
+		locks, err := filepath.Glob(filepath.Join(o.local, ".git", "worktrees", "*", "index.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(locks) != 0 {
+			t.Errorf("lock files left: %v", locks)
+		}
+	}
+	editReadme := func(t *testing.T, wt string) {
+		writeTestFile(t, filepath.Join(wt, "README.md"), "retry\n")
+	}
+	commitOwnFix := func(t *testing.T, wt string) {
+		writeTestFile(t, filepath.Join(wt, "own.txt"), "own fix\n")
+		runGit(t, wt, "add", "own.txt")
+		runGit(t, wt, "commit", "-m", "fix: own commit")
+	}
+
+	tests := []struct {
+		name string
+		// tracked are more files of main.
+		tracked map[string]string
+		// hooks are the hooks of the repository. The first session commits
+		// without them.
+		hooks map[string]string
+		// dirtyClone are uncommitted files of the clone; Pilot copies the ones
+		// below .agent into the worktree.
+		dirtyClone map[string]string
+		noBranch   bool
+		refusePush bool
+		limit      time.Duration
+		// retries are the edits of the retries; the gates fail once for each.
+		retries []func(t *testing.T, wt string)
+		check   func(t *testing.T, o *retryEditsRun)
+	}{
+		{
+			name:    "a tracked file",
+			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "README.md", "retry\n")
+				head := strings.TrimSpace(gitOutput(t, o.remote, "rev-parse", o.branch))
+				if o.result.CommitSHA != head {
+					t.Errorf("CommitSHA = %q, want the new commit %q", o.result.CommitSHA, head)
+				}
+				if o.result.QualityGates == nil || o.result.QualityGates.HeadSHA != head {
+					t.Errorf("QualityGates = %+v, want the HeadSHA %q", o.result.QualityGates, head)
+				}
+			},
+		},
+		{
+			name: "a new file",
+			retries: []func(*testing.T, string){func(t *testing.T, wt string) {
+				writeTestFile(t, filepath.Join(wt, "pkg", "new.txt"), "new\n")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "pkg/new.txt", "new\n")
+			},
+		},
+		{
+			name:    "a file deleted with git rm and a changed file",
+			tracked: map[string]string{"old.txt": "old\n"},
+			retries: []func(*testing.T, string){func(t *testing.T, wt string) {
+				runGit(t, wt, "rm", "-q", "old.txt")
+				editReadme(t, wt)
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "README.md", "retry\n")
+				if slices.Contains(o.pushedFiles(t), "old.txt") {
+					t.Error("the pushed branch still holds old.txt")
+				}
+			},
+		},
+		{
+			name:       "a tracked file below .agent that differs before the retry",
+			tracked:    map[string]string{".agent/index.md": "committed\n"},
+			dirtyClone: map[string]string{".agent/index.md": "changed in the clone\n"},
+			retries:    []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				if !strings.Contains(o.dirty[0], ".agent/index.md") {
+					t.Fatalf("test setup: .agent/index.md does not differ before the retry: %q", o.dirty[0])
+				}
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "README.md", "retry\n")
+				o.wantPushed(t, ".agent/index.md", "committed\n")
+			},
+		},
+		{
+			name:       "a tracked file below .agent and a retry that commits its fix",
+			tracked:    map[string]string{".agent/index.md": "committed\n"},
+			dirtyClone: map[string]string{".agent/index.md": "changed in the clone\n"},
+			retries:    []func(*testing.T, string){commitOwnFix},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, "fix: own commit", first)
+				o.wantPushed(t, ".agent/index.md", "committed\n")
+			},
+		},
+		{
+			name:    "package.json and the tracked lock file",
+			tracked: map[string]string{"package.json": "{}\n", "package-lock.json": "{}\n"},
+			retries: []func(*testing.T, string){func(t *testing.T, wt string) {
+				writeTestFile(t, filepath.Join(wt, "package.json"), "{\"a\":1}\n")
+				writeTestFile(t, filepath.Join(wt, "package-lock.json"), "{\"lock\":1}\n")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "package.json", "{\"a\":1}\n")
+				o.wantPushed(t, "package-lock.json", "{\"lock\":1}\n")
+			},
+		},
+		{
+			name:    "a tracked document moved into .agent",
+			tracked: map[string]string{"docs/plan.md": "the plan\n", ".agent/index.md": "index\n"},
+			retries: []func(*testing.T, string){func(t *testing.T, wt string) {
+				runGit(t, wt, "mv", "docs/plan.md", ".agent/plan.md")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, ".agent/plan.md", "the plan\n")
+				if slices.Contains(o.pushedFiles(t), "docs/plan.md") {
+					t.Error("the pushed branch still holds docs/plan.md")
+				}
+			},
+		},
+		{
+			name:    "the retry commits its own fix",
+			retries: []func(*testing.T, string){commitOwnFix},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, "fix: own commit", first)
+				o.wantPushed(t, "own.txt", "own fix\n")
+			},
+		},
+		{
+			name: "only a file below .claude",
+			retries: []func(*testing.T, string){func(t *testing.T, wt string) {
+				writeTestFile(t, filepath.Join(wt, ".claude", "notes.md"), "notes\n")
+			}},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, first)
+			},
+		},
+		{
+			name:    "two retries, only the first one commits",
+			retries: []func(*testing.T, string){commitOwnFix, editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantSubjects(t, "fix(GH-7245): quality gate retry 2", "fix: own commit", first)
+				o.wantPushed(t, "own.txt", "own fix\n")
+				o.wantPushed(t, "README.md", "retry\n")
+				if head := strings.TrimSpace(gitOutput(t, o.remote, "rev-parse", o.branch)); o.result.CommitSHA != head {
+					t.Errorf("CommitSHA = %q, want the head of the branch %q", o.result.CommitSHA, head)
+				}
+			},
+		},
+		{
+			// A push that succeeds reads HEAD again; with a refused one the SHA
+			// of the retry loop is the SHA of the result.
+			name:       "two retries, only the first one commits, and the remote refuses the push",
+			refusePush: true,
+			retries:    []func(*testing.T, string){commitOwnFix, editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				if o.result.Success {
+					t.Fatal("the task succeeded with a refused push")
+				}
+				if head := o.heads[len(o.heads)-1]; o.result.CommitSHA != head {
+					t.Errorf("CommitSHA = %q, want the head of the branch %q", o.result.CommitSHA, head)
+				}
+			},
+		},
+		{
+			name:    "a pre-commit hook refuses the commit",
+			hooks:   map[string]string{"pre-commit": "echo refused by the hook\nexit 1\n"},
+			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantCommitFailure(t, "README.md", "refused by the hook")
+			},
+		},
+		{
+			name:    "a pre-commit hook hangs",
+			hooks:   hangingHook(""),
+			limit:   3 * time.Second,
+			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				// Less than the limit and the wait delay: SIGTERM ends the group.
+				wantHookEnded(t, o, 3*time.Second+procgroup.DefaultWaitDelay-500*time.Millisecond)
+			},
+		},
+		{
+			name:    "a pre-commit hook hangs and ignores SIGTERM",
+			hooks:   hangingHook("trap '' TERM\n"),
+			limit:   3 * time.Second,
+			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				wantHookEnded(t, o, 3*time.Second+2*procgroup.DefaultWaitDelay)
+			},
+		},
+		{
+			name:    "a post-commit hook leaves a child that holds the output",
+			hooks:   map[string]string{"post-commit": "sleep 300 &\necho $! > '" + pidFile + "'\n"},
+			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				_ = exec.Command("kill", "-9", strconv.Itoa(childPID(t))).Run()
+				o.wantSubjects(t, retry, first)
+				o.wantPushed(t, "README.md", "retry\n")
+			},
+		},
+		{
+			name:     "a task with no branch",
+			noBranch: true,
+			retries:  []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				if len(o.heads) != 2 {
+					t.Fatalf("%d gate runs, want 2", len(o.heads))
+				}
+				// The short SHA of the output of the first session. HEAD is the
+				// base here: without a worktree the retry starts with a reset.
+				if got := o.result.CommitSHA; got != o.heads[0][:7] {
+					t.Errorf("CommitSHA = %q, want %q as before", got, o.heads[0][:7])
+				}
+			},
+		},
+		{
+			name:    "the commit exists before the second gate run",
+			retries: []func(*testing.T, string){editReadme},
+			check: func(t *testing.T, o *retryEditsRun) {
+				if len(o.heads) != 2 {
+					t.Fatalf("%d gate runs, want 2", len(o.heads))
+				}
+				if o.heads[1] == o.heads[0] {
+					t.Error("HEAD at the second gate run is the commit that failed")
+				}
+				// Pilot itself leaves .claude in the worktree.
+				if strings.Contains(o.dirty[1], "README.md") {
+					t.Errorf("the edit is not committed at the second gate run: %q", o.dirty[1])
+				}
+				if head := strings.TrimSpace(gitOutput(t, o.remote, "rev-parse", o.branch)); o.heads[1] != head {
+					t.Errorf("HEAD at the second gate run = %q, want the pushed head %q", o.heads[1], head)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_ = os.Remove(pidFile)
+			local, remote := setupTestRepoWithRemote(t)
+			if len(tt.tracked) > 0 {
+				for file, content := range tt.tracked {
+					writeTestFile(t, filepath.Join(local, file), content)
+				}
+				runGit(t, local, "add", "-A")
+				runGit(t, local, "commit", "-m", "tracked files")
+				runGit(t, local, "push", "origin", "main")
+			}
+			for file, content := range tt.dirtyClone {
+				writeTestFile(t, filepath.Join(local, file), content)
+			}
+			writeHook := func(gitDir, name, body string) {
+				hook := filepath.Join(gitDir, "hooks", name)
+				writeTestFile(t, hook, "#!/bin/sh\n"+body)
+				if err := os.Chmod(hook, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, body := range tt.hooks {
+				writeHook(filepath.Join(local, ".git"), name, body)
+			}
+			if tt.refusePush {
+				writeHook(remote, "pre-receive", "exit 1\n")
+			}
+
+			o := &retryEditsRun{alerts: &recordingAlertProcessor{}, local: local, remote: remote, branch: "pilot/GH-7245"}
+			var wt string
+			var retryEnd time.Time
+			backend := &ctxRespectingBackend{run: func(_ context.Context, call int, opts ExecuteOptions) (*BackendResult, error) {
+				wt = opts.ProjectPath
+				if call > 1 {
+					tt.retries[call-2](t, wt)
+					retryEnd = time.Now()
+					return &BackendResult{Success: true, Output: "fixed"}, nil
+				}
+				writeTestFile(t, filepath.Join(wt, "feature.txt"), "feature\n")
+				runGit(t, wt, "add", "feature.txt")
+				runGit(t, wt, "-c", "core.hooksPath=/dev/null", "commit", "-m", first)
+				opts.EventHandler(BackendEvent{
+					Type:       EventTypeToolResult,
+					ToolResult: fmt.Sprintf("[%s %s] %s", o.branch, strings.TrimSpace(headSHA(t, wt))[:7], first),
+				})
+				return &BackendResult{Success: true, Output: "done"}, nil
+			}}
+			checker := &gh5718Checker{fn: func(call int) (*QualityOutcome, error) {
+				o.heads = append(o.heads, strings.TrimSpace(headSHA(t, wt)))
+				o.dirty = append(o.dirty, strings.TrimSpace(gitOutput(t, wt, "status", "--porcelain")))
+				if call <= len(tt.retries) {
+					return &QualityOutcome{ShouldRetry: true, RetryFeedback: "synthetic gate failure", Attempt: 1}, nil
+				}
+				return &QualityOutcome{Passed: true}, nil
+			}}
+
+			runner := newGH4964Runner(backend)
+			runner.config.UseWorktree = boolPtr(true)
+			runner.SetAlertProcessor(o.alerts)
+			runner.retryCommitTimeout = tt.limit
+			runner.SetQualityCheckerFactory(func(string, string, string) QualityChecker { return checker })
+			task := newGH4964Task("GH-7245", o.branch, local)
+			if tt.noBranch {
+				task.Branch = ""
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+			defer cancel()
+			result, err := runner.Execute(ctx, task)
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if got, want := backend.callCount(), 1+len(tt.retries); got != want {
+				t.Fatalf("%d backend calls, want %d (error of the task: %q)", got, want, result.Error)
+			}
+			if !tt.noBranch && !strings.Contains(wt, "pilot-worktree-") {
+				t.Fatalf("the retry ran in %q, want a worktree", wt)
+			}
+			o.result, o.afterRetry = result, time.Since(retryEnd)
+			tt.check(t, o)
+		})
 	}
 }
 

@@ -1380,6 +1380,16 @@ func TestBuildRetryPrompt_StripsInvisibleFromFeedback(t *testing.T) {
 	}
 }
 
+// TestBuildRetryPrompt_TellsTheAgentToCommit: GH-7245, the prompt of a
+// quality-gate retry asks for a commit of the fix.
+func TestBuildRetryPrompt_TellsTheAgentToCommit(t *testing.T) {
+	t.Parallel()
+	prompt := NewRunner().buildRetryPrompt(&Task{ID: "GH-7245", Description: "Something to retry"}, "gate failed", 1)
+	if want := "Commit the fix before you end.\nWork autonomously."; !strings.Contains(prompt, want) {
+		t.Errorf("the retry prompt does not hold %q:\n%s", want, prompt)
+	}
+}
+
 // GH-5625: freeform mutation pins are annotated in the prompt so the executor
 // runs them; deterministic pins (run by the gate) and other items are not.
 func TestBuildPromptAnnotatesFreeformMutationPins(t *testing.T) {

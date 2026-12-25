@@ -299,12 +299,18 @@ func (g *GitOperations) unstageNewExcludedPaths(ctx context.Context) error {
 	if len(unstage) == 0 {
 		return nil
 	}
-	resetCmd := g.gitCmd(ctx, "--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul")
-	resetCmd.Stdin = strings.NewReader(strings.Join(unstage, "\x00") + "\x00")
-	if output, err := resetCmd.CombinedOutput(); err != nil {
+	if output, err := g.resetPathsCmd(ctx, unstage).CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to take the new excluded paths out of the index: %w: %s", err, output)
 	}
 	return nil
+}
+
+// resetPathsCmd builds the command that sets the index entries of paths back
+// to HEAD; the files on the disk stay as they are.
+func (g *GitOperations) resetPathsCmd(ctx context.Context, paths []string) *exec.Cmd {
+	cmd := g.gitCmd(ctx, "--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	return cmd
 }
 
 // unstageHookSettings takes the settings file (hookSettingsRelPath) out of the

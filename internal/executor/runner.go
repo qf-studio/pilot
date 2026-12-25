@@ -1450,6 +1450,9 @@ type Runner struct {
 
 	// chatClones holds the clone updates before chat turns (TASK-697).
 	chatClones chatCloneUpdates
+	// retryCommitTimeout is the limit of the git commands that commit the edits
+	// of a quality-gate retry (GH-7245); finalizeGitTimeout when zero.
+	retryCommitTimeout time.Duration
 }
 
 // SetRepoAllowlist injects the allowlist used by the sub-issue creation
@@ -6713,6 +6716,43 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 				var finalOutcome *QualityOutcome
 				var totalQualityRetries int
 
+				// failQualityRetry runs the failure steps of a retry that ends
+				// the task before the next gate run: progress, alert, webhook and
+				// recorder, with the text of result.Error.
+				failQualityRetry := func(errorCategory string) {
+					r.reportProgress(task.ID, "Quality Retry Failed", 100, result.Error)
+
+					r.emitAlertEvent(AlertEvent{
+						Type:      AlertEventTypeTaskFailed,
+						TaskID:    task.ID,
+						TaskTitle: task.Title,
+						Project:   task.ProjectPath,
+						Error:     result.Error,
+						Metadata: map[string]string{
+							"error_category": errorCategory,
+							"phase":          "quality_retry",
+						},
+						Timestamp: time.Now(),
+					})
+
+					r.dispatchWebhook(ctx, webhooks.EventTaskFailed, webhooks.TaskFailedData{
+						TaskID:   task.ID,
+						Title:    task.Title,
+						Project:  task.ProjectPath,
+						Duration: time.Since(start),
+						Error:    result.Error,
+						Phase:    "Quality Retry",
+					})
+
+					if recorder != nil {
+						recorder.SetModel(result.ModelName)
+						recorder.SetNavigator(state.hasNavigator)
+						if finErr := recorder.Finish("failed"); finErr != nil {
+							log.Warn("Failed to finish recording", slog.Any("error", finErr))
+						}
+					}
+				}
+
 				for retryAttempt := 0; retryAttempt <= maxAutoRetries; retryAttempt++ {
 					r.reportProgress(task.ID, "Quality Gates", 91, "Running quality checks...")
 					r.saveLogEntry(task.LogExecutionID(), "info", "Running tests...")
@@ -6915,37 +6955,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 									slog.Int("retry_attempt", retryAttempt+1),
 									slog.Any("error", resetErr),
 								)
-								r.reportProgress(task.ID, "Quality Retry Failed", 100, result.Error)
-
-								r.emitAlertEvent(AlertEvent{
-									Type:      AlertEventTypeTaskFailed,
-									TaskID:    task.ID,
-									TaskTitle: task.Title,
-									Project:   task.ProjectPath,
-									Error:     result.Error,
-									Metadata: map[string]string{
-										"error_category": "reset_failed",
-										"phase":          "quality_retry",
-									},
-									Timestamp: time.Now(),
-								})
-
-								r.dispatchWebhook(ctx, webhooks.EventTaskFailed, webhooks.TaskFailedData{
-									TaskID:   task.ID,
-									Title:    task.Title,
-									Project:  task.ProjectPath,
-									Duration: time.Since(start),
-									Error:    result.Error,
-									Phase:    "Quality Retry",
-								})
-
-								if recorder != nil {
-									recorder.SetModel(result.ModelName)
-									recorder.SetNavigator(state.hasNavigator)
-									if finErr := recorder.Finish("failed"); finErr != nil {
-										log.Warn("Failed to finish recording", slog.Any("error", finErr))
-									}
-								}
+								failQualityRetry("reset_failed")
 								return result, nil
 							}
 							log.Info("Reset clone to pre-attempt state before quality-gate retry",
@@ -7087,6 +7097,21 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						// Extract new commit SHA if any
 						if len(state.commitSHAs) > 0 {
 							result.CommitSHA = state.commitSHAs[len(state.commitSHAs)-1]
+						}
+
+						// GH-7245: the gates test the working tree and the push sends
+						// the branch, so the edits of the retry are committed before
+						// the gates run again.
+						if commitErr := r.commitRetryEdits(ctx, task, git, result, retryAttempt+1, log); commitErr != nil {
+							result.Success = false
+							result.Error = commitErr.Error()
+							log.Error("Aborting quality-gate retry: the edits of the retry could not be committed",
+								slog.String("task_id", task.ID),
+								slog.Int("retry_attempt", retryAttempt+1),
+								slog.Any("error", commitErr),
+							)
+							failQualityRetry("commit_failed")
+							return result, nil
 						}
 
 						// Continue to next iteration to re-check quality gates
