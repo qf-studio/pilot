@@ -297,7 +297,7 @@ on_failure:
   max_retries: 2      # Maximum pipeline-level retries
 ```
 
-Pipeline-level retries provide Claude with the full error output and `failure_hint`, allowing it to fix the underlying code issues. When a task has its own pull request, Pilot commits the edits of the retry before the gates run again, so the code that passes the gates is the code in the pull request. If that commit fails, for example because a pre-commit hook refuses it, the task fails.
+Pipeline-level retries provide Claude with the full error output and `failure_hint`, allowing it to fix the underlying code issues. When a task has its own pull request, Pilot commits the edits of the retry before the gates run again, so the code that passes the gates is the code in the pull request. If a pre-commit hook refuses that commit and changes files, as a formatter does, Pilot stages again and tries one more time. If the commit still fails, the next retry gets the output of git. With no retry left the task fails; Pilot keeps the edits in the local clone and, when that works, the error names their recovery ref (`refs/pilot-recovery/<task>`).
 
 ### Retry Flow
 

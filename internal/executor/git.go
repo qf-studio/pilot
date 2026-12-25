@@ -106,6 +106,11 @@ type GitOperations struct {
 	// then take the file out of the index after the stage
 	// (unstageHookSettings, GH-6676). nil: nothing to leave out.
 	hookSettingsLeftChanged func() bool
+
+	// untrackedAgentState are the files below .agent and .claude that were
+	// untracked before the first session (recordUntrackedAgentState). nil: not
+	// known.
+	untrackedAgentState map[string]bool
 }
 
 // NewGitOperations creates new git operations for a project
@@ -2352,7 +2357,7 @@ func (g *GitOperations) GetCurrentCommitSHA(ctx context.Context) (string, error)
 // decide what isn't really a project change.
 func (g *GitOperations) ResetHardToCommit(ctx context.Context, sha string) error {
 	resetCmd := g.gitCmd(ctx, "reset", "--hard", sha)
-	if output, err := resetCmd.CombinedOutput(); err != nil {
+	if output, err := runGitInGroup(resetCmd, resetCmd.CombinedOutput); err != nil {
 		return fmt.Errorf("failed to reset to %s: %w: %s", sha, err, output)
 	}
 
@@ -2364,7 +2369,7 @@ func (g *GitOperations) ResetHardToCommit(ctx context.Context, sha string) error
 		cleanArgs = append(cleanArgs, "-e", glob)
 	}
 	cleanCmd := g.gitCmd(ctx, cleanArgs...)
-	if output, err := cleanCmd.CombinedOutput(); err != nil {
+	if output, err := runGitInGroup(cleanCmd, cleanCmd.CombinedOutput); err != nil {
 		return fmt.Errorf("failed to clean untracked files after reset to %s: %w: %s", sha, err, output)
 	}
 	return nil
@@ -2553,8 +2558,9 @@ func (g *GitOperations) CreateRecoveryRef(ctx context.Context, taskID, fromRef s
 		return g.createHandOverRecoveryRef(ctx, taskID, fromRef)
 	}
 	refName := recoveryRefName(taskID)
-	cmd := g.gitCmd(ctx, "update-ref", refName, fromRef)
-	output, err := cmd.CombinedOutput()
+	// Hooks off (gitHardened): a reference-transaction hook must not refuse it.
+	cmd := g.gitHardened(ctx, "update-ref", refName, fromRef)
+	output, err := runGitInGroup(cmd, cmd.CombinedOutput)
 	if err != nil {
 		return "", fmt.Errorf("failed to create recovery ref %s: %w: %s", refName, err, output)
 	}
