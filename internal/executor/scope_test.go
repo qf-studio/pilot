@@ -104,6 +104,27 @@ func TestExtractDirectoriesFromText(t *testing.T) {
 			text: "fix(executor): update epic.go\nEdit internal/executor/epic.go",
 			want: map[string]bool{"internal/executor": true},
 		},
+		{
+			// GH-7244: the tail test.tsx must not become its own scope key.
+			name: "file path with two dots gives its directory only",
+			text: "Edit web/src/chart/Axis.test.tsx",
+			want: map[string]bool{"web/src/chart": true},
+		},
+		{
+			name: "bare name with two dots beside the full path of the same file",
+			text: "fix(chart): update Axis.test.tsx\nEdit web/src/chart/Axis.test.tsx",
+			want: map[string]bool{"web/src/chart": true},
+		},
+		{
+			name: "bare vite.config.ts gives its full name",
+			text: "Set the port in vite.config.ts",
+			want: map[string]bool{"vite.config.ts": true},
+		},
+		{
+			name: "vitest.config.ts folds into RootScopeKey only",
+			text: "Set the environment in vitest.config.ts",
+			want: map[string]bool{RootScopeKey: true},
+		},
 	}
 
 	for _, tt := range tests {

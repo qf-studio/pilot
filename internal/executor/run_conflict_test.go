@@ -260,6 +260,35 @@ func TestConflictsWithRunning(t *testing.T) {
 			reason:    runConflictDependency,
 		},
 		{
+			// GH-7244: the two tickets of the report #7241.
+			name: "each ticket names a file and its test file, different directories",
+			candidate: with(branchedRunRow("GH-1", "web/src/chart"), func(e *memory.Execution) {
+				e.TaskDescription = "Edit web/src/chart/Axis.tsx and web/src/chart/Axis.test.tsx."
+			}),
+			running: []*memory.Execution{with(branchedRunRow("GH-2", "server/src/mail"), func(e *memory.Execution) {
+				e.TaskDescription = "Edit server/src/mail/send.ts and server/src/mail/send.test.ts."
+			})},
+			want: false,
+		},
+		{
+			name: "tickets name different test files of one directory",
+			candidate: with(branchedRunRow("GH-1", "web/src/chart"), func(e *memory.Execution) {
+				e.TaskTitle, e.TaskDescription = "test: the axis", "Edit web/src/chart/Axis.test.tsx."
+			}),
+			running: []*memory.Execution{with(branchedRunRow("GH-2", "web/src/chart"), func(e *memory.Execution) {
+				e.TaskTitle, e.TaskDescription = "test: the legend", "Edit web/src/chart/Legend.test.tsx."
+			})},
+			want:   true,
+			reason: runConflictScopeOverlap,
+		},
+		{
+			name:      "both name a bare vite.config.ts",
+			candidate: with(branchedRunRow("GH-1", "internal/alpha"), func(e *memory.Execution) { e.TaskDescription += " Set the port in vite.config.ts." }),
+			running:   []*memory.Execution{with(branchedRunRow("GH-2", "internal/beta"), func(e *memory.Execution) { e.TaskDescription += " Add a plugin to vite.config.ts." })},
+			want:      true,
+			reason:    runConflictScopeOverlap,
+		},
+		{
 			name:      "second running row conflicts",
 			candidate: branchedRunRow("GH-1", "internal/alpha"),
 			running:   []*memory.Execution{branchedRunRow("GH-2", "internal/beta"), branchedRunRow("GH-3", "internal/alpha")},
@@ -334,6 +363,31 @@ func TestTicketScope(t *testing.T) {
 			name: "file path and bare tail are one scope",
 			text: "Edit internal/executor/scope.go.",
 			want: map[string]bool{"internal/executor": true},
+		},
+		{
+			name: "test file with two dots",
+			text: "Edit web/src/chart/Axis.test.tsx.",
+			want: map[string]bool{"web/src/chart": true},
+		},
+		{
+			name: "spec file with two dots",
+			text: "Edit server/src/mail/send.spec.ts.",
+			want: map[string]bool{"server/src/mail": true},
+		},
+		{
+			name: "CSS module with two dots",
+			text: "Edit web/src/chart/Axis.module.css.",
+			want: map[string]bool{"web/src/chart": true},
+		},
+		{
+			name: "bare top-level file with two dots",
+			text: "Set the port in vite.config.ts.",
+			want: map[string]bool{RootScopeKey: true},
+		},
+		{
+			name: "file path at the end of a sentence",
+			text: "Edit internal/a/x.go. Then internal/b/y.go",
+			want: map[string]bool{"internal/a": true, "internal/b": true},
 		},
 		{
 			name: "text with no path",
