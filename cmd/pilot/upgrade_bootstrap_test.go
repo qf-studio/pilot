@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -315,4 +317,40 @@ func (slowInnerUpgradeChecker) GetRunningTaskIDs() []string { return nil }
 func (s slowInnerUpgradeChecker) WaitForTasks(context.Context, time.Duration) error {
 	time.Sleep(s.wait)
 	return nil
+}
+
+// mutation pin: the comment of cloneMergeAwareTaskChecker gives the limit of the merge as the longest hold of the upgrade -> this test fails
+func TestCloneMergeCheckerCommentNamesThePoll(t *testing.T) {
+	src, err := os.ReadFile("upgrade.go")
+	if err != nil {
+		t.Fatalf("read upgrade.go: %v", err)
+	}
+	before, _, ok := strings.Cut(string(src), "\ntype cloneMergeAwareTaskChecker struct")
+	if !ok {
+		t.Fatal("upgrade.go has no type cloneMergeAwareTaskChecker")
+	}
+	comment := before[strings.LastIndex(before, "\n\n")+1:]
+	comment = strings.Join(strings.Fields(strings.ReplaceAll(comment, "//", " ")), " ")
+	if stale := "holds an upgrade for 30 minutes and its wait delay at most"; strings.Contains(comment, stale) {
+		t.Errorf("the comment still says %q", stale)
+	}
+	if want := "up to one upgrade.DefaultCheckInterval (5 minutes) more"; !strings.Contains(comment, want) {
+		t.Errorf("the comment does not say %q:\n%s", want, comment)
+	}
+	if upgrade.DefaultCheckInterval != 5*time.Minute {
+		t.Errorf("DefaultCheckInterval = %v, the comment says 5 minutes", upgrade.DefaultCheckInterval)
+	}
+}
+
+// mutation pin: the row "Hot upgrade" of FEATURE-MATRIX.md defines blocked_by as task ids only and names no wait for a merge -> this test fails
+func TestFeatureMatrixHotUpgradeRowNamesCloneMerge(t *testing.T) {
+	row := featureMatrixRow(t, "Hot upgrade")
+	if stale := "`blocked_by` (task ids, never null)"; strings.Contains(row, stale) {
+		t.Errorf("the row still says %q", stale)
+	}
+	for _, want := range []string{"`" + cloneMergeTaskID + "`, which is no task id", "it also waits for a merge in a project clone"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the row does not say %q", want)
+		}
+	}
 }

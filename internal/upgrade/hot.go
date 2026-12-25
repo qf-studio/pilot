@@ -81,6 +81,9 @@ type HotUpgradeConfig struct {
 	// hours, so a check made before PerformHotUpgrade can be stale by then. An
 	// error stops the attempt: the state goes back to idle, nothing is
 	// installed and PerformHotUpgrade returns that error. nil means no check.
+	// It is called a second time when the upgrade had to wait again after the
+	// install (GH-7228): an error then stops the restart, and the new binary
+	// stays on disk.
 	BeforeInstall func() error
 
 	// FlushSession is called before restart to persist any in-memory state
@@ -163,7 +166,8 @@ func NewHotUpgrader(currentVersion string, taskChecker TaskChecker) (*HotUpgrade
 // 1. Waits for running tasks to complete
 // 2. Flushes session state
 // 3. Downloads and installs the new binary
-// 4. Restarts the process via syscall.Exec
+// 4. Waits for what started to run during the install
+// 5. Restarts the process via syscall.Exec
 //
 // This function only returns if an error occurs. On success, the process
 // is replaced with the new binary and this function never returns.
@@ -230,7 +234,7 @@ func (h *HotUpgrader) PerformHotUpgrade(ctx context.Context, release *Release, c
 		return fmt.Errorf("upgrade failed: %w", err)
 	}
 
-	// Step 4: Restart if supported, otherwise notify user
+	// A platform with no exec does not restart: notify the user
 	if !canHotRestart() {
 		emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseAwaitingRestart})
 		progress(100, "Upgrade installed! Please restart Pilot manually.")
@@ -242,6 +246,12 @@ func (h *HotUpgrader) PerformHotUpgrade(ctx context.Context, release *Release, c
 	}
 
 	progress(95, "Preparing to restart...")
+
+	// Step 4: Wait again if something started after the first drain (GH-7228)
+	if err := h.drainBeforeRestart(ctx, cfg, progress); err != nil {
+		emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseIdle})
+		return err
+	}
 
 	binaryPath := h.graceful.GetUpgrader().BinaryPath()
 	args := os.Args
@@ -398,6 +408,34 @@ func (h *HotUpgrader) drainRunningTasks(ctx context.Context, cfg *HotUpgradeConf
 		case <-clk.After(poll):
 		}
 	}
+}
+
+// drainBeforeRestart reads the running set again after the install and waits
+// for it as the first drain does (GH-7228). The pause of admission stops only
+// the dispatcher: a chat turn can start a merge in a project clone during the
+// download, and the exec restart would cut it. An empty set returns at once
+// with no hook called. After a wait BeforeInstall runs again, because an
+// operator pause set in that time must hold the restart too.
+//
+// Decision: a read just before the restart, not a lock on new work. What starts
+// between this read and the exec is still cut; the gap is the smoke test of the
+// new binary (5 seconds at most), no longer the whole download.
+func (h *HotUpgrader) drainBeforeRestart(ctx context.Context, cfg *HotUpgradeConfig, progress func(int, string)) error {
+	if !cfg.WaitForTasks || h.taskChecker == nil || len(h.taskChecker.GetRunningTaskIDs()) == 0 {
+		return nil
+	}
+	// The install is done: the progress stays at 95%, only the text changes.
+	hold := func(_ int, msg string) { progress(95, msg) }
+	if err := h.drainRunningTasks(ctx, cfg, hold); err != nil {
+		return err
+	}
+	if cfg.BeforeInstall != nil {
+		if err := cfg.BeforeInstall(); err != nil {
+			return err
+		}
+	}
+	emitHotUpgradeState(cfg, HotUpgradeState{Phase: HotUpgradePhaseInstalling})
+	return nil
 }
 
 // watchBlockedSet re-reads the running set during the first drain window and

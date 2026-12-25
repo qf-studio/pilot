@@ -869,3 +869,164 @@ func TestPerformHotUpgrade_BeforeInstall(t *testing.T) {
 		})
 	}
 }
+
+// ---------------------------------------------------------------------------
+// GH-7228: what starts after the drain is not cut by the restart
+// ---------------------------------------------------------------------------
+
+// lateMergeRun is what one PerformHotUpgrade with a late merge showed.
+type lateMergeRun struct {
+	err          error
+	restarted    bool          // the restart step was reached
+	restartAt    time.Duration // when, on the fake clock
+	runningThen  []string      // the running set at the restart
+	pausedThen   bool          // admission at the restart
+	hookCalls    int           // calls of BeforeInstall
+	states       []HotUpgradeState
+	minLatePct   int // lowest progress after the merge had to be waited for
+	installedBin string
+}
+
+// runLateMerge installs a release from a test server with no running task at
+// the first drain. A merge of the given length starts at startAt: "flush" is
+// right after the drain, "download" is during the download. The smoke test of
+// the restart records the running set and fails, so nothing is executed.
+func runLateMerge(t *testing.T, startAt string, length time.Duration, hook func(call int) error) lateMergeRun {
+	t.Helper()
+	s := newDrainScript(time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC), map[string]time.Duration{})
+	h, dir := newTestHotUpgrader(t, s)
+	h.clock = s.clk
+
+	newBinary := []byte("hot-upgraded-binary")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(newBinary)
+	}))
+	defer server.Close()
+	h.graceful.upgrader.httpClient = server.Client()
+	release := &Release{TagName: "v2.0.0", Assets: []Asset{{
+		Name:               fmt.Sprintf("pilot-%s-%s", runtime.GOOS, runtime.GOARCH),
+		BrowserDownloadURL: server.URL + "/pilot",
+		Size:               int64(len(newBinary)),
+	}}}
+
+	startMerge := func() {
+		if len(s.ends) == 0 {
+			s.ends["clone-merge"] = s.since() + length
+		}
+	}
+	got := lateMergeRun{minLatePct: 100}
+	origSmoke := runSmokeTest
+	runSmokeTest = func(string) error {
+		got.restarted, got.restartAt = true, s.since()
+		got.runningThen, got.pausedThen = s.running(), s.paused
+		return errors.New("no exec in a test")
+	}
+	defer func() { runSmokeTest = origSmoke }()
+
+	installed := false
+	got.err = h.PerformHotUpgrade(context.Background(), release, &HotUpgradeConfig{
+		WaitForTasks:    true,
+		TaskTimeout:     30 * time.Minute,
+		PollInterval:    5 * time.Minute,
+		PauseAdmission:  s.pause,
+		ResumeAdmission: s.resume,
+		BeforeInstall: func() error {
+			got.hookCalls++
+			if hook == nil {
+				return nil
+			}
+			return hook(got.hookCalls)
+		},
+		FlushSession: func() error {
+			if startAt == "flush" {
+				startMerge()
+			}
+			return nil
+		},
+		OnStateChange: func(st HotUpgradeState) { got.states = append(got.states, st) },
+		OnProgress: func(pct int, msg string) {
+			if startAt == "download" && msg == "Verifying checksum..." {
+				startMerge()
+			}
+			if msg == "Preparing to restart..." {
+				installed = true
+			}
+			if installed {
+				got.minLatePct = min(got.minLatePct, pct)
+			}
+		},
+	})
+	if len(s.ends) != 1 {
+		t.Fatalf("the merge did not start at %q", startAt)
+	}
+	bin, err := os.ReadFile(filepath.Join(dir, "pilot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.installedBin = string(bin)
+	return got
+}
+
+// checkLateMergeWaited checks that the restart came only after the merge.
+func checkLateMergeWaited(t *testing.T, got lateMergeRun, length time.Duration) {
+	t.Helper()
+	if !got.restarted || got.err == nil || !strings.Contains(got.err.Error(), "restart failed") {
+		t.Fatalf("restarted = %v, error = %v; want the restart step to be reached", got.restarted, got.err)
+	}
+	if len(got.runningThen) != 0 || got.restartAt < length {
+		t.Errorf("restart at T+%v with %v running, want after the merge ended at T+%v", got.restartAt, got.runningThen, length)
+	}
+	if !got.pausedThen {
+		t.Error("admission is open at the restart, want it paused")
+	}
+	if got.hookCalls != 2 {
+		t.Errorf("BeforeInstall calls = %d, want 2: before the install and after the second wait", got.hookCalls)
+	}
+	if got.minLatePct < 95 {
+		t.Errorf("progress went back to %d%% after the install, want 95%% or more", got.minLatePct)
+	}
+	blocked := false
+	for _, st := range got.states {
+		blocked = blocked || sameIDs(st.BlockedBy, []string{"clone-merge"})
+	}
+	if !blocked {
+		t.Errorf("states = %+v, want one that names clone-merge", got.states)
+	}
+}
+
+// mutation pin: a merge that starts right after the drain has returned is cut by the restart -> this test fails
+func TestPerformHotUpgrade_MergeAfterDrainIsNotCut(t *testing.T) {
+	for _, length := range []time.Duration{20 * time.Minute, 45 * time.Minute} {
+		t.Run(length.String(), func(t *testing.T) {
+			checkLateMergeWaited(t, runLateMerge(t, "flush", length, nil), length)
+		})
+	}
+}
+
+// mutation pin: a merge that starts during the download is cut by the exec restart -> this test fails
+func TestPerformHotUpgrade_MergeDuringDownloadIsNotCut(t *testing.T) {
+	for _, length := range []time.Duration{20 * time.Minute, 45 * time.Minute} {
+		t.Run(length.String(), func(t *testing.T) {
+			checkLateMergeWaited(t, runLateMerge(t, "download", length, nil), length)
+		})
+	}
+}
+
+// mutation pin: no call of BeforeInstall after the second wait -> this test fails
+func TestPerformHotUpgrade_OperatorPauseDuringSecondWaitHoldsRestart(t *testing.T) {
+	got := runLateMerge(t, "download", 20*time.Minute, func(call int) error {
+		if call == 2 {
+			return ErrUpgradeHeld
+		}
+		return nil
+	})
+	if !errors.Is(got.err, ErrUpgradeHeld) || got.restarted {
+		t.Errorf("error = %v, restarted = %v; want ErrUpgradeHeld and no restart", got.err, got.restarted)
+	}
+	if got.installedBin != "hot-upgraded-binary" {
+		t.Errorf("binary = %q, want the new one: the hold comes after the install", got.installedBin)
+	}
+	if last := got.states[len(got.states)-1]; last.Phase != HotUpgradePhaseIdle {
+		t.Errorf("last state = %q, want idle", last.Phase)
+	}
+}
