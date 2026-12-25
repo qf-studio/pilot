@@ -1,6 +1,6 @@
 # TASK-702: The end of a run reports a final stop — a declined ticket shows its answer at once and not at the next pickup
 
-**Status**: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
+**Status**: 🚀 **12-25 21:04Z: dispatched with the founder's word as [pilot#7272](https://github.com/qf-studio/pilot/issues/7272) (`pilot` + `no-decompose`). After the release that holds it the console session repeats its test on the canary.** Before: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -17,7 +17,7 @@ Each stop that is final when the run ends is reported when the run ends.
 **What the code shows**:
 
 1. beginWithGenerationRetry in `internal/executor/dispatcher.go` judges the last run when the ticket is offered again. Four checks there are final at the end of the run: a refusal of the model, a deterministic failure, a decline with a reason, and the cap of two runs with no progress. All four have the same delay.
-2. The delay is most likely the pickup backoff of Pilot (repickBackoff in `cmd/pilot/handler_common.go`), which survives a restart of the ticket. The 5-minute grace of the studio-sdk poller does not fit: after a failed result the poller forgets the issue and offers it at the next poll. Not proved with the log of the canary; the repair does not depend on it.
+2. The delay fits the 5-minute grace of the studio-sdk poller, which counts from the start of the run or of the last pickup (timeline of the test ticket 82): the pickup that wrote the stop was at 14:44:34Z and the restart at 14:45:15Z was picked up at 14:50:06Z; the second run started at 14:50:06Z and was offered again at 14:56:05Z. The backoff of Pilot is too short for it (30 seconds, then doubled). The first run was offered again after 10 seconds, because the poller forgets an issue after a failed result; why it did not do so after the second run is not known (the log of the canary is not read). The repair does not depend on it.
 3. handleIssueGeneric waits for the end of the run (WaitForExecution). The studio-sdk writes no label after the handler returns.
 
 ---
@@ -39,13 +39,13 @@ Each stop that is final when the run ends is reported when the run ends.
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The end of a run reports a stop that is final. (needs nothing)
+- [ ] 1. The end of a run reports a stop that is final. (#7272)
 
 ### Phase 2: The proof
 - [ ] 2. After a release: the console session repeats its test on the canary. (operator, needs 1)
 
 ### Waits for you
-- [ ] The dispatch.
+- [x] The dispatch.
 
 ---
 
@@ -95,13 +95,13 @@ handleIssueGeneric in `cmd/pilot/handler_common.go` waits for the run with WaitF
 1. In `internal/executor/dispatcher.go` move the four checks with their escalations, in their present order, into one method that reports whether it stopped the task. beginWithGenerationRetry calls it at the place of the first of them. The checks before them (an operator cancel, a task that is escalated already) and after them stay where they are.
 2. A new method SettleFinishedRun(task, execID) of Dispatcher calls it at the end of a run. It does nothing when the latest claim of the task is not execID (a newer run owns the task), when priorClaimWasOperatorCancelled, priorClaimWasEscalatedForOperatorAttention or priorClaimWasEscalatedRefusal is true, when HasTerminalCompletion says that the task is done or gives an error (an older row of the task can be completed while this run goes on), or when the context of the dispatcher has ended: then the next pickup after the restart judges the row as today.
 3. handleIssueGeneric calls it one time after WaitForExecution returned a row and after classifyWaitedExecution has read it, so the result of the handler does not change. It does not call it after an error of the wait, for a dropped pickup, or with no dispatcher.
-4. The pickup check stays as the fallback, for example after a restart of the daemon in the middle. The present protections (alreadyStalled in escalateStalledTask, the two "escalated" checks) keep it from a second comment.
+4. The pickup check stays as the fallback, for example after a restart of the daemon in the middle. The present protections (alreadyStalled in escalateStalledTask, the two "escalated" checks) keep a later pickup from a second comment. They do not cover a pickup at the same moment: both can read the row as declined before one of them writes it. So the write of the new status in escalateStalledTask and in escalateRefusal becomes conditional in the store: it changes the row only when its status and its error text are still the ones that were read, and reports if it did. Only the caller that changed the row writes the event, the comment, the labels and the alert. When the write gives an error, the behaviour stays as today (log it and go on).
 5. No change of a text, a label, a cap, a backoff or a counter. SettleFinishedRun does not grow the backoff and does not claim a generation.
 
 ### What ends it
 - The early report: the calls to GitHub in surfaceStalledIssue and surfaceRefusalIssue have their limit of 30 seconds each, as today. The handler, and with it one slot of the poller, waits for them; before, the pickup waited for them in the same way. An error is logged, and the row is stopped as today.
 - A stop of the daemon: when it comes before the report, nothing is written, and the pickup after the start reports it. When it comes in the middle, the row can be stopped with no comment, as can happen at the pickup today.
-- No lock is added.
+- No lock is added; the conditional write is one SQL statement.
 
 ## Tests
 
@@ -113,6 +113,7 @@ In a test file of `internal/executor` beside the present tests of these stops, w
 - A newer claim of the task: nothing is written.
 - An older row of the task became completed during the run, and the run is declined: nothing is written.
 - The context of the dispatcher has ended: nothing is written, and a new dispatcher on the same store reports the stop at the pickup.
+- SettleFinishedRun and a pickup of the same declined task at the same time, many rounds with -race: one comment, one event and one alert in each round.
 - A person restarts the declined ticket after the early report (the label path of the present restart tests): the next pickup starts a run.
 
 In `cmd/pilot`, beside the present tests of handleIssueGeneric: a run that ends as declined gives the same handler result as today, and the row is stopped when the handler returns.
@@ -125,6 +126,7 @@ In `cmd/pilot`, beside the present tests of handleIssueGeneric: a run that ends 
 - [ ] Remove the call in handleIssueGeneric -> the test in cmd/pilot fails
 - [ ] Call it before classifyWaitedExecution reads the row -> the test of the handler result fails
 - [ ] Remove the check of HasTerminalCompletion -> the test with the completed older row fails
+- [ ] Write the status with no condition -> the test with both at the same time fails
 - [ ] Do not compare the latest claim with execID -> the test with a newer claim fails
 - [ ] Do not re-run make build, make test or make lint as evidence.
 
@@ -139,3 +141,7 @@ The stops that depend on the count of the pickup: the repick cap, the stall cap,
 ---
 
 **Last Updated**: 2026-12-25
+
+## Refs
+
+- R1 → https://github.com/qf-studio/pilot/issues/7272

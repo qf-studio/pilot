@@ -1,6 +1,6 @@
 # TASK-700: The desktop app sends the token of the daemon — and says that it has no access in place of default values
 
-**Status**: 🚀 **12-25 20:09Z: #7260 is merged ([PR 7264](https://github.com/qf-studio/pilot/pull/7264), 19:10Z) and reviewed; its tests and the type check pass on macOS, and each mutation makes a test fail. One follow-up is dispatched: [pilot#7266](https://github.com/qf-studio/pilot/issues/7266) (the texts name the right command and keys, and the host 0.0.0.0 becomes 127.0.0.1).** Before: 🚀 **12-25 18:33Z: dispatched with the founder's word as [pilot#7260](https://github.com/qf-studio/pilot/issues/7260) (`pilot` + `no-decompose`), after a test of the desktop app of v2.348.0.**
+**Status**: 🚀 **12-25 21:04Z: #7266 is merged ([PR 7269](https://github.com/qf-studio/pilot/pull/7269), 20:51Z) and reviewed, no fault in the change. The review found the same fault in older code: `pilot billing-mode` and `pilot status` can send the token to an HTTP proxy when the host is 0.0.0.0; dispatched with the founder's word as [pilot#7273](https://github.com/qf-studio/pilot/issues/7273).** Before: 🚀 **12-25 20:09Z: #7260 is merged ([PR 7264](https://github.com/qf-studio/pilot/pull/7264), 19:10Z) and reviewed; its tests and the type check pass on macOS, and each mutation makes a test fail. One follow-up is dispatched: [pilot#7266](https://github.com/qf-studio/pilot/issues/7266) (the texts name the right command and keys, and the host 0.0.0.0 becomes 127.0.0.1).** Before: 🚀 **12-25 18:33Z: dispatched with the founder's word as [pilot#7260](https://github.com/qf-studio/pilot/issues/7260) (`pilot` + `no-decompose`), after a test of the desktop app of v2.348.0.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -35,7 +35,9 @@ The app shows the true state of autopilot when the config holds the token. When 
 ### Phase 1: The repair
 - [x] 1. The desktop app sends the token of the config and says when it has no access. (#7260)
 
-- [ ] 3. The texts of the panel name the right command and keys. (#7266, needs 1)
+- [x] 3. The texts of the panel name the right command and keys. (#7266, needs 1)
+
+- [ ] 4. The commands billing-mode and status do not send the token to a proxy. (#7273)
 
 ### Phase 2: After the release
 - [ ] 2. A look at the app of the release with a stub that needs a token. (operator, needs 1, 3)
@@ -165,6 +167,40 @@ This issue is for this repository (qf-studio/pilot); the code is in the working 
 
 A new read of the config while the app runs. The output of pilot doctor for a config that cannot be read. Spaces around auth.token, which the daemon does not remove. A proxy for a host that is not local.
 
+### LEG D3 — repo: qf-studio/pilot — title: fix(cli): pilot billing-mode and pilot status call the gateway at 127.0.0.1 when its host is a bind-all address — the token does not go to an HTTP proxy
+
+probe: present qf-studio/pilot func[[:space:]]gatewayBaseURL\(
+probe: present qf-studio/pilot func[[:space:]]\(c[[:space:]]\*Config\)[[:space:]]GatewayURL\(
+probe: absent  qf-studio/pilot func[[:space:]]TestCallBillingMode_BindAllHost\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. The review of #7266 (PR 7269) found it; the fault is older than that change.
+
+gatewayBaseURL in `cmd/pilot/billing_mode.go` builds the address from gateway.host as it is. callBillingMode sends the read token or the write token to it, and pilot status sends the read token (fetchStatusBody in `cmd/pilot/commands.go`). With gateway.host 0.0.0.0 and HTTP_PROXY set, the Go client sends the request with the token to the proxy, because it leaves out only localhost and loopback addresses. An IPv6 host such as ::1 gives an address that is not valid. Config.GatewayURL in `internal/config/config.go` has the right mapping since #7266.
+
+## Scope
+
+1. The two requests use Config.GatewayURL: callBillingMode, and fetchStatusBody in pilot status.
+2. The line "Gateway:" of pilot status prints the address of the request too. The key "gateway" of its JSON output stays the address of the config: a script can read it.
+3. gatewayBaseURL goes when nothing uses it. Its test use in `cmd/pilot/mcp_test.go` takes Config.GatewayURL.
+4. The start banner, the first line of the dashboard log and the interactive menu only print the address of the daemon. They stay.
+
+## Tests
+
+In `cmd/pilot/billing_mode_test.go`, TestCallBillingMode_BindAllHost: a server from httptest on 127.0.0.1, a config with the host 0.0.0.0 and the port of that server, type api-token with a read and a write token from `internal/testutil/tokens.go`: the GET arrives with the read token and the POST with the write token at an address whose host is 127.0.0.1 (the Host header of the request). The same for the request of pilot status.
+
+## Acceptance
+
+- [ ] `go build ./cmd/pilot` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'BillingMode|Status|Mcp|MCP'` passes; paste the output into the PR body.
+- [ ] Build the address in callBillingMode from the host of the config -> the test with the host 0.0.0.0 fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A daemon on a different computer behind a proxy. The texts of the banner, the dashboard log and the interactive menu.
+
 ## Refs
 
 - Test of 12-25 with v2.348.0 (this document, Context).
@@ -177,3 +213,4 @@ A new read of the config while the app runs. The output of pilot doctor for a co
 
 - D1 → https://github.com/qf-studio/pilot/issues/7260
 - D2 → https://github.com/qf-studio/pilot/issues/7266
+- D3 → https://github.com/qf-studio/pilot/issues/7273
