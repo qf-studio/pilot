@@ -3076,6 +3076,68 @@ func TestHandleCIFailed_InfraFailure_AutoRetries(t *testing.T) {
 	}
 }
 
+// TestHandleCIFailed_InfraFailure_GitHubAPIOutageInStep replays the #7187
+// report (GH-7243): every test passed and a github-script step got a 503 from
+// the GitHub API. The jobs must run again, with the PR open and no fix issue.
+func TestHandleCIFailed_InfraFailure_GitHubAPIOutageInStep(t *testing.T) {
+	rerunCalled := false
+	issueCreated := false
+	prClosed := false
+
+	server := gh4533InfraTestServer(t, "outagesha1", &rerunCalled, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/repos/owner/repo/actions/jobs/100/logs":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(githubAPIOutageLog))
+			return true
+		case r.URL.Path == "/repos/owner/repo/issues" && r.Method == http.MethodPost:
+			issueCreated = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(mustJSON(t, github.Issue{Number: 900}))
+			return true
+		case r.URL.Path == "/repos/owner/repo/pulls/50" && r.Method == http.MethodPatch:
+			prClosed = true
+			w.WriteHeader(http.StatusOK)
+			return true
+		}
+		return false
+	})
+	defer server.Close()
+
+	ghClient := github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	stepClient := ghadapter.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL)
+	cfg := DefaultConfig()
+	cfg.Environment = EnvDev
+
+	c := NewController(cfg, ghClient, nil, "owner", "repo", WithStepLogClient(stepClient))
+
+	prState := &PRState{
+		PRNumber: 50,
+		HeadSHA:  "outagesha1",
+		Stage:    StageCIFailed,
+	}
+
+	if err := c.handleCIFailed(context.Background(), prState); err != nil {
+		t.Fatalf("handleCIFailed returned unexpected error: %v", err)
+	}
+
+	if !rerunCalled {
+		t.Error("expected RerunFailedJobs to be called for a GitHub API outage inside a step")
+	}
+	if issueCreated {
+		t.Error("no fix issue should be created for a GitHub API outage inside a step")
+	}
+	if prClosed {
+		t.Error("PR must not be closed for a GitHub API outage inside a step")
+	}
+	if prState.Stage != StageWaitingCI {
+		t.Errorf("Stage = %s, want %s", prState.Stage, StageWaitingCI)
+	}
+	if prState.InfraRerunCount != 1 {
+		t.Errorf("InfraRerunCount = %d, want 1", prState.InfraRerunCount)
+	}
+}
+
 // TestHandleCIFailed_InfraFailure_RetryBudgetExhausted covers the case where
 // an infra-classified failure has already exhausted its 2-retry budget on
 // this exact SHA: handleCIFailed must NOT retry again, must fall through to
