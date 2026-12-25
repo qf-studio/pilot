@@ -4691,9 +4691,11 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			// process is replaced and nothing after PerformHotUpgrade runs.
 
 			// Perform hot upgrade with a running-only TaskChecker
-			// (GH-4683): the drain waits solely for tasks the Monitor
-			// currently shows as RUNNING, never queued ones — see
-			// runningOnlyTaskChecker / liveWorkerTaskChecker.
+			// (GH-4683): of the tasks, the drain waits solely for those the
+			// Monitor currently shows as RUNNING, never queued ones — see
+			// runningOnlyTaskChecker / liveWorkerTaskChecker. It also waits
+			// for a bootstrap session of another process and for a merge in
+			// a project clone (newUpgradeTaskChecker).
 			hotUpgrader, err := upgrade.NewHotUpgrader(version, upgradeTaskChecker)
 			if err != nil {
 				return &upgraderInitError{err: err}
@@ -4969,7 +4971,8 @@ func cleanStartupHooks(cfg *config.Config, projectPath string) {
 // GH-4683); headless mode has none, so poll the Dispatcher's live workers
 // directly. With a store, each choice is wrapped in bootstrapAwareTaskChecker
 // so the upgrade also waits for a bootstrap session of another process
-// (GH-7121).
+// (GH-7121). With and with no store, cloneMergeAwareTaskChecker is around it,
+// so the upgrade also waits for a merge in a project clone (GH-7222).
 func newUpgradeTaskChecker(monitor *executor.Monitor, dispatcher *executor.Dispatcher, store *memory.Store) upgrade.TaskChecker {
 	var checker upgrade.TaskChecker
 	switch {
@@ -4983,7 +4986,7 @@ func newUpgradeTaskChecker(monitor *executor.Monitor, dispatcher *executor.Dispa
 	if store != nil {
 		checker = newBootstrapAwareTaskChecker(checker, store)
 	}
-	return checker
+	return newCloneMergeAwareTaskChecker(checker)
 }
 
 // storeTaskChecker adapts memory.Store to the github.TaskChecker interface.

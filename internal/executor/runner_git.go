@@ -88,8 +88,8 @@ func (r *Runner) syncMainBranch(ctx context.Context, repoPath string) error {
 	return nil
 }
 
-// gitNoPromptEnv keeps a fetch from a login prompt on the terminal of the
-// daemon. withGitCredentials sets it only when it has a token.
+// gitNoPromptEnv keeps a fetch or a merge from a login prompt on the terminal
+// of the daemon. withGitCredentials sets it only when it has a token.
 const gitNoPromptEnv = "GIT_TERMINAL_PROMPT=0"
 
 // originOnGitHub reports whether the origin of the clone at dir is on a GitHub
@@ -120,10 +120,12 @@ type cloneMergeOptions struct {
 // way. A file that git ignores is overwritten, unless m.options holds
 // --no-overwrite-ignore.
 //
-// Decision: the end of ctx does not stop a merge. A killed merge leaves
-// index.lock and a half-written tree, and each later update of the clone
-// fails. The merge has its own limit, and at its end SIGTERM, on which git
-// removes its lock files.
+// Decision: the end of ctx does not stop a merge. A stopped merge leaves the
+// files that it already wrote, with HEAD at the old commit, and each later
+// update of the clone fails until a person cleans it. The merge has its own
+// limit, so that one that hangs does not hold the lock of the clone and the
+// self-upgrade (CloneMergesInFlight) with no end, and at its end SIGTERM, on
+// which git removes its lock files.
 func fastForwardClone(ctx context.Context, repoPath, ref string, m cloneMergeOptions) (string, error) {
 	mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.timeout)
 	defer cancel()
@@ -132,6 +134,10 @@ func fastForwardClone(ctx context.Context, repoPath, ref string, m cloneMergeOpt
 		cmd.Cancel = func() error { return terminateGit(cmd, m.waitDelay) }
 		cmd.WaitDelay = m.waitDelay
 	}
+	// The checkout of a merge can contact the remote (git-lfs, a partial clone).
+	appendGitEnv(cmd, gitNoPromptEnv)
+	cloneMergesInFlight.Add(1)
+	defer cloneMergesInFlight.Add(-1)
 	raw, err := cmd.CombinedOutput()
 	output := strings.TrimSpace(string(raw))
 	switch {
@@ -139,7 +145,7 @@ func fastForwardClone(ctx context.Context, repoPath, ref string, m cloneMergeOpt
 		// Git ended well and only a child of it still holds the output pipe.
 		err = nil
 	case err != nil && mergeCtx.Err() != nil:
-		err = fmt.Errorf("the merge reached its time limit of %s: %w", m.timeout, err)
+		err = fmt.Errorf("the merge reached its time limit of %s, the clone can hold half-written files and a person must clean it: %w", m.timeout, err)
 	}
 	return output, err
 }
@@ -176,8 +182,11 @@ const (
 	// chatCloneFetchRetryDelay is the pause before the second fetch when the
 	// first one lost a ref lock.
 	chatCloneFetchRetryDelay = time.Second
-	// chatCloneMergeTimeout bounds the merge; git gets SIGTERM at its end.
-	chatCloneMergeTimeout = 5 * time.Minute
+	// chatCloneMergeTimeout bounds the merge; git gets SIGTERM at its end. It is
+	// long because a stopped merge leaves half-written files: a large repository
+	// or a slow smudge filter (git-lfs) can need more than 5 minutes (GH-7222).
+	// It also bounds how long a merge that hangs holds the self-upgrade.
+	chatCloneMergeTimeout = 30 * time.Minute
 	// chatCloneMergeWaitDelay is the time from the SIGTERM to the SIGKILL, and
 	// the wait for a child of an ended merge that holds the output pipe.
 	chatCloneMergeWaitDelay = 10 * time.Second
@@ -351,7 +360,8 @@ func (r *Runner) refreshCloneForChat(ctx context.Context, projectPath string) {
 		}
 	case <-limitCtx.Done():
 		// The run of the turn ends with the turn, so an update that outlives
-		// it counts as a run of its own: a restart must not cut its merge.
+		// it counts as a run of its own: a restart must not cut its merge. The
+		// self-upgrade does not read this count, it reads CloneMergesInFlight.
 		endRun := beginRunInFlight()
 		if chatTurnCancelled(limitCtx) {
 			skip(errChatTurnCancelled.Error())
