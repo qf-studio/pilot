@@ -426,13 +426,19 @@ func newFakeDaemon(t *testing.T, code int) *fakeDaemon {
 // names the address of the daemon and holds the given auth block.
 func writeGatewayConfig(t *testing.T, daemonURL, auth string) string {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
 	host, port, ok := strings.Cut(strings.TrimPrefix(daemonURL, "http://"), ":")
 	if !ok {
 		t.Fatalf("no port in %q", daemonURL)
 	}
+	return writeConfig(t, host, port, auth)
+}
+
+// writeConfig is writeGatewayConfig for a host that needs no daemon.
+func writeConfig(t *testing.T, host, port, auth string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
 	cfgDir := filepath.Join(home, ".pilot")
 	if err := os.MkdirAll(cfgDir, 0700); err != nil {
 		t.Fatalf("mkdir config dir: %v", err)
@@ -536,10 +542,11 @@ func TestGetAutopilotStatus_AccessDenied(t *testing.T) {
 		auth string
 		want string
 	}{
-		{"401 with no token", http.StatusUnauthorized, "", "no access: the daemon needs a token (auth.token in the config)"},
-		{"403 with no token", http.StatusForbidden, "", "no access: the daemon needs a token (auth.token in the config)"},
-		{"401 with a token", http.StatusUnauthorized, authBlock("api-token", testutil.FakeBearerToken), "no access: the daemon refused the token of the config"},
-		{"403 with a token", http.StatusForbidden, authBlock("api-token", testutil.FakeBearerToken), "no access: the daemon refused the token of the config"},
+		{"401 with no token", http.StatusUnauthorized, "", "no access: the daemon needs a token (auth.type: api-token and auth.token in the config); start the app again after a change"},
+		{"403 with no token", http.StatusForbidden, "", "no access: the daemon needs a token (auth.type: api-token and auth.token in the config); start the app again after a change"},
+		{"401 with a token of the type claude-code", http.StatusUnauthorized, authBlock("claude-code", testutil.FakeBearerToken), "no access: the daemon needs a token (auth.type: api-token and auth.token in the config); start the app again after a change"},
+		{"401 with a token", http.StatusUnauthorized, authBlock("api-token", testutil.FakeBearerToken), "no access: the daemon refused the token of the config; start the app again after a change"},
+		{"403 with a token", http.StatusForbidden, authBlock("api-token", testutil.FakeBearerToken), "no access: the daemon refused the token of the config; start the app again after a change"},
 	}
 	for _, tt := range tests {
 		for _, withRow := range []bool{false, true} {
@@ -578,7 +585,7 @@ func TestGetAutopilotStatus_ConfigUnreadable(t *testing.T) {
 	}
 	configError := AutopilotStatus{
 		ActivePRs: []ActivePR{},
-		Error:     "the config could not be read; run pilot doctor in a terminal to see the cause (an app that starts from the Finder does not see the variables of the shell)",
+		Error:     "the config could not be read; run pilot config validate in a terminal to see the cause, and start the app again after a change (an app that starts from the Finder does not see the variables of the shell)",
 	}
 
 	tests := []struct {
@@ -652,6 +659,36 @@ func TestLoadGateway_NoConfigFile(t *testing.T) {
 	if app.gatewayURL != "http://127.0.0.1:9090" || app.gatewayToken != "" || app.configUnreadable {
 		t.Errorf("gatewayURL = %q, token set = %v, configUnreadable = %v, want the defaults",
 			app.gatewayURL, app.gatewayToken != "", app.configUnreadable)
+	}
+}
+
+// TestLoadGateway_Host: a bind-all host of the daemon is not an address to
+// call (GH-7266).
+func TestLoadGateway_Host(t *testing.T) {
+	tests := []struct {
+		name string
+		host string
+		want string
+	}{
+		{"0.0.0.0", "0.0.0.0", "http://127.0.0.1:9345"},
+		{"::", "::", "http://127.0.0.1:9345"},
+		{"empty host", "", "http://127.0.0.1:9345"},
+		{"loopback IPv6", "::1", "http://[::1]:9345"},
+		{"a host name stays", "daemon.example.test", "http://daemon.example.test:9345"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			writeConfig(t, tt.host, "9345", "")
+
+			app := NewApp()
+			app.loadGateway()
+			if app.configUnreadable {
+				t.Fatal("the config could not be read")
+			}
+			if app.gatewayURL != tt.want {
+				t.Errorf("gatewayURL = %q, want %q", app.gatewayURL, tt.want)
+			}
+		})
 	}
 }
 

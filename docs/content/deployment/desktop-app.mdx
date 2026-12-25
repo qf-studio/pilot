@@ -146,6 +146,8 @@ If no config exists or the gateway section is missing, the app defaults to `http
 
 With `auth.type: api-token`, the app sends the token of the config (`auth.token`) with each request to the gateway API. An app started from the macOS Finder does not see the variables of your shell, so it cannot read a config that refers to one, such as `${PILOT_GATEWAY_TOKEN}`.
 
+The app reads the config only when it starts: start the app again after a change of the config.
+
 No additional configuration is required for the desktop app itself.
 
 ---
