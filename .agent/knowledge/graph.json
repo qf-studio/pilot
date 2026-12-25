@@ -4236,6 +4236,20 @@
           "https://github.com/qf-studio/pilot/issues/7216",
           "https://github.com/qf-studio/pilot/issues/7222"
         ]
+      },
+      "TASK-698": {
+        "path": ".agent/tasks/TASK-698-a-ticket-names-what-ends-each-wait-and-limit.md",
+        "title": "A ticket names what ends each wait, lock and limit \u2014 a check before the dispatch, and an experiment for a ticket question in Pilot",
+        "status": "backlog",
+        "concepts": [
+          "testing",
+          "deployment",
+          "context",
+          "api",
+          "skills",
+          "theory of mind",
+          "authentication"
+        ]
       }
     },
     "memories": {
@@ -16766,6 +16780,36 @@
       "from": "mem-371",
       "to": "TASK-697",
       "type": "learned-from"
+    },
+    {
+      "from": "TASK-698",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-698",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-698",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-698",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-698",
+      "to": "skills",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-698",
+      "to": "authentication",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -16986,7 +17030,8 @@
       "TASK-690",
       "count-source-must-see-every-execute-caller",
       "TASK-694",
-      "TASK-695"
+      "TASK-695",
+      "TASK-698"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17083,7 +17128,8 @@
       "TASK-671",
       "TASK-680",
       "TASK-683",
-      "TASK-686"
+      "TASK-686",
+      "TASK-698"
     ],
     "auto-merge": [
       "mem-103",
@@ -17477,7 +17523,8 @@
       "TASK-694",
       "TASK-695",
       "TASK-696",
-      "TASK-697"
+      "TASK-697",
+      "TASK-698"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17845,7 +17892,8 @@
       "TASK-694",
       "TASK-695",
       "TASK-696",
-      "TASK-697"
+      "TASK-697",
+      "TASK-698"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18789,7 +18837,8 @@
       "TASK-646",
       "TASK-651",
       "TASK-650",
-      "TASK-657"
+      "TASK-657",
+      "TASK-698"
     ],
     "social-engineering": [
       "mem-125"
@@ -19080,7 +19129,8 @@
       "TASK-694",
       "TASK-695",
       "TASK-696",
-      "TASK-697"
+      "TASK-697",
+      "TASK-698"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19378,7 +19428,8 @@
       "TASK-693",
       "TASK-694",
       "TASK-696",
-      "TASK-697"
+      "TASK-697",
+      "TASK-698"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -19910,10 +19961,10 @@
       "mem-366"
     ]
   },
-  "last_updated": "2026-12-24T09:06:55.294232+00:00",
+  "last_updated": "2026-12-25T10:10:33.718575+00:00",
   "stats": {
-    "total_nodes": 928,
-    "total_edges": 1141,
+    "total_nodes": 929,
+    "total_edges": 1147,
     "memory_count": 508
   },
   "metadata": {
