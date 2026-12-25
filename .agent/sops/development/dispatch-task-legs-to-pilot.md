@@ -65,6 +65,24 @@ python3 scripts/nav-dispatch-legs.py .agent/tasks/TASK-NNN-slug.md \
 - `--only` takes a comma list of leg ids. Without it every leg in the doc is filed, in document order.
 - A clean run prints one `[ID] repo: title` line per leg. `PRE-FLIGHT FAILED` lists every missing path, failed probe, unresolved `#{{ID}}`, already-filed leg or missing `### What ends it`; fix them all in one edit and re-run.
 
+### 2b. Ask the ticket question
+
+After a clean dry run and before the filing, ask a model whether a rule of a leg causes a new fault:
+
+```bash
+python3 scripts/nav-ticket-question.py .agent/tasks/TASK-NNN-slug.md --checkout qf-studio/pilot=. --only A1
+```
+
+It makes one call per leg (about 30 seconds and 0.6 dollars each, up to four at the same time) on an export of `origin/main`, so the `git fetch` of the dry run counts here too. The answer of each leg is `NONE` or up to three `FAULT` / `PLACE` / `CASE` blocks. For each reported fault decide one of three:
+
+1. **Repair** the text of the leg.
+2. **Name the effect** under `## Out of scope`, with its reason.
+3. **Drop it** as not worth a change.
+
+Ask again only after a change of a rule. After each edit repeat the dry run.
+
+The script does not decide: exit code 0 says that each leg has an answer, not that the leg is good. About one good ticket of three gets a remark that is not worth a change (`.agent/system/bench/ticket_question_experiment_2026-12.md`). Exit code 1 says that a call failed; the block of that leg gives the reason.
+
 ## 3. File
 
 The script passes **one** `--label`. The daemon must see `pilot` and `no-decompose` together on first pickup, and the poller may pick the issue up before a second `gh issue edit` lands. File with the second label first, then add `pilot`:
@@ -108,6 +126,7 @@ By hand, in the same session:
 ## Refs
 
 - `scripts/nav-dispatch-legs.py` (docstring is the format reference)
+- `scripts/nav-ticket-question.py` (the ticket question, § 2b)
 - SOP `onboarding/new-project-issue-authoring.md` Rules 2, 3b, 3c, 3d, 3e, 5b, 5d
 - Memories mem-264 (leg pattern), mem-273 (probes), `dispatch-leg-hygiene-test-names-shipped-symbols-refs-boundary`
 - First dispatch under this SOP: TASK-631 A1 → pilot#6016 (2026-11-03)
