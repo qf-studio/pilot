@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -184,6 +185,10 @@ func onboardGitHubTickets(state *OnboardState) error {
 	fmt.Println("GitHub Issues Setup")
 	fmt.Println("─────────────────────────")
 
+	restore := snapshotTicketSource(&state.Config.Adapters.GitHub, func(c *github.Config) {
+		c.Polling = clonePtr(c.Polling)
+	})
+
 	// Initialize config if needed
 	if state.Config.Adapters.GitHub == nil {
 		state.Config.Adapters.GitHub = github.DefaultConfig()
@@ -210,20 +215,29 @@ func onboardGitHubTickets(state *OnboardState) error {
 		token = readOnboardLine(state.Reader)
 		if token == "" {
 			fmt.Println("  ○ Skipped - no token provided")
+			restore()
 			return nil
 		}
 		state.Config.Adapters.GitHub.Token = token
 	}
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
 	if err := validateGitHubConn(token); err != nil {
 		fmt.Printf("✗ %v\n", err)
-		return handleValidationFailure(state, "GitHub", func() error {
+		switch handleValidationFailure(state, "GitHub") {
+		case validationRetry:
+			restore()
 			return onboardGitHubTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Println("✓ Connected")
 	}
-	fmt.Println("✓ Connected")
 
 	// Pre-fill repo from project config if available
 	defaultRepo := ""
@@ -267,7 +281,7 @@ func onboardGitHubTickets(state *OnboardState) error {
 	state.Config.Adapters.GitHub.Polling.Label = label
 
 	state.Config.Adapters.GitHub.Enabled = true
-	fmt.Println("  ✓ GitHub Issues configured")
+	fmt.Printf("  ✓ GitHub Issues configured%s\n", untested)
 
 	return nil
 }
@@ -277,6 +291,10 @@ func onboardLinearTickets(state *OnboardState) error {
 	fmt.Println()
 	fmt.Println("Linear Setup")
 	fmt.Println("─────────────────────────")
+
+	restore := snapshotTicketSource(&state.Config.Adapters.Linear, func(c *linear.Config) {
+		c.Polling = clonePtr(c.Polling)
+	})
 
 	// Initialize config if needed
 	if state.Config.Adapters.Linear == nil {
@@ -303,21 +321,30 @@ func onboardLinearTickets(state *OnboardState) error {
 		apiKey = readOnboardLine(state.Reader)
 		if apiKey == "" {
 			fmt.Println("  ○ Skipped - no API key provided")
+			restore()
 			return nil
 		}
 		state.Config.Adapters.Linear.APIKey = apiKey
 	}
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
-	workspaceName, err := validateLinearConn(apiKey)
+	workspaceName, err := linearConnValidator(apiKey)
 	if err != nil {
 		fmt.Printf("✗ %v\n", err)
-		return handleValidationFailure(state, "Linear", func() error {
+		switch handleValidationFailure(state, "Linear") {
+		case validationRetry:
+			restore()
 			return onboardLinearTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Printf("✓ Connected to %q\n", workspaceName)
 	}
-	fmt.Printf("✓ Connected to %q\n", workspaceName)
 
 	// Prompt for team ID (optional)
 	fmt.Print("  Team ID (Enter for all): ")
@@ -343,7 +370,7 @@ func onboardLinearTickets(state *OnboardState) error {
 	state.Config.Adapters.Linear.Polling.Enabled = true
 
 	state.Config.Adapters.Linear.Enabled = true
-	fmt.Println("  ✓ Linear configured")
+	fmt.Printf("  ✓ Linear configured%s\n", untested)
 
 	// Offer to set up GitHub for PR creation if not configured
 	if state.Config.Adapters.GitHub == nil || !state.Config.Adapters.GitHub.Enabled {
@@ -364,6 +391,10 @@ func onboardJiraTickets(state *OnboardState) error {
 	fmt.Println()
 	fmt.Println("Jira Setup")
 	fmt.Println("─────────────────────────")
+
+	restore := snapshotTicketSource(&state.Config.Adapters.Jira, func(c *jira.Config) {
+		c.Polling = clonePtr(c.Polling)
+	})
 
 	// Initialize config if needed
 	if state.Config.Adapters.Jira == nil {
@@ -389,6 +420,7 @@ func onboardJiraTickets(state *OnboardState) error {
 	baseURL := readOnboardLine(state.Reader)
 	if baseURL == "" {
 		fmt.Println("  ○ Skipped - no base URL provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.Jira.BaseURL = strings.TrimSuffix(baseURL, "/")
@@ -402,6 +434,7 @@ func onboardJiraTickets(state *OnboardState) error {
 	username := readOnboardLine(state.Reader)
 	if username == "" {
 		fmt.Println("  ○ Skipped - no username provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.Jira.Username = username
@@ -417,19 +450,28 @@ func onboardJiraTickets(state *OnboardState) error {
 	apiToken := readOnboardLine(state.Reader)
 	if apiToken == "" {
 		fmt.Println("  ○ Skipped - no API token provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.Jira.APIToken = apiToken
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
-	if err := validateJiraConn(state.Config.Adapters.Jira.BaseURL, username, apiToken); err != nil {
+	if err := jiraConnValidator(state.Config.Adapters.Jira.BaseURL, username, apiToken); err != nil {
 		fmt.Printf("✗ %v\n", err)
-		return handleValidationFailure(state, "Jira", func() error {
+		switch handleValidationFailure(state, "Jira") {
+		case validationRetry:
+			restore()
 			return onboardJiraTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Println("✓ Connected")
 	}
-	fmt.Println("✓ Connected")
 
 	// Project key
 	fmt.Print("  Project key (e.g., PROJ): ")
@@ -455,7 +497,7 @@ func onboardJiraTickets(state *OnboardState) error {
 	state.Config.Adapters.Jira.Polling.Enabled = true
 
 	state.Config.Adapters.Jira.Enabled = true
-	fmt.Println("  ✓ Jira configured")
+	fmt.Printf("  ✓ Jira configured%s\n", untested)
 
 	return nil
 }
@@ -465,6 +507,10 @@ func onboardGitLabTickets(state *OnboardState) error {
 	fmt.Println()
 	fmt.Println("GitLab Issues Setup")
 	fmt.Println("─────────────────────────")
+
+	restore := snapshotTicketSource(&state.Config.Adapters.GitLab, func(c *gitlab.Config) {
+		c.Polling = clonePtr(c.Polling)
+	})
 
 	// Initialize config if needed
 	if state.Config.Adapters.GitLab == nil {
@@ -487,19 +533,28 @@ func onboardGitLabTickets(state *OnboardState) error {
 	token := readOnboardLine(state.Reader)
 	if token == "" {
 		fmt.Println("  ○ Skipped - no token provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.GitLab.Token = token
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
-	if err := validateGitLabConn(baseURL, token); err != nil {
+	if err := gitLabConnValidator(baseURL, token); err != nil {
 		fmt.Printf("✗ %v\n", err)
-		return handleValidationFailure(state, "GitLab", func() error {
+		switch handleValidationFailure(state, "GitLab") {
+		case validationRetry:
+			restore()
 			return onboardGitLabTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Println("✓ Connected")
 	}
-	fmt.Println("✓ Connected")
 
 	// Project path
 	fmt.Println()
@@ -529,7 +584,7 @@ func onboardGitLabTickets(state *OnboardState) error {
 	state.Config.Adapters.GitLab.Polling.Label = label
 
 	state.Config.Adapters.GitLab.Enabled = true
-	fmt.Println("  ✓ GitLab Issues configured")
+	fmt.Printf("  ✓ GitLab Issues configured%s\n", untested)
 
 	return nil
 }
@@ -539,6 +594,10 @@ func onboardAzureDevOpsTickets(state *OnboardState) error {
 	fmt.Println()
 	fmt.Println("Azure DevOps Setup")
 	fmt.Println("─────────────────────────")
+
+	restore := snapshotTicketSource(&state.Config.Adapters.AzureDevOps, func(c *azuredevops.Config) {
+		c.Polling = clonePtr(c.Polling)
+	})
 
 	// Initialize config if needed
 	if state.Config.Adapters.AzureDevOps == nil {
@@ -551,6 +610,7 @@ func onboardAzureDevOpsTickets(state *OnboardState) error {
 	org := readOnboardLine(state.Reader)
 	if org == "" {
 		fmt.Println("  ○ Skipped - no organization provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.AzureDevOps.Organization = org
@@ -560,6 +620,7 @@ func onboardAzureDevOpsTickets(state *OnboardState) error {
 	project := readOnboardLine(state.Reader)
 	if project == "" {
 		fmt.Println("  ○ Skipped - no project provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.AzureDevOps.Project = project
@@ -572,19 +633,28 @@ func onboardAzureDevOpsTickets(state *OnboardState) error {
 	pat := readOnboardLine(state.Reader)
 	if pat == "" {
 		fmt.Println("  ○ Skipped - no PAT provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.AzureDevOps.PAT = pat
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
-	if err := validateAzureDevOpsConn(org, project, pat); err != nil {
+	if err := azureDevOpsConnValidator(org, project, pat); err != nil {
 		fmt.Printf("✗ %v\n", err)
-		return handleValidationFailure(state, "Azure DevOps", func() error {
+		switch handleValidationFailure(state, "Azure DevOps") {
+		case validationRetry:
+			restore()
 			return onboardAzureDevOpsTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Println("✓ Connected")
 	}
-	fmt.Println("✓ Connected")
 
 	// Tag (Azure uses tags, not labels)
 	fmt.Print("  Pilot tag [pilot]: ")
@@ -603,7 +673,7 @@ func onboardAzureDevOpsTickets(state *OnboardState) error {
 	state.Config.Adapters.AzureDevOps.Polling.Enabled = true
 
 	state.Config.Adapters.AzureDevOps.Enabled = true
-	fmt.Println("  ✓ Azure DevOps configured")
+	fmt.Printf("  ✓ Azure DevOps configured%s\n", untested)
 
 	return nil
 }
@@ -613,6 +683,10 @@ func onboardAsanaTickets(state *OnboardState) error {
 	fmt.Println()
 	fmt.Println("Asana Setup")
 	fmt.Println("─────────────────────────")
+
+	restore := snapshotTicketSource(&state.Config.Adapters.Asana, func(c *asana.Config) {
+		c.Polling = clonePtr(c.Polling)
+	})
 
 	// Initialize config if needed
 	if state.Config.Adapters.Asana == nil {
@@ -627,20 +701,29 @@ func onboardAsanaTickets(state *OnboardState) error {
 	token := readOnboardLine(state.Reader)
 	if token == "" {
 		fmt.Println("  ○ Skipped - no token provided")
+		restore()
 		return nil
 	}
 	state.Config.Adapters.Asana.AccessToken = token
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
-	workspaces, err := validateAsanaConn(token)
+	workspaces, err := asanaConnValidator(token)
 	if err != nil {
 		fmt.Printf("✗ %v\n", err)
-		return handleValidationFailure(state, "Asana", func() error {
+		switch handleValidationFailure(state, "Asana") {
+		case validationRetry:
+			restore()
 			return onboardAsanaTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Println("✓ Connected")
 	}
-	fmt.Println("✓ Connected")
 
 	// Workspace selection
 	if len(workspaces) > 1 {
@@ -685,7 +768,7 @@ func onboardAsanaTickets(state *OnboardState) error {
 	state.Config.Adapters.Asana.Polling.Enabled = true
 
 	state.Config.Adapters.Asana.Enabled = true
-	fmt.Println("  ✓ Asana configured")
+	fmt.Printf("  ✓ Asana configured%s\n", untested)
 
 	return nil
 }
@@ -709,6 +792,11 @@ func onboardPlaneTickets(state *OnboardState) error {
 	fmt.Println()
 	fmt.Println("Plane Setup")
 	fmt.Println("─────────────────────────")
+
+	restore := snapshotTicketSource(&state.Config.Adapters.Plane, func(c *plane.Config) {
+		c.Polling = clonePtr(c.Polling)
+		c.ProjectIDs = slices.Clone(c.ProjectIDs)
+	})
 
 	// Initialize config if needed
 	if state.Config.Adapters.Plane == nil {
@@ -734,6 +822,7 @@ func onboardPlaneTickets(state *OnboardState) error {
 	apiKey := readOnboardLine(state.Reader)
 	if apiKey == "" {
 		fmt.Println("  ○ Skipped - no API key provided")
+		restore()
 		return nil
 	}
 
@@ -747,6 +836,7 @@ func onboardPlaneTickets(state *OnboardState) error {
 	}
 	if slug == "" {
 		fmt.Println("  ○ Skipped - no workspace slug provided")
+		restore()
 		return nil
 	}
 
@@ -755,6 +845,7 @@ func onboardPlaneTickets(state *OnboardState) error {
 	projectIDs := splitPlaneProjectIDs(readOnboardLine(state.Reader))
 	if len(projectIDs) == 0 {
 		fmt.Println("  ○ Skipped - no project ID provided")
+		restore()
 		return nil
 	}
 
@@ -772,16 +863,24 @@ func onboardPlaneTickets(state *OnboardState) error {
 	cfg.PilotLabel = label
 
 	// Validate connection
+	untested := ""
 	fmt.Print("  Validating... ")
 	if err := planeConnValidator(cfg); err != nil {
 		// Decision: the verifier already keeps the key out of its errors; the
 		// wizard masks it again so no future error path can print it.
 		fmt.Printf("✗ %s\n", strings.ReplaceAll(err.Error(), apiKey, "***"))
-		return handleValidationFailure(state, "Plane", func() error {
+		switch handleValidationFailure(state, "Plane") {
+		case validationRetry:
+			restore()
 			return onboardPlaneTickets(state)
-		})
+		case validationSkip:
+			restore()
+			return nil
+		}
+		untested = onboardUntestedNote
+	} else {
+		fmt.Println("✓ Connected")
 	}
-	fmt.Println("✓ Connected")
 
 	// Enable polling (interval of configs/pilot.example.yaml)
 	if cfg.Polling == nil {
@@ -792,7 +891,7 @@ func onboardPlaneTickets(state *OnboardState) error {
 	cfg.Polling.Enabled = true
 
 	cfg.Enabled = true
-	fmt.Printf("  ✓ Plane configured — polling %d project(s)\n", len(projectIDs))
+	fmt.Printf("  ✓ Plane configured — polling %d project(s)%s\n", len(projectIDs), untested)
 
 	onboardPlaneProjectPairing(state)
 
@@ -917,8 +1016,23 @@ func splitPlaneProjectIDs(line string) []string {
 	return ids
 }
 
-// handleValidationFailure presents options when validation fails
-func handleValidationFailure(state *OnboardState, adapterName string, retryFunc func() error) error {
+// validationChoice is the answer of the user to a failed connection test.
+type validationChoice int
+
+const (
+	validationRetry   validationChoice = iota // re-enter the credentials
+	validationProceed                         // go on without a passed test
+	validationSkip                            // leave the source as it was
+)
+
+// onboardUntestedNote ends the last line of a source set up without a passed
+// connection test.
+const onboardUntestedNote = " (connection not tested)"
+
+// handleValidationFailure shows the options after a failed connection test and
+// returns the choice of the user; the caller acts on it. An empty line, an
+// unknown answer and the end of the input are validationSkip.
+func handleValidationFailure(state *OnboardState, adapterName string) validationChoice {
 	fmt.Println()
 	fmt.Println("  1  Re-enter credentials")
 	fmt.Println("  2  Continue without validation")
@@ -928,18 +1042,47 @@ func handleValidationFailure(state *OnboardState, adapterName string, retryFunc 
 	choice := readOnboardLine(state.Reader)
 	switch choice {
 	case "1":
-		return retryFunc()
+		return validationRetry
 	case "2":
 		fmt.Println("  ! Continuing without validation")
-		return nil
+		return validationProceed
 	default:
 		fmt.Printf("  ○ Skipped %s\n", adapterName)
+		return validationSkip
+	}
+}
+
+// snapshotTicketSource copies the config of a ticket source and returns a func
+// that puts the copy back; a nil config stays nil. detach replaces each pointer
+// and slice of the copy that the set-up changes with its own copy.
+func snapshotTicketSource[C any](source **C, detach func(*C)) (restore func()) {
+	before := clonePtr(*source)
+	if before != nil {
+		detach(before)
+	}
+	return func() { *source = before }
+}
+
+// clonePtr returns a pointer to a shallow copy of *p, or nil for nil.
+func clonePtr[T any](p *T) *T {
+	if p == nil {
 		return nil
 	}
+	c := *p
+	return &c
 }
 
 // Validation stubs - these will be replaced by onboard_validate.go (Issue 5)
 // For now they return nil to allow compilation and testing
+
+// The connection tests of the sources with a stub; a test swaps in a fake.
+var (
+	linearConnValidator      = validateLinearConn
+	jiraConnValidator        = validateJiraConn
+	gitLabConnValidator      = validateGitLabConn
+	azureDevOpsConnValidator = validateAzureDevOpsConn
+	asanaConnValidator       = validateAsanaConn
+)
 
 // newGitHubOnboardClient builds the client validateGitHubConn probes with.
 // Injectable so tests can point it at a test server.

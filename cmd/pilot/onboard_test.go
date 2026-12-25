@@ -3,12 +3,22 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/qf-studio/pilot/internal/adapters/asana"
+	"github.com/qf-studio/pilot/internal/adapters/azuredevops"
 	"github.com/qf-studio/pilot/internal/adapters/github"
+	"github.com/qf-studio/pilot/internal/adapters/gitlab"
+	"github.com/qf-studio/pilot/internal/adapters/jira"
+	"github.com/qf-studio/pilot/internal/adapters/linear"
 	"github.com/qf-studio/pilot/internal/adapters/plane"
 	"github.com/qf-studio/pilot/internal/adapters/slack"
 	"github.com/qf-studio/pilot/internal/adapters/telegram"
@@ -287,6 +297,459 @@ func TestValidateGitHubConnErrorHasNoToken(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), testutil.FakeGitHubToken) {
 		t.Errorf("error %q contains the token", err)
+	}
+}
+
+// Credentials of the ticket source tests: onboardRefusedCred is the one the
+// first try enters, onboardOlderCred the one of the config before the set-up.
+const (
+	onboardRefusedCred = "test-refused-credential"
+	onboardOlderCred   = "test-older-credential"
+)
+
+// onboardSourceCase drives the set-up of one ticket source with a connection
+// test that refuses one credential.
+type onboardSourceCase struct {
+	name  string
+	setup func(*OnboardState) error
+	// refuse makes the connection test of the source fail for cred only.
+	refuse func(t *testing.T, cred string)
+	// slot returns the address of the config pointer of the source.
+	slot func(*config.AdaptersConfig) any
+	// defaults and older build a config: the default one, and one with an
+	// older credential and polling off.
+	defaults func() any
+	older    func() any
+	// refusedTry and goodTry are the answers up to the connection test, with
+	// onboardRefusedCred and with goodCred; after are the answers behind it.
+	refusedTry []string
+	goodTry    []string
+	goodCred   string
+	after      []string
+	// apply sets on a config of before what goodTry and after change.
+	apply func(cfg any)
+	// pairs are the project pairings after a full run: entry -> Plane ID.
+	pairs map[string]string
+}
+
+func (c onboardSourceCase) get(a *config.AdaptersConfig) any {
+	return reflect.ValueOf(c.slot(a)).Elem().Interface()
+}
+
+// run drives the set-up from the config before (nil for none) and returns the
+// state after it and the output.
+func (c onboardSourceCase) run(t *testing.T, before any, answers ...[]string) (*OnboardState, string) {
+	t.Helper()
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("LINEAR_API_KEY", "")
+
+	cfg := config.DefaultConfig()
+	cfg.Projects = []*config.ProjectConfig{{Name: "api", Path: "/tmp/api"}, {Name: "web", Path: "/tmp/web"}}
+	field := reflect.ValueOf(c.slot(cfg.Adapters)).Elem()
+	if before == nil {
+		field.SetZero()
+	} else {
+		field.Set(reflect.ValueOf(before))
+	}
+
+	var input strings.Builder
+	for _, line := range slices.Concat(answers...) {
+		input.WriteString(line + "\n")
+	}
+	state := &OnboardState{
+		Persona: PersonaEnterprise,
+		Config:  cfg,
+		Reader:  bufio.NewReader(strings.NewReader(input.String())),
+	}
+
+	var err error
+	out := captureStdout(func() { err = c.setup(state) })
+	if err != nil {
+		t.Fatalf("set-up error = %v", err)
+	}
+	for _, cred := range []string{onboardRefusedCred, onboardOlderCred, c.goodCred} {
+		if strings.Contains(out, cred) {
+			t.Errorf("output holds the credential %q:\n%s", cred, out)
+		}
+	}
+	return state, out
+}
+
+// starts are the configs a set-up starts from; each call builds a new one.
+func (c onboardSourceCase) starts() map[string]func() any {
+	return map[string]func() any{
+		"from nil":             func() any { return nil },
+		"from an older config": c.older,
+	}
+}
+
+func assertOnboardConfig(t *testing.T, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		g, _ := json.Marshal(got)
+		w, _ := json.Marshal(want)
+		t.Errorf("config of the source =\n%s\nwant\n%s", g, w)
+	}
+}
+
+// swapOnboardValidator sets a connection test for the length of the test.
+func swapOnboardValidator[F any](t *testing.T, target *F, fake F) {
+	t.Helper()
+	orig := *target
+	*target = fake
+	t.Cleanup(func() { *target = orig })
+}
+
+func onboardSourceCases() []onboardSourceCase {
+	refusal := func(got, refused string) error {
+		if got == refused {
+			return errors.New("connection refused")
+		}
+		return nil
+	}
+
+	return []onboardSourceCase{
+		{
+			name:  "GitHub",
+			setup: onboardGitHubTickets,
+			refuse: func(t *testing.T, cred string) {
+				stubGitHubOnboardClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Authorization") == "Bearer "+cred {
+						w.WriteHeader(http.StatusUnauthorized)
+						_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{"login": "pilot-test", "id": 1})
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.GitHub },
+			defaults: func() any { return github.DefaultConfig() },
+			older: func() any {
+				return &github.Config{
+					Token: onboardOlderCred, Repo: "older/repo", PilotLabel: "older",
+					Polling: &github.PollingConfig{Interval: 30 * time.Second, Label: "older"},
+				}
+			},
+			refusedTry: []string{onboardRefusedCred},
+			goodTry:    []string{testutil.FakeGitHubToken},
+			goodCred:   testutil.FakeGitHubToken,
+			after:      []string{"acme/backend", "triage"},
+			apply: func(cfg any) {
+				c := cfg.(*github.Config)
+				c.Enabled, c.Token, c.Repo, c.PilotLabel = true, testutil.FakeGitHubToken, "acme/backend", "triage"
+				c.Polling = &github.PollingConfig{Enabled: true, Interval: 30 * time.Second, Label: "triage"}
+			},
+		},
+		{
+			name:  "Linear",
+			setup: onboardLinearTickets,
+			refuse: func(t *testing.T, cred string) {
+				swapOnboardValidator(t, &linearConnValidator, func(apiKey string) (string, error) {
+					return "Workspace", refusal(apiKey, cred)
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.Linear },
+			defaults: func() any { return linear.DefaultConfig() },
+			older: func() any {
+				return &linear.Config{
+					APIKey: onboardOlderCred, TeamID: "older-team", PilotLabel: "older",
+					ProjectIDs: []string{"older-project"},
+					Polling:    &linear.PollingConfig{Interval: 30 * time.Second},
+				}
+			},
+			refusedTry: []string{onboardRefusedCred},
+			goodTry:    []string{testutil.FakeLinearAPIKey},
+			goodCred:   testutil.FakeLinearAPIKey,
+			after:      []string{"team-1", "triage", "n"}, // n: no GitHub set-up
+			apply: func(cfg any) {
+				c := cfg.(*linear.Config)
+				c.Enabled, c.APIKey, c.TeamID, c.PilotLabel = true, testutil.FakeLinearAPIKey, "team-1", "triage"
+				c.Polling = &linear.PollingConfig{Enabled: true, Interval: 30 * time.Second}
+			},
+		},
+		{
+			name:  "Jira",
+			setup: onboardJiraTickets,
+			refuse: func(t *testing.T, cred string) {
+				swapOnboardValidator(t, &jiraConnValidator, func(_, _, apiToken string) error {
+					return refusal(apiToken, cred)
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.Jira },
+			defaults: func() any { return jira.DefaultConfig() },
+			older: func() any {
+				return &jira.Config{
+					Platform: jira.PlatformCloud, BaseURL: "https://older.example.test", Username: "older-user",
+					APIToken: onboardOlderCred, ProjectKey: "OLD", PilotLabel: "older",
+					Polling: &jira.PollingConfig{Interval: 30 * time.Second},
+				}
+			},
+			refusedTry: []string{"2", "https://refused.example.test", "refused-user", onboardRefusedCred},
+			goodTry:    []string{"1", "https://jira.example.test/", testutil.FakeJiraUsername, testutil.FakeJiraAPIToken},
+			goodCred:   testutil.FakeJiraAPIToken,
+			after:      []string{"PROJ", "triage"},
+			apply: func(cfg any) {
+				c := cfg.(*jira.Config)
+				c.Enabled, c.Platform, c.BaseURL = true, jira.PlatformCloud, "https://jira.example.test"
+				c.Username, c.APIToken = testutil.FakeJiraUsername, testutil.FakeJiraAPIToken
+				c.ProjectKey, c.PilotLabel = "PROJ", "triage"
+				c.Polling = &jira.PollingConfig{Enabled: true, Interval: 30 * time.Second}
+			},
+		},
+		{
+			name:  "GitLab",
+			setup: onboardGitLabTickets,
+			refuse: func(t *testing.T, cred string) {
+				swapOnboardValidator(t, &gitLabConnValidator, func(_, token string) error {
+					return refusal(token, cred)
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.GitLab },
+			defaults: func() any { return gitlab.DefaultConfig() },
+			older: func() any {
+				return &gitlab.Config{
+					BaseURL: "https://older.example.test", Token: onboardOlderCred, Project: "older/project",
+					PilotLabel: "older",
+					Polling:    &gitlab.PollingConfig{Interval: 30 * time.Second, Label: "older"},
+				}
+			},
+			refusedTry: []string{"https://refused.example.test", onboardRefusedCred},
+			goodTry:    []string{"https://gitlab.example.test/", testutil.FakeGitLabToken},
+			goodCred:   testutil.FakeGitLabToken,
+			after:      []string{"acme/backend", "triage"},
+			apply: func(cfg any) {
+				c := cfg.(*gitlab.Config)
+				c.Enabled, c.BaseURL, c.Token = true, "https://gitlab.example.test", testutil.FakeGitLabToken
+				c.Project, c.PilotLabel = "acme/backend", "triage"
+				c.Polling = &gitlab.PollingConfig{Enabled: true, Interval: 30 * time.Second, Label: "triage"}
+			},
+		},
+		{
+			name:  "Azure DevOps",
+			setup: onboardAzureDevOpsTickets,
+			refuse: func(t *testing.T, cred string) {
+				swapOnboardValidator(t, &azureDevOpsConnValidator, func(_, _, pat string) error {
+					return refusal(pat, cred)
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.AzureDevOps },
+			defaults: func() any { return azuredevops.DefaultConfig() },
+			older: func() any {
+				return &azuredevops.Config{
+					Organization: "older-org", Project: "older-project", PAT: onboardOlderCred, PilotTag: "older",
+					WorkItemTypes: []string{"Bug"},
+					Polling:       &azuredevops.PollingConfig{Interval: 30 * time.Second},
+				}
+			},
+			refusedTry: []string{"refused-org", "refused-project", onboardRefusedCred},
+			goodTry:    []string{"acme", "backend", testutil.FakeAzureDevOpsPAT},
+			goodCred:   testutil.FakeAzureDevOpsPAT,
+			after:      []string{"triage"},
+			apply: func(cfg any) {
+				c := cfg.(*azuredevops.Config)
+				c.Enabled, c.Organization, c.Project = true, "acme", "backend"
+				c.PAT, c.PilotTag = testutil.FakeAzureDevOpsPAT, "triage"
+				c.Polling = &azuredevops.PollingConfig{Enabled: true, Interval: 30 * time.Second}
+			},
+		},
+		{
+			name:  "Asana",
+			setup: onboardAsanaTickets,
+			refuse: func(t *testing.T, cred string) {
+				swapOnboardValidator(t, &asanaConnValidator, func(token string) ([]string, error) {
+					if err := refusal(token, cred); err != nil {
+						return nil, err
+					}
+					return []string{"My Workspace"}, nil
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.Asana },
+			defaults: func() any { return asana.DefaultConfig() },
+			older: func() any {
+				return &asana.Config{
+					AccessToken: onboardOlderCred, WorkspaceID: "older-workspace", PilotTag: "older",
+					Polling: &asana.PollingConfig{Interval: 30 * time.Second},
+				}
+			},
+			refusedTry: []string{onboardRefusedCred},
+			goodTry:    []string{testutil.FakeAsanaAccessToken},
+			goodCred:   testutil.FakeAsanaAccessToken,
+			after:      []string{testutil.FakeAsanaWorkspaceID, "triage"},
+			apply: func(cfg any) {
+				c := cfg.(*asana.Config)
+				c.Enabled, c.AccessToken = true, testutil.FakeAsanaAccessToken
+				c.WorkspaceID, c.PilotTag = testutil.FakeAsanaWorkspaceID, "triage"
+				c.Polling = &asana.PollingConfig{Enabled: true, Interval: 30 * time.Second}
+			},
+		},
+		{
+			name:  "Plane",
+			setup: onboardPlaneTickets,
+			refuse: func(t *testing.T, cred string) {
+				swapOnboardValidator(t, &planeConnValidator, func(cfg *plane.Config) error {
+					if cfg.APIKey == cred {
+						return errors.New("plane check failed: bad key " + cred)
+					}
+					return nil
+				})
+			},
+			slot:     func(a *config.AdaptersConfig) any { return &a.Plane },
+			defaults: func() any { return plane.DefaultConfig() },
+			older: func() any {
+				return &plane.Config{
+					BaseURL: "https://older.example.test", APIKey: onboardOlderCred, WorkspaceSlug: "older-team",
+					ProjectIDs: []string{"older-1", "older-2"}, PilotLabel: "older",
+					Polling: &plane.PollingConfig{Interval: 30 * time.Second},
+				}
+			},
+			refusedTry: []string{"https://refused.example.test", onboardRefusedCred, "refused-team", "refused-1", "refused"},
+			// The empty base URL keeps the one of the config, so a rest of
+			// the refused try shows.
+			goodTry:  []string{"", testutil.FakePlaneAPIKey, "my-team", "proj-1,proj-2", "triage"},
+			goodCred: testutil.FakePlaneAPIKey,
+			after:    []string{"2", "1"},
+			apply: func(cfg any) {
+				c := cfg.(*plane.Config)
+				c.Enabled, c.APIKey, c.WorkspaceSlug = true, testutil.FakePlaneAPIKey, "my-team"
+				c.ProjectIDs, c.PilotLabel = []string{"proj-1", "proj-2"}, "triage"
+				c.Polling = &plane.PollingConfig{Enabled: true, Interval: 30 * time.Second}
+			},
+			pairs: map[string]string{"api": "proj-2", "web": "proj-1"},
+		},
+	}
+}
+
+// assertFullRun checks the config and the pairings after a run that answered
+// goodTry and after.
+func (c onboardSourceCase) assertFullRun(t *testing.T, state *OnboardState, before any) {
+	t.Helper()
+	want := before
+	if want == nil {
+		want = c.defaults()
+	}
+	c.apply(want)
+	assertOnboardConfig(t, c.get(state.Config.Adapters), want)
+
+	for _, p := range state.Config.Projects {
+		got := ""
+		if p.Plane != nil {
+			got = p.Plane.ProjectID
+		}
+		if got != c.pairs[p.Name] {
+			t.Errorf("pairing of %s = %q, want %q", p.Name, got, c.pairs[p.Name])
+		}
+	}
+}
+
+// TestOnboardTicketsContinueWithoutValidation: choice 2 asks the questions
+// behind the connection test and enables the source (GH-7236).
+func TestOnboardTicketsContinueWithoutValidation(t *testing.T) {
+	for _, c := range onboardSourceCases() {
+		for start, before := range c.starts() {
+			t.Run(c.name+" "+start, func(t *testing.T) {
+				c.refuse(t, c.goodCred)
+				state, out := c.run(t, before(), c.goodTry, []string{"2"}, c.after)
+
+				c.assertFullRun(t, state, before())
+				if !strings.Contains(out, "(connection not tested)") {
+					t.Errorf("output does not say that the connection was not tested:\n%s", out)
+				}
+				if strings.Contains(out, "✓ Connected") {
+					t.Errorf("output says that the source is connected:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// TestOnboardTicketsSkipKeepsConfig: a skip after a failed connection test,
+// and an end of the input before it, leave the config of the source as it was
+// (GH-7236).
+func TestOnboardTicketsSkipKeepsConfig(t *testing.T) {
+	for _, c := range onboardSourceCases() {
+		answers := map[string][]string{
+			"choice 3":             append(slices.Clone(c.refusedTry), "3"),
+			"empty line":           append(slices.Clone(c.refusedTry), ""),
+			"unknown answer":       append(slices.Clone(c.refusedTry), "x"),
+			"end of input":         c.refusedTry,
+			"retry then no answer": append(slices.Clone(c.refusedTry), "1"),
+		}
+		for i := range c.refusedTry {
+			answers[fmt.Sprintf("early exit after %d answers", i)] = c.refusedTry[:i]
+		}
+
+		for start, before := range c.starts() {
+			for name, input := range answers {
+				t.Run(c.name+" "+start+" "+name, func(t *testing.T) {
+					c.refuse(t, onboardRefusedCred)
+					worked := before()
+					state, _ := c.run(t, worked, input)
+
+					got := c.get(state.Config.Adapters)
+					if worked == nil {
+						if !reflect.ValueOf(got).IsNil() {
+							t.Errorf("config of the source = %+v, want nil", got)
+						}
+						return
+					}
+					assertOnboardConfig(t, got, before())
+
+					// The set-up works on this Polling; the copy has its own.
+					polling := func(cfg any) uintptr {
+						return reflect.ValueOf(cfg).Elem().FieldByName("Polling").Pointer()
+					}
+					if polling(got) == polling(worked) {
+						t.Error("the copy shares the Polling pointer with the config the set-up changes")
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestOnboardTicketsRetry: choice 1 and then a good credential give the config
+// of the second try, with nothing of the first (GH-7236).
+func TestOnboardTicketsRetry(t *testing.T) {
+	for _, c := range onboardSourceCases() {
+		for start, before := range c.starts() {
+			t.Run(c.name+" "+start, func(t *testing.T) {
+				c.refuse(t, onboardRefusedCred)
+				state, out := c.run(t, before(), c.refusedTry, []string{"1"}, c.goodTry, c.after)
+
+				c.assertFullRun(t, state, before())
+				if strings.Contains(out, "not tested") {
+					t.Errorf("output says that a tested connection was not tested:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// TestHandleValidationFailure: the menu returns the choice of the user; all
+// but 1 and 2 are a skip.
+func TestHandleValidationFailure(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  validationChoice
+	}{
+		{"retry", "1\n", validationRetry},
+		{"proceed", "2\n", validationProceed},
+		{"skip", "3\n", validationSkip},
+		{"empty line", "\n", validationSkip},
+		{"unknown answer", "x\n", validationSkip},
+		{"end of input", "", validationSkip},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &OnboardState{Reader: bufio.NewReader(strings.NewReader(tt.input))}
+			var got validationChoice
+			_ = captureStdout(func() { got = handleValidationFailure(state, "GitHub") })
+			if got != tt.want {
+				t.Errorf("handleValidationFailure() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
