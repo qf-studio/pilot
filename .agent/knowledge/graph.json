@@ -4279,6 +4279,34 @@
           "context",
           "markers"
         ]
+      },
+      "TASK-700": {
+        "path": ".agent/tasks/TASK-700-desktop-app-sends-the-gateway-token.md",
+        "title": "The desktop app sends the token of the daemon \u2014 and says that it has no access in place of default values",
+        "status": "dispatched",
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7260"
+        ],
+        "concepts": [
+          "database",
+          "deployment",
+          "knowledge",
+          "testing",
+          "context",
+          "authentication",
+          "frontend",
+          "api"
+        ]
+      },
+      "TASK-701": {
+        "path": ".agent/tasks/TASK-701-a-hanging-fetch-does-not-block-the-repository.md",
+        "title": "A fetch that hangs does not block the repository \u2014 a limit for the fetch before a run, and an end that does not wait for its children",
+        "status": "backlog",
+        "concepts": [
+          "context",
+          "deployment",
+          "testing"
+        ]
       }
     },
     "memories": {
@@ -16897,6 +16925,61 @@
       "from": "TASK-699",
       "to": "markers",
       "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "authentication",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "frontend",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-700",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-701",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-701",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-701",
+      "to": "testing",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17119,7 +17202,8 @@
       "TASK-694",
       "TASK-695",
       "TASK-698",
-      "TASK-699"
+      "TASK-699",
+      "TASK-700"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17217,7 +17301,8 @@
       "TASK-680",
       "TASK-683",
       "TASK-686",
-      "TASK-698"
+      "TASK-698",
+      "TASK-700"
     ],
     "auto-merge": [
       "mem-103",
@@ -17613,7 +17698,9 @@
       "TASK-696",
       "TASK-697",
       "TASK-698",
-      "TASK-699"
+      "TASK-699",
+      "TASK-700",
+      "TASK-701"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17726,7 +17813,8 @@
       "TASK-680",
       "TASK-682",
       "TASK-683",
-      "TASK-687"
+      "TASK-687",
+      "TASK-700"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -17983,7 +18071,9 @@
       "TASK-696",
       "TASK-697",
       "TASK-698",
-      "TASK-699"
+      "TASK-699",
+      "TASK-700",
+      "TASK-701"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18258,7 +18348,8 @@
       "TASK-680",
       "TASK-682",
       "TASK-683",
-      "TASK-691"
+      "TASK-691",
+      "TASK-700"
     ],
     "gateway": [
       "TASK-01",
@@ -18561,7 +18652,8 @@
       "TASK-695",
       "TASK-696",
       "TASK-697",
-      "TASK-699"
+      "TASK-699",
+      "TASK-700"
     ],
     "labels": [
       "mem-100",
@@ -19223,7 +19315,9 @@
       "TASK-696",
       "TASK-697",
       "TASK-698",
-      "TASK-699"
+      "TASK-699",
+      "TASK-700",
+      "TASK-701"
     ],
     "testing-quality": [
       "TASK-384",
@@ -20061,10 +20155,10 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-25T13:58:53.536932+00:00",
+  "last_updated": "2026-12-25T18:36:33.997171+00:00",
   "stats": {
-    "total_nodes": 931,
-    "total_edges": 1156,
+    "total_nodes": 933,
+    "total_edges": 1167,
     "memory_count": 509
   },
   "metadata": {
