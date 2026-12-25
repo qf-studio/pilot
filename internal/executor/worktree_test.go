@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1422,6 +1424,284 @@ func TestFetchOriginMainForWorktree(t *testing.T) {
 				t.Errorf("expected baseRef %q, got %q", tt.wantBaseRef, baseRef)
 			}
 		})
+	}
+}
+
+// sshFetchFixture is a repository whose origin is an ssh address and a shell
+// script that git runs as the ssh program.
+type sshFetchFixture struct {
+	repo string
+	runs string // one line for each run of the script
+	pids string // the process IDs of the script and of its child
+	stop string // when it exists, the script ends at once
+}
+
+// newSSHFetchFixture sets limit as the limit of the fetch (zero: the one of
+// production) and body as the script. $last is the command for the remote and
+// `child` starts a process that sleeps and holds stderr, the output pipe of git.
+// Its cleanup ends the script and its child.
+func newSSHFetchFixture(t *testing.T, limit time.Duration, body string) *sshFetchFixture {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the ssh program is a shell script")
+	}
+	dir := t.TempDir()
+	f := &sshFetchFixture{
+		repo: setupIsolatedTestRepoWithRemote(t, "main"),
+		runs: filepath.Join(dir, "runs"),
+		pids: filepath.Join(dir, "pids"),
+		stop: filepath.Join(dir, "stop"),
+	}
+	remote := runTestGit(t, f.repo, "remote", "get-url", "origin")
+	runTestGit(t, f.repo, "remote", "set-url", "origin", "ssh://git@origin.invalid"+remote)
+
+	script := filepath.Join(dir, "ssh")
+	text := fmt.Sprintf(`#!/bin/sh
+[ -e '%s' ] && exit 1
+child() {
+  sleep 60 </dev/null >/dev/null &
+  echo $! >> '%s'
+}
+echo $$ >> '%s'
+echo run >> '%s'
+for last; do :; done
+%s
+`, f.stop, f.pids, f.pids, f.runs, body)
+	if err := os.WriteFile(script, []byte(text), 0o755); err != nil { //nolint:gosec // the script must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_SSH_COMMAND", "'"+script+"'")
+	// With no variant git runs an unknown program one more time, with -G.
+	t.Setenv("GIT_SSH_VARIANT", "ssh")
+
+	worktreeFetchTimeoutForTest.Store(int64(limit))
+	t.Cleanup(func() { worktreeFetchTimeoutForTest.Store(0) })
+	t.Cleanup(func() { f.end(t) })
+	return f
+}
+
+// end ends the script and its child and makes each later run end at once.
+func (f *sshFetchFixture) end(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(f.stop, nil, 0o600); err != nil {
+		t.Error(err)
+	}
+	raw, _ := os.ReadFile(f.pids)
+	for _, line := range strings.Fields(string(raw)) {
+		pid, err := strconv.Atoi(line)
+		if err != nil {
+			t.Errorf("process ID %q: %v", line, err)
+			continue
+		}
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	}
+}
+
+// waitRun waits until the script runs.
+func (f *sshFetchFixture) waitRun(t *testing.T) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); f.runCount() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("git did not run the ssh program")
+		}
+	}
+}
+
+func (f *sshFetchFixture) runCount() int {
+	raw, _ := os.ReadFile(f.runs)
+	return strings.Count(string(raw), "run\n")
+}
+
+// fetch runs fetchOriginBranchForWorktree and returns its results and its
+// time. A fetch that does not come back fails the test.
+func (f *sshFetchFixture) fetch(ctx context.Context, t *testing.T) (string, time.Duration, error) {
+	t.Helper()
+	var ref string
+	var err error
+	done := make(chan struct{})
+	started := time.Now()
+	go func() {
+		defer close(done)
+		ref, err = fetchOriginBranchForWorktree(ctx, f.repo, "main")
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		f.end(t)
+		<-done
+		t.Fatalf("the fetch did not come back in 20s; after the end of the ssh program: ref %q, err %v", ref, err)
+	}
+	return ref, time.Since(started), err
+}
+
+// wantNoLockFile checks that git left no lock file in the repository.
+func (f *sshFetchFixture) wantNoLockFile(t *testing.T) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(f.repo, ".git"), func(path string, _ os.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(path, ".lock") {
+			t.Errorf("lock file %s", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// A connection that hangs ends at the limit of the fetch, also when a child of
+// the ssh program holds the output pipe, and is not tried again.
+// mutation pin: remove the limit of the try -> this test fails
+// mutation pin: remove the WaitDelay of the fetch -> this test fails
+// mutation pin: a second try after the limit -> this test fails
+func TestFetchOriginBranch_HangEndsAtTheLimit(t *testing.T) {
+	f := newSSHFetchFixture(t, time.Second, "child\nwait")
+
+	ref, elapsed, err := f.fetch(context.Background(), t)
+
+	if err == nil || !strings.Contains(err.Error(), "worktree base fetch failed: the limit of 1s was reached: signal: terminated") {
+		t.Errorf("ref %q, err = %v, want the limit of the fetch and the SIGTERM", ref, err)
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("the fetch ended after %v, want its limit and the wait delay", elapsed)
+	}
+	if got := f.runCount(); got != 1 {
+		t.Errorf("the ssh program ran %d times, want 1", got)
+	}
+	f.wantNoLockFile(t)
+}
+
+// A fetch that ended well is a success, also when a child still holds the
+// output pipe.
+// mutation pin: exec.ErrWaitDelay as an error -> this test fails
+func TestFetchOriginBranch_ChildAfterAGoodEnd(t *testing.T) {
+	f := newSSHFetchFixture(t, 0, "child\neval \"exec $last\"")
+	want := runTestGit(t, f.repo, "rev-parse", "refs/remotes/origin/main")
+	runTestGit(t, f.repo, "update-ref", "-d", "refs/remotes/origin/main")
+
+	ref, elapsed, err := f.fetch(context.Background(), t)
+
+	if err != nil || ref != "origin/main" {
+		t.Fatalf("ref %q, err %v, want origin/main", ref, err)
+	}
+	if elapsed < worktreeFetchWaitDelay {
+		t.Errorf("the fetch ended after %v: no child held the output, the test shows nothing", elapsed)
+	}
+	if got := runTestGit(t, f.repo, "rev-parse", "refs/remotes/origin/main"); got != want {
+		t.Errorf("origin/main = %s, want %s", got, want)
+	}
+	if got := f.runCount(); got != 1 {
+		t.Errorf("the ssh program ran %d times, want 1", got)
+	}
+}
+
+// The end of the context of the caller ends the try, or the pause after it,
+// with no second try, and the error does not name the limit of the fetch.
+// mutation pin: time.Sleep as the pause -> the case of the pause fails
+func TestFetchOriginBranch_CallerContextEnds(t *testing.T) {
+	for name, tt := range map[string]struct {
+		body    string
+		wantErr string
+	}{
+		"while the connection hangs": {"child\nwait", "worktree base fetch failed"},
+		// The error is the one of the first try, with its output.
+		"in the pause": {"echo 'the remote is away' >&2\nexit 1", "the remote is away"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSSHFetchFixture(t, 0, tt.body)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				for f.runCount() == 0 && ctx.Err() == nil {
+					time.Sleep(10 * time.Millisecond)
+				}
+				time.Sleep(150 * time.Millisecond)
+				cancel()
+			}()
+
+			ref, elapsed, err := f.fetch(ctx, t)
+
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ref %q, err = %v, want %q", ref, err, tt.wantErr)
+			}
+			if err != nil && strings.Contains(err.Error(), "the limit of") {
+				t.Errorf("err = %v, names the limit of the fetch", err)
+			}
+			if elapsed > 10*time.Second {
+				t.Errorf("the fetch ended after %v, want the end of the caller and the wait delay", elapsed)
+			}
+			if got := f.runCount(); got != 1 {
+				t.Errorf("the ssh program ran %d times, want 1", got)
+			}
+		})
+	}
+}
+
+// A try that wrote FETCH_HEAD before its limit gives FETCH_HEAD, as a try that
+// lost a ref lock does.
+func TestFetchOriginBranch_LimitAfterFetchHead(t *testing.T) {
+	f := newSSHFetchFixture(t, time.Second, "")
+	fakeGit := t.TempDir()
+	body := "#!/bin/sh\necho ' * branch            main       -> FETCH_HEAD'\nexec sleep 60\n"
+	if err := os.WriteFile(filepath.Join(fakeGit, "git"), []byte(body), 0o755); err != nil { //nolint:gosec // the fake must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeGit+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if ref, _, err := f.fetch(context.Background(), t); err != nil || ref != "FETCH_HEAD" {
+		t.Errorf("ref %q, err %v, want FETCH_HEAD", ref, err)
+	}
+}
+
+// A run whose fetch hangs holds the creation lock until its limit; the next
+// run of the repository then gets its worktree.
+func TestCreateWorktreeWithBranch_HungFetchFreesTheLock(t *testing.T) {
+	f := newSSHFetchFixture(t, 2*time.Second, "child\nwait")
+	isolateWorktreeTempDir(t)
+	ctx := context.Background()
+
+	firstErr := make(chan error, 1)
+	go func() {
+		result, err := NewWorktreeManager(f.repo).CreateWorktreeWithBranch(ctx, "GH-7263-first", "pilot/GH-7263-first", "")
+		if err == nil {
+			result.Cleanup()
+		}
+		firstErr <- err
+	}()
+	f.waitRun(t)
+	if repoCreationLock(f.repo).TryLock() {
+		repoCreationLock(f.repo).Unlock()
+		t.Error("the creation lock is free while the first run fetches: the test shows nothing")
+	}
+
+	type created struct {
+		result *WorktreeResult
+		err    error
+	}
+	second := make(chan created, 1)
+	go func() {
+		result, err := NewWorktreeManager(f.repo).CreateWorktreeWithBranch(ctx, "GH-7263-second", "pilot/GH-7263-second", "main")
+		second <- created{result, err}
+	}()
+	var got created
+	select {
+	case got = <-second:
+	case <-time.After(20 * time.Second):
+		f.end(t)
+		got = <-second
+		t.Error("the second run waited longer than 20s for the lock")
+	}
+	if got.err != nil {
+		t.Errorf("second run: %v", got.err)
+	} else {
+		if _, err := os.Stat(got.result.Path); err != nil {
+			t.Errorf("worktree of the second run: %v", err)
+		}
+		got.result.Cleanup()
+	}
+	if err := <-firstErr; err == nil || !strings.Contains(err.Error(), "the limit of 2s was reached") {
+		t.Errorf("first run: err = %v, want the limit of the fetch", err)
 	}
 }
 
