@@ -4310,6 +4310,17 @@
           "deployment",
           "testing"
         ]
+      },
+      "TASK-702": {
+        "path": ".agent/tasks/TASK-702-the-end-of-a-run-reports-a-final-stop.md",
+        "title": "The end of a run reports a final stop \u2014 a declined ticket shows its answer at once and not at the next pickup",
+        "status": "backlog",
+        "concepts": [
+          "context",
+          "deployment",
+          "testing",
+          "api"
+        ]
       }
     },
     "memories": {
@@ -16983,6 +16994,26 @@
       "from": "TASK-701",
       "to": "testing",
       "type": "implements"
+    },
+    {
+      "from": "TASK-702",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-702",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-702",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-702",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17206,7 +17237,8 @@
       "TASK-695",
       "TASK-698",
       "TASK-699",
-      "TASK-700"
+      "TASK-700",
+      "TASK-702"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17703,7 +17735,8 @@
       "TASK-698",
       "TASK-699",
       "TASK-700",
-      "TASK-701"
+      "TASK-701",
+      "TASK-702"
     ],
     "conversational-bot": [
       "mem-036",
@@ -18076,7 +18109,8 @@
       "TASK-698",
       "TASK-699",
       "TASK-700",
-      "TASK-701"
+      "TASK-701",
+      "TASK-702"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -19320,7 +19354,8 @@
       "TASK-698",
       "TASK-699",
       "TASK-700",
-      "TASK-701"
+      "TASK-701",
+      "TASK-702"
     ],
     "testing-quality": [
       "TASK-384",
@@ -20158,10 +20193,10 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-25T18:36:33.997171+00:00",
+  "last_updated": "2026-12-25T18:43:19.321576+00:00",
   "stats": {
-    "total_nodes": 933,
-    "total_edges": 1167,
+    "total_nodes": 934,
+    "total_edges": 1171,
     "memory_count": 509
   },
   "metadata": {
