@@ -4255,6 +4255,28 @@
           "theory of mind",
           "authentication"
         ]
+      },
+      "TASK-699": {
+        "path": ".agent/tasks/TASK-699-four-user-reports-of-december.md",
+        "title": "Four user reports of December \u2014 the fix of a gate retry is in the pull request, all check runs are read, a GitHub outage is no code failure, and test files do not block parallel runs",
+        "status": "dispatched",
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7245",
+          "https://github.com/qf-studio/pilot/issues/7243",
+          "https://github.com/qf-studio/pilot/issues/7244",
+          "https://github.com/qf-studio/studio-sdk/issues/204",
+          "https://github.com/qf-studio/studio-sdk/issues/205"
+        ],
+        "concepts": [
+          "deployment",
+          "knowledge",
+          "simplification",
+          "api",
+          "workflow",
+          "testing",
+          "context",
+          "markers"
+        ]
       }
     },
     "memories": {
@@ -16838,6 +16860,41 @@
       "from": "mem-372",
       "to": "TASK-698",
       "type": "learned-from"
+    },
+    {
+      "from": "TASK-699",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-699",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-699",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-699",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-699",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-699",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-699",
+      "to": "markers",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17059,7 +17116,8 @@
       "count-source-must-see-every-execute-caller",
       "TASK-694",
       "TASK-695",
-      "TASK-698"
+      "TASK-698",
+      "TASK-699"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17552,7 +17610,8 @@
       "TASK-695",
       "TASK-696",
       "TASK-697",
-      "TASK-698"
+      "TASK-698",
+      "TASK-699"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17921,7 +17980,8 @@
       "TASK-695",
       "TASK-696",
       "TASK-697",
-      "TASK-698"
+      "TASK-698",
+      "TASK-699"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18498,7 +18558,8 @@
       "TASK-694",
       "TASK-695",
       "TASK-696",
-      "TASK-697"
+      "TASK-697",
+      "TASK-699"
     ],
     "labels": [
       "mem-100",
@@ -18581,7 +18642,8 @@
       "TASK-668",
       "TASK-672",
       "TASK-690",
-      "TASK-695"
+      "TASK-695",
+      "TASK-699"
     ],
     "memory": [
       "TASK-358",
@@ -19158,7 +19220,8 @@
       "TASK-695",
       "TASK-696",
       "TASK-697",
-      "TASK-698"
+      "TASK-698",
+      "TASK-699"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19342,7 +19405,8 @@
       "research-agent-experiments-need-a-cd-guard",
       "TASK-692",
       "TASK-695",
-      "mem-372"
+      "mem-372",
+      "TASK-699"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -19904,7 +19968,8 @@
       "mem-306"
     ],
     "simplification": [
-      "TASK-651"
+      "TASK-651",
+      "TASK-699"
     ],
     "documentation": [
       "mem-325",
@@ -19994,10 +20059,10 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-25T10:10:33.718575+00:00",
+  "last_updated": "2026-12-25T13:58:53.536932+00:00",
   "stats": {
-    "total_nodes": 930,
-    "total_edges": 1149,
+    "total_nodes": 931,
+    "total_edges": 1156,
     "memory_count": 509
   },
   "metadata": {
