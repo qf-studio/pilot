@@ -1,6 +1,6 @@
 # TASK-700: The desktop app sends the token of the daemon — and says that it has no access in place of default values
 
-**Status**: 🚀 **12-25 18:33Z: dispatched with the founder's word as [pilot#7260](https://github.com/qf-studio/pilot/issues/7260) (`pilot` + `no-decompose`), after a test of the desktop app of v2.348.0.**
+**Status**: 🚀 **12-25 20:09Z: #7260 is merged ([PR 7264](https://github.com/qf-studio/pilot/pull/7264), 19:10Z) and reviewed; its tests and the type check pass on macOS, and each mutation makes a test fail. One follow-up is dispatched: [pilot#7266](https://github.com/qf-studio/pilot/issues/7266) (the texts name the right command and keys, and the host 0.0.0.0 becomes 127.0.0.1).** Before: 🚀 **12-25 18:33Z: dispatched with the founder's word as [pilot#7260](https://github.com/qf-studio/pilot/issues/7260) (`pilot` + `no-decompose`), after a test of the desktop app of v2.348.0.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -33,10 +33,12 @@ The app shows the true state of autopilot when the config holds the token. When 
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The desktop app sends the token of the config and says when it has no access. (#7260)
+- [x] 1. The desktop app sends the token of the config and says when it has no access. (#7260)
+
+- [ ] 3. The texts of the panel name the right command and keys. (#7266, needs 1)
 
 ### Phase 2: After the release
-- [ ] 2. A look at the app of the release with a stub that needs a token. (operator, needs 1)
+- [ ] 2. A look at the app of the release with a stub that needs a token. (operator, needs 1, 3)
 
 ### Waits for you
 - [x] The go for the ticket.
@@ -122,6 +124,47 @@ In `desktop/app_test.go`, with HOME set to a temporary folder that holds a confi
 
 The browser mode of the same frontend (`desktop/frontend/src/apijs.ts`). A look at a daemon on a different computer. A field in the app to type a token. A new read of the config while the app runs. The desktop package in CI.
 
+### LEG D2 — repo: qf-studio/pilot — title: fix(desktop): the texts of the autopilot panel name the right command and keys, and a bind-all host becomes 127.0.0.1
+
+probe: present qf-studio/pilot func[[:space:]]mcpConfigGatewayURL\(
+probe: present qf-studio/pilot autopilotErrConfig[[:space:]]+=
+probe: absent  qf-studio/pilot func[[:space:]]\(.*Config\)[[:space:]]GatewayURL\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It follows #7260 (PR 7264), which is in no release yet. The review after the merge found:
+
+- The text for a config that cannot be read names pilot doctor. That command drops the load error and checks the default config, so it shows nothing. pilot config validate shows the error (`cmd/pilot/config_cmd.go`).
+- The app reads the config only at its start, and no text says so.
+- A config that has auth.token and a different auth.type gets the text "the daemon needs a token (auth.token in the config)", although the key is there.
+- With gateway.host 0.0.0.0 the app asks http://0.0.0.0. When HTTP_PROXY is set, the Go client sends this request, now with the token, to the proxy, because only localhost and loopback addresses are left out. mcpConfigGatewayURL in `cmd/pilot/mcp.go` maps such a host to 127.0.0.1.
+
+## Scope
+
+1. The three texts in `desktop/app.go`:
+   - "no access: the daemon needs a token (auth.type: api-token and auth.token in the config); start the app again after a change"
+   - "no access: the daemon refused the token of the config; start the app again after a change"
+   - "the config could not be read; run pilot config validate in a terminal to see the cause, and start the app again after a change (an app that starts from the Finder does not see the variables of the shell)"
+2. Move the body of mcpConfigGatewayURL to a method GatewayURL of Config in `internal/config/config.go`, with the default address http://127.0.0.1:9090 when Gateway is nil. `cmd/pilot/mcp.go` and loadGateway in `desktop/app.go` both use it. The result for each present input of pilot mcp stays.
+3. In `docs/content/deployment/desktop-app.mdx` one sentence: start the app again after a change of the config.
+
+## Tests
+
+- In `desktop/app_test.go`: the present tests with the new texts; the hosts 0.0.0.0, :: and an empty host give an address with 127.0.0.1; an IPv6 host such as ::1 gives an address with brackets.
+- In a test file of `internal/config`: a table for GatewayURL with the hosts above, a normal host and a nil Gateway. The present tests of mcpConfigGatewayURL keep their cases.
+
+## Acceptance
+
+- [ ] `go build ./cmd/pilot ./desktop/` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./desktop/ ./internal/config/` passes; paste the output into the PR body.
+- [ ] `go test -count=1 ./cmd/pilot/ -run 'Mcp|MCP'` passes; paste the output into the PR body.
+- [ ] Build the address in loadGateway from host and port with no mapping -> the test with 0.0.0.0 fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A new read of the config while the app runs. The output of pilot doctor for a config that cannot be read. Spaces around auth.token, which the daemon does not remove. A proxy for a host that is not local.
+
 ## Refs
 
 - Test of 12-25 with v2.348.0 (this document, Context).
@@ -133,3 +176,4 @@ The browser mode of the same frontend (`desktop/frontend/src/apijs.ts`). A look 
 ## Refs
 
 - D1 → https://github.com/qf-studio/pilot/issues/7260
+- D2 → https://github.com/qf-studio/pilot/issues/7266

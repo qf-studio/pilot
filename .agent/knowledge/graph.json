@@ -4285,7 +4285,8 @@
         "title": "The desktop app sends the token of the daemon \u2014 and says that it has no access in place of default values",
         "status": "dispatched",
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/7260"
+          "https://github.com/qf-studio/pilot/issues/7260",
+          "https://github.com/qf-studio/pilot/issues/7266"
         ],
         "concepts": [
           "database",
