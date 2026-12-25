@@ -626,6 +626,7 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int) (pro
 	sb.WriteString("3. Implement a COMPLETELY DIFFERENT solution\n")
 	sb.WriteString("4. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
 	sb.WriteString("5. If tests pass, STOP.\n\n")
+	sb.WriteString("Commit the fix before you end.\n")
 	sb.WriteString("Work autonomously. Do not ask for confirmation.\n")
 
 	return sb.String()

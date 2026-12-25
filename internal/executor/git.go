@@ -708,6 +708,13 @@ func (g *GitOperations) statusPaths(ctx context.Context) (stage, skipped []strin
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to enumerate dirty paths: %w", err)
 	}
+	stage, skipped = splitStatusPaths(out)
+	return stage, skipped, nil
+}
+
+// splitStatusPaths is the parse of statusPaths: out is the output of
+// `git status --porcelain -z`.
+func splitStatusPaths(out string) (stage, skipped []string) {
 	// -z output: NUL-terminated entries, each "XY path" (3-char prefix + path).
 	for _, entry := range strings.Split(strings.TrimRight(out, "\x00"), "\x00") {
 		// GH-7136: a rename or copy is two entries, "XY new" and then the old
@@ -723,7 +730,7 @@ func (g *GitOperations) statusPaths(ctx context.Context) (stage, skipped []strin
 		}
 		stage = append(stage, path)
 	}
-	return stage, skipped, nil
+	return stage, skipped
 }
 
 // memoryDocsRelDir and graphJSONRelPath are the Navigator knowledge-graph
