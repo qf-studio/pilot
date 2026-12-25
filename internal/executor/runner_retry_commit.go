@@ -281,9 +281,15 @@ func pathsToUnstage(nameStatus string, untracked map[string]bool) []string {
 // back to the HEAD from before the commit once the ref holds it, so that the
 // refused edits are not the base of the next run.
 //
+// base is the HEAD that the session of the retry started from, "" when it is
+// not known. With nothing to commit and HEAD still at base, no commit holds the
+// edits: the reset before the retry or the session itself removed them. In
+// direct mode base holds no work of the run, so the recovery ref, which can
+// hold an earlier one, stays as it is.
+//
 // Decision: the text holds no output of git: the callers add it to an error
 // that TerminalStatus classifies by its text.
-func (r *Runner) pinRetryEdits(ctx context.Context, task *Task, git *GitOperations, direct bool, log *slog.Logger) string {
+func (r *Runner) pinRetryEdits(ctx context.Context, task *Task, git *GitOperations, direct bool, base string, log *slog.Logger) string {
 	const notKept = "the edits of the quality-gate retry are not kept"
 	pinCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeGitTimeout)
 	defer cancel()
@@ -298,6 +304,13 @@ func (r *Runner) pinRetryEdits(ctx context.Context, task *Task, git *GitOperatio
 	if commitErr != nil {
 		warn("Could not commit the edits of the quality-gate retry without hooks, the recovery ref gets HEAD", commitErr)
 	}
+	noEdits := commitErr == nil && !committed && (base == "" || pinned == base)
+	if noEdits {
+		warn("No edits of the quality-gate retry are left to keep", fmt.Errorf("nothing to commit and HEAD is %s, the retry started from %q", pinned, base))
+		if direct && pinned == base {
+			return notKept
+		}
+	}
 
 	// In an agent workspace CreateRecoveryRef takes the last hand-over of the
 	// run, which can be older than this commit.
@@ -311,7 +324,7 @@ func (r *Runner) pinRetryEdits(ctx context.Context, task *Task, git *GitOperatio
 		warn("Could not keep the edits of the quality-gate retry under a recovery ref", err)
 		return notKept
 	}
-	if commitErr != nil {
+	if commitErr != nil || noEdits {
 		return notKept
 	}
 	kept, err := git.recoveryRefSHA(pinCtx, ref)

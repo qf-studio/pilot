@@ -314,6 +314,7 @@ func (o *retryEditsRun) wantRecoveryRef(t *testing.T, file, want string, subject
 // mutation pin: leave result.Outcome empty -> the case with "rate limit" fails
 // mutation pin: no call of pinRetryEdits -> the case with the hook that always refuses fails
 // mutation pin: no reset after the pin in direct mode -> the case in direct mode fails
+// mutation pin: pinRetryEdits does not compare HEAD with base -> the cases with a rate limit and no edits left fail
 // mutation pin: keep each rename into .agent -> the case with private.md fails
 func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 	setUpFakeGhPRCreatePATH(t)
@@ -368,6 +369,16 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 		writeTestFile(t, filepath.Join(wt, "own.txt"), "own fix\n")
 		runGit(t, wt, "add", "own.txt")
 		runGit(t, wt, "commit", "-m", "fix: own commit")
+	}
+
+	wantNotKept := func(t *testing.T, o *retryEditsRun) {
+		t.Helper()
+		if got := TerminalStatus(o.result); got != "rate_limited" {
+			t.Errorf("TerminalStatus = %q, want rate_limited", got)
+		}
+		if !strings.HasSuffix(o.result.Error, "the edits of the quality-gate retry are not kept") {
+			t.Errorf("the error does not say that the edits are not kept: %s", o.result.Error)
+		}
 	}
 
 	tests := []struct {
@@ -627,6 +638,48 @@ func TestRunner_QualityRetry_CommitsEdits(t *testing.T) {
 					t.Errorf("error = %q, want the prefix %q", o.result.Error, want)
 				}
 				o.wantRecoveryRef(t, "README.md", "retry\n", pinned, first)
+			},
+		},
+		{
+			// The reset before the second retry removed the refused edits.
+			name:   "a refused commit and then a rate limit with no edits left in direct mode",
+			direct: true,
+			hooks:  map[string]string{"pre-commit": "exit 1\n"},
+			firstEdit: func(t *testing.T, wt string) {
+				runGit(t, wt, "update-ref", "refs/pilot-recovery/GH-7245", "HEAD") // Of an earlier run.
+			},
+			gateFailures: 1,
+			retries:      []func(*testing.T, string){editReadme, func(*testing.T, string) {}},
+			rateLimited:  true,
+			check: func(t *testing.T, o *retryEditsRun) {
+				wantNotKept(t, o)
+				if got := strings.TrimSpace(gitOutput(t, o.local, "log", "-1", "--format=%s", "refs/pilot-recovery/GH-7245")); got != first {
+					t.Errorf("the older recovery ref now holds %q, want %q", got, first)
+				}
+			},
+		},
+		{
+			name:         "a refused commit and then a rate limit after the session took the edits back",
+			hooks:        map[string]string{"pre-commit": "exit 1\n"},
+			gateFailures: 1,
+			retries: []func(*testing.T, string){editReadme, func(t *testing.T, wt string) {
+				runGit(t, wt, "reset", "-q", "--hard")
+			}},
+			rateLimited: true,
+			check:       wantNotKept,
+		},
+		{
+			name:         "a refused commit and then a rate limit after the session committed the edits",
+			hooks:        map[string]string{"pre-commit": "test -e second.txt\n"},
+			gateFailures: 1,
+			retries: []func(*testing.T, string){editReadme, func(t *testing.T, wt string) {
+				writeTestFile(t, filepath.Join(wt, "second.txt"), "second\n")
+				runGit(t, wt, "add", "README.md", "second.txt")
+				runGit(t, wt, "commit", "-m", "fix: own commit")
+			}},
+			rateLimited: true,
+			check: func(t *testing.T, o *retryEditsRun) {
+				o.wantRecoveryRef(t, "README.md", "retry\n", "fix: own commit", first)
 			},
 		},
 		{
@@ -891,7 +944,7 @@ func TestQualityRetry_PinInAgentWorkspace(t *testing.T) {
 				e.git.handOverBase = ""
 			}
 
-			text := NewRunner().pinRetryEdits(ctx, &Task{ID: handOverTestTask}, e.git, false, slog.Default())
+			text := NewRunner().pinRetryEdits(ctx, &Task{ID: handOverTestTask}, e.git, false, older, slog.Default())
 
 			ref := recoveryRefName(handOverTestTask)
 			head := wsGit(t, e.ws, "rev-parse", "HEAD")
@@ -925,7 +978,7 @@ func TestQualityRetry_PinWithNoCommit(t *testing.T) {
 	writeTestFile(t, filepath.Join(local, ".git", "index.lock"), "")
 	head := headSHA(t, local)
 
-	text := NewRunner().pinRetryEdits(context.Background(), &Task{ID: "GH-7254"}, NewGitOperations(local), true, slog.Default())
+	text := NewRunner().pinRetryEdits(context.Background(), &Task{ID: "GH-7254"}, NewGitOperations(local), true, strings.TrimSpace(head), slog.Default())
 
 	if !strings.HasSuffix(text, "are not kept") {
 		t.Errorf("text = %q, want that the edits are not kept", text)

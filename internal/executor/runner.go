@@ -6988,6 +6988,21 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 							)
 						}
 
+						// GH-7254: the HEAD this retry starts from, for pinRetryEdits.
+						var retryBase string
+						if commitsRetryEdits(task, git) {
+							baseCtx, baseCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+							sha, baseErr := git.GetCurrentCommitSHA(baseCtx)
+							baseCancel()
+							if baseErr != nil {
+								log.Warn("Could not read HEAD before the quality-gate retry",
+									slog.String("task_id", task.ID),
+									slog.Any("error", baseErr),
+								)
+							}
+							retryBase = sha
+						}
+
 						// Build retry prompt with feedback
 						retryPrompt := r.buildRetryPrompt(task, outcome.RetryFeedback, retryAttempt+1)
 						if refusedCommit != "" && preAttemptSHA == "" {
@@ -7081,7 +7096,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 
 							if refusedCommit != "" {
 								// GH-7254: no commit holds the edits yet.
-								result.Error += "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", log)
+								result.Error += "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", retryBase, log)
 							}
 
 							if !suppressAlert {
@@ -7149,7 +7164,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 							// The error quotes the output of a hook, which
 							// TerminalStatus must not search.
 							result.Outcome = OutcomeQualityGateFailed
-							result.Error = commitErr.Error() + "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", log)
+							result.Error = commitErr.Error() + "; " + r.pinRetryEdits(ctx, task, git, preAttemptSHA != "", retryBase, log)
 							log.Error("Aborting quality-gate retry: the edits of the retry could not be committed",
 								slog.String("task_id", task.ID),
 								slog.Int("retry_attempt", retryAttempt+1),
