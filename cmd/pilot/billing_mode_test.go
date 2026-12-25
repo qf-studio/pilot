@@ -245,6 +245,110 @@ func TestBillingCmd_StatusAndSet(t *testing.T) {
 	})
 }
 
+// TestCallBillingMode_BindAllHost: with a bind-all gateway.host the requests of
+// pilot billing-mode and pilot status go to 127.0.0.1. The Go client sends a
+// request for 0.0.0.0, with its token, to an HTTP proxy (GH-7273).
+func TestCallBillingMode_BindAllHost(t *testing.T) {
+	type seenRequest struct{ method, path, host, auth string }
+	var (
+		mu   sync.Mutex
+		seen []seenRequest
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, seenRequest{r.Method, r.URL.Path, r.Host, r.Header.Get("Authorization")})
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	addr := srv.Listener.Addr().String() // 127.0.0.1:port
+
+	cfg := config.DefaultConfig()
+	cfg.Gateway.Host = "0.0.0.0"
+	cfg.Gateway.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	cfg.Auth.Type = "api-token"
+	cfg.Auth.Token = testutil.FakeBearerToken
+	cfg.Auth.WriteToken = testutil.FakeJWT
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.Save(cfg, path); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	old := cfgFile
+	cfgFile = path
+	t.Cleanup(func() { cfgFile = old })
+
+	runStatus := func(t *testing.T, args ...string) string {
+		t.Helper()
+		return captureStdout(func() {
+			cmd := newStatusCmd()
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Errorf("pilot status %v: %v", args, err)
+			}
+		})
+	}
+
+	tests := []struct {
+		name string
+		call func(t *testing.T)
+		want seenRequest
+	}{
+		{
+			name: "billing-mode GET has the read token",
+			call: func(t *testing.T) {
+				if _, err := callBillingMode(cfg, http.MethodGet, nil); err != nil {
+					t.Errorf("GET: %v", err)
+				}
+			},
+			want: seenRequest{http.MethodGet, "/api/v1/billing-mode", addr, "Bearer " + testutil.FakeBearerToken},
+		},
+		{
+			name: "billing-mode POST has the write token",
+			call: func(t *testing.T) {
+				if _, err := callBillingMode(cfg, http.MethodPost, &billingModeRequestBody{Mode: "config"}); err != nil {
+					t.Errorf("POST: %v", err)
+				}
+			},
+			want: seenRequest{http.MethodPost, "/api/v1/billing-mode", addr, "Bearer " + testutil.FakeJWT},
+		},
+		{
+			name: "status has the read token and prints the address of the request",
+			call: func(t *testing.T) {
+				if out := runStatus(t); !strings.Contains(out, "Gateway: http://"+addr+"\n") {
+					t.Errorf("status output lacks the address http://%s:\n%s", addr, out)
+				}
+			},
+			want: seenRequest{http.MethodGet, "/api/v1/status", addr, "Bearer " + testutil.FakeBearerToken},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mu.Lock()
+			seen = nil
+			mu.Unlock()
+			tt.call(t)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(seen) != 1 || seen[0] != tt.want {
+				t.Errorf("requests = %+v, want one %+v", seen, tt.want)
+			}
+		})
+	}
+
+	t.Run("status --json keeps the address of the config", func(t *testing.T) {
+		var got struct {
+			Gateway string `json:"gateway"`
+		}
+		out := runStatus(t, "--json")
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("decode %q: %v", out, err)
+		}
+		if want := fmt.Sprintf("http://0.0.0.0:%d", cfg.Gateway.Port); got.Gateway != want {
+			t.Errorf("gateway = %q, want %q", got.Gateway, want)
+		}
+	})
+}
+
 func TestStatusCmd_BillingLine(t *testing.T) {
 	statusOutput := func(t *testing.T, body string) string {
 		t.Helper()

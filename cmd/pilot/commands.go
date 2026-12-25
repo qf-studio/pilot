@@ -210,6 +210,7 @@ func newStatusCmd() *cobra.Command {
 
 			if jsonOutput {
 				status := map[string]interface{}{
+					// The address of the config, not of a request: scripts read it.
 					"gateway": fmt.Sprintf("http://%s:%d", cfg.Gateway.Host, cfg.Gateway.Port),
 					"adapters": map[string]bool{
 						"linear":   cfg.Adapters.Linear != nil && cfg.Adapters.Linear.Enabled,
@@ -231,9 +232,10 @@ func newStatusCmd() *cobra.Command {
 
 			fmt.Println("Pilot Status")
 			fmt.Println("───────────────────────────────────────")
-			fmt.Printf("Gateway: %s\n", gatewayBaseURL(cfg))
+			gatewayURL := cfg.GatewayURL()
+			fmt.Printf("Gateway: %s\n", gatewayURL)
 			// GH-5862, GH-6053: best-effort — a stopped daemon just prints nothing.
-			if st, ok := fetchStatusBody(gatewayBaseURL(cfg), cfg.GatewayAuthConfig()); ok {
+			if st, ok := fetchStatusBody(gatewayURL, cfg.GatewayAuthConfig()); ok {
 				printStatusDaemonLines(os.Stdout, st)
 			}
 			fmt.Println()

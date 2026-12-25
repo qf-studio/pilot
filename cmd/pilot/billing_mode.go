@@ -44,12 +44,6 @@ func exitCodeOf(err error) int {
 	return 1
 }
 
-// gatewayBaseURL is the base URL of the daemon's gateway, as pilot status
-// prints it.
-func gatewayBaseURL(cfg *config.Config) string {
-	return fmt.Sprintf("http://%s:%d", cfg.Gateway.Host, cfg.Gateway.Port)
-}
-
 // billingModeBody is the body of GET and a successful POST /api/v1/billing-mode.
 type billingModeBody struct {
 	Mode       string `json:"mode"`
@@ -166,7 +160,7 @@ func parseBillingUntil(s string, now time.Time) (string, error) {
 // that does not answer is exit 2; one that answers with an error is exit 1
 // carrying the gateway's message.
 func callBillingMode(cfg *config.Config, method string, req *billingModeRequestBody) (*billingModeBody, error) {
-	baseURL := gatewayBaseURL(cfg)
+	baseURL := cfg.GatewayURL()
 
 	var payload io.Reader
 	if req != nil {

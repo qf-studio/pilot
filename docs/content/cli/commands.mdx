@@ -413,7 +413,7 @@ Displays current configuration state including gateway address, enabled adapters
 #### Output
 
 The command displays:
-- **Gateway**: HTTP endpoint address (host:port)
+- **Gateway**: address at which the command calls the daemon; a bind-all `gateway.host` (`0.0.0.0`, `::` or empty) shows as `127.0.0.1`. The `gateway` key of `--json` is the address of the config as it is
 - **Billing**: when the daemon is running, one line with the billing mode in force and where it came from, e.g. `billing: api_key (cli), back to subscription at 2026-11-05T09:00:00Z` (the `back to` part appears only while an override has an expiry; older daemons print no line)
 - **Adapters**: Status of each adapter (Linear, Slack, Telegram, GitHub)
 - **Projects**: Configured project paths with context intelligence detection
