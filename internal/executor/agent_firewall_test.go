@@ -552,22 +552,42 @@ case "$*" in *"/dev/tcp/127.0.0.1/%d;"*) echo %s; echo %s1; exit 0 ;; *"/dev/tcp
 
 // GH-6455: a failed result is not kept (pilot start --replace: the port was
 // held by the old daemon); a passed one is.
+// GH-7271: the port is free after held closes, and the kernel can give it to
+// the control listener of the second preflight, where the mock rejects it. So
+// the port is reserved, and the listen stub gives it to that listener first.
+// mutation pin: drop reserveTestPort -> this test fails.
 func TestRunAsFirewallFailedResultIsNotKept(t *testing.T) {
 	held, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := held.Addr().(*net.TCPAddr).Port
+	reserveTestPort(t, port)
+	heldAddr := held.Addr().String()
+	released, gavePort := false, false
+	prev := runAsControlListen
+	runAsControlListen = func(network, address string) (net.Listener, error) {
+		if released && !gavePort {
+			gavePort = true
+			address = heldAddr
+		}
+		return prev(network, address)
+	}
+	t.Cleanup(func() { runAsControlListen = prev })
 	log, sudoLog, err := runFirewallPreflight(t, rejectPort(port), port, 0)
 	requireFirewallRefusal(t, log, err, fmt.Sprintf("cannot listen on the gateway port %d", port))
 	if err := held.Close(); err != nil {
 		t.Fatal(err)
 	}
+	released = true
 	before := firewallProbes(t, sudoLog)
 
 	PreflightRunAsUser(firewallConfig(port, "127.0.0.1"), "", true, 0)
 	if err := RunAsUserPreflightError(); err != nil {
 		t.Fatalf("second preflight with the same settings: %v, want the probes run again and a pass", err)
+	}
+	if !gavePort {
+		t.Fatalf("the control listener of the second preflight was not offered the port %d", port)
 	}
 	afterPass := firewallProbes(t, sudoLog)
 	if afterPass <= before {
