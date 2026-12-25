@@ -269,6 +269,23 @@ func TestMCPServerStatusRunsInProgress(t *testing.T) {
 	}
 }
 
+// mutation pin: the pilot_status description calls each id of blocked_by the id of a run -> this test fails
+func TestMCPServerStatusDescriptionBlockedBy(t *testing.T) {
+	for _, spec := range tools {
+		if spec.name != "pilot_status" {
+			continue
+		}
+		if stale := "the ids of the runs that block the upgrade"; strings.Contains(spec.description, stale) {
+			t.Errorf("pilot_status description still has %q", stale)
+		}
+		if want := "clone-merge, which is no run id"; !strings.Contains(spec.description, want) {
+			t.Errorf("pilot_status description lacks %q", want)
+		}
+		return
+	}
+	t.Fatal("no tool pilot_status in the tool list")
+}
+
 // mutation pin: remove the id check of toolSpec.path -> the case of the id
 // with a slash fails.
 func TestMCPServerRejectsBadArguments(t *testing.T) {

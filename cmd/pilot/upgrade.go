@@ -791,8 +791,11 @@ const cloneMergeTaskID = "clone-merge"
 // also waits for a merge in a project clone (GH-7222). A merge can outlive its
 // chat turn and is no task of the inner checker; a restart in the middle of
 // one leaves half-written files, and each later update of the clone fails. The
-// time limit of the merge bounds the wait: one that hangs holds an upgrade for
-// 30 minutes and its wait delay at most.
+// time limit of the merge bounds the wait: one that hangs ends after 30 minutes
+// and its wait delay. The upgrade can be held longer than that: a merge that
+// outlasts the first drain window is read only once per poll of the passive
+// wait, so up to one upgrade.DefaultCheckInterval (5 minutes) more passes after
+// the merge has ended.
 type cloneMergeAwareTaskChecker struct {
 	inner upgrade.TaskChecker
 	// merges returns the count of the merges that run now (executor.CloneMergesInFlight).
