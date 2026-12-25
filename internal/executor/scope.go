@@ -6,8 +6,10 @@ import (
 )
 
 // filePathPattern matches file paths with common source-code extensions.
-// Examples: internal/executor/runner.go, src/app/main.ts, lib/utils.py
-var filePathPattern = regexp.MustCompile(`\b((?:[\w\-]+/)+[\w\-]+\.(?:go|py|ts|tsx|js|jsx|rs|java|rb|css|scss|html|yaml|yml|json|toml|sql|sh|md))\b`)
+// The file name may have more than one dot, but two dots in a row end it.
+// Examples: internal/executor/runner.go, src/app/main.ts, lib/utils.py,
+// web/src/chart/Axis.test.tsx
+var filePathPattern = regexp.MustCompile(`\b((?:[\w\-]+/)+(?:[\w\-]+\.)+(?:go|py|ts|tsx|js|jsx|rs|java|rb|css|scss|html|yaml|yml|json|toml|sql|sh|md))\b`)
 
 // dirOnlyPattern matches directory-only references ending with a slash.
 // Examples: internal/comms/, src/utils/, cmd/pilot/
@@ -29,7 +31,10 @@ var rootConfigFilePattern = regexp.MustCompile(`\b(package(?:-lock)?\.json|tscon
 // and fell through to the unreliable title-word heuristic instead of being
 // recognized as 2 distinct files (GH-4302: canary epic-lifecycle scenario
 // touching version.go + CHANGELOG-CANARY.md collapsed to a single task).
-var bareFilePattern = regexp.MustCompile(`\b([\w\-]+\.(?:go|py|ts|tsx|js|jsx|rs|java|rb|css|scss|html|yaml|yml|json|toml|sql|sh|md))\b`)
+// It reads the whole name, also with more than one dot (vite.config.ts): for
+// web/src/chart/Axis.test.tsx it finds Axis.test.tsx, not test.tsx, so the
+// callers see the "/" before the match and skip it (GH-7244).
+var bareFilePattern = regexp.MustCompile(`\b((?:[\w\-]+\.)+(?:go|py|ts|tsx|js|jsx|rs|java|rb|css|scss|html|yaml|yml|json|toml|sql|sh|md))\b`)
 
 // RootScopeKey is the pseudo-directory used to represent a shared reference to
 // a root-level config/scaffold file (see rootConfigFilePattern).
