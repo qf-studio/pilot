@@ -163,7 +163,7 @@ Disable via config: `executor.navigator.auto_init: false`
 
 ## Current State
 
-**Current Version:** **v2.347.0** (12-23 07:11Z, a hand tag with the founder's word: a person restarts a stalled ticket with the trigger label, the stop leaves true labels, the key `executor.session_model` for chat turns and the Navigator bootstrap, a full Haiku id as the default of trivial tickets). The founder box runs it, on `claude-sonnet-5-6` and `claude-opus-5-6`. The history of the earlier releases is in the GitHub Releases and in `tasks/archive/`.
+**Current Version:** **v2.347.1** (12-24 15:06Z, the daily release: a chat turn fetches and fast-forwards the project clone, so it answers from the newest main; the update runs no hooks and gives the token to GitHub hosts only). The founder box and the canary run it, on `claude-sonnet-5-6` and `claude-opus-5-6`. On main and not released yet (12-25): a slow merge of the clone gets 30 minutes and the self-upgrade waits for it (#7222), the dispatch script asks what ends each wait (#7232). The history of the earlier releases is in the GitHub Releases and in `tasks/archive/`.
 
 **PRIORITY (founder directive 2026-07-26 — supersedes 07-17):** **SaaS/platform UNPARKED — TASK-405 is active work again.** The 07-17 ordering (pointer delivery → pilot reliability → SaaS parked) held while the dispatch-reliability chain was open; that chain closed with v2.246.0 on 07-25. Pointer and pilot reliability remain live tracks but no longer gate S-milestone dispatch. Memory: `founder-priority-pointer-first-saas-parked` (superseded).
 
