@@ -1,6 +1,6 @@
 # TASK-698: A ticket names what ends each wait, lock and limit — a check before the dispatch, and an experiment for a ticket question in Pilot
 
-**Status**: 🚀 **12-25: #7232 is merged ([PR 7234](https://github.com/qf-studio/pilot/pull/7234), 11:17Z), reviewed after the merge, no fault. Founder decision (12-25): no step in the daemon; the planning session asks the question before each dispatch. Two tickets dispatched (`pilot` + `no-decompose`): [pilot#7235](https://github.com/qf-studio/pilot/issues/7235) the script for the question, [pilot#7236](https://github.com/qf-studio/pilot/issues/7236) the set-up wizard (two faults that the experiment found). First use of the question, on these two tickets: four gaps in the script ticket (a SIGTERM left a model call with no end, waiting legs started after a stop, a login error was hidden, the Bedrock variables were removed), repaired before the dispatch; none in the wizard ticket.** Before: 🔎 **12-25 10:40Z: the check is dispatched as [pilot#7232](https://github.com/qf-studio/pilot/issues/7232) (`pilot` + `no-decompose`). The experiment is done, the bar is NOT met: 6 of 7 known ticket faults found (bar 4), but 3 of 10 clean tickets with a false alarm (bar 2). No report was wrong; the extra ones are true and not worth a change. Report: `.agent/system/bench/ticket_question_experiment_2026-12.md`. No step in the daemon. Waits for the founder: the question as a tool of the planning session.** Before: 📝 12-25: planned after one research pass.
+**Status**: ✅ **COMPLETE, archived 12-25 13:15Z. The script for the question (#7235, [PR 7238](https://github.com/qf-studio/pilot/pull/7238), 12:55Z) and the set-up wizard (#7236, [PR 7239](https://github.com/qf-studio/pilot/pull/7239), 12:49Z) are merged and reviewed after the merge; both wait for the next release (the script needs none). Proof: all seven mutations of the two tickets make a test fail; a real run with the program claude on macOS gave two answers in 28 seconds, and a SIGTERM left no process and no folder. PR 7239: no important finding. KNOWN LIMITS of the script (session decision, no ticket): (1) the export honors `export-ignore` of `.gitattributes`, so such files are missing with no warning; no local checkout uses it on 12-25; (2) a run under `nohup` still ends at SIGHUP, with a message; (3) a leg that depends on a leg that is not merged is judged against code without that change (SOP § 2b).** Before: 🚀 **12-25: #7232 is merged ([PR 7234](https://github.com/qf-studio/pilot/pull/7234), 11:17Z), reviewed after the merge, no fault. Founder decision (12-25): no step in the daemon; the planning session asks the question before each dispatch. Two tickets dispatched (`pilot` + `no-decompose`): [pilot#7235](https://github.com/qf-studio/pilot/issues/7235) the script for the question, [pilot#7236](https://github.com/qf-studio/pilot/issues/7236) the set-up wizard (two faults that the experiment found). First use of the question, on these two tickets: four gaps in the script ticket (a SIGTERM left a model call with no end, waiting legs started after a stop, a login error was hidden, the Bedrock variables were removed), repaired before the dispatch; none in the wizard ticket.** Before: 🔎 **12-25 10:40Z: the check is dispatched as [pilot#7232](https://github.com/qf-studio/pilot/issues/7232) (`pilot` + `no-decompose`). The experiment is done, the bar is NOT met: 6 of 7 known ticket faults found (bar 4), but 3 of 10 clean tickets with a false alarm (bar 2). No report was wrong; the extra ones are true and not worth a change. Report: `.agent/system/bench/ticket_question_experiment_2026-12.md`. No step in the daemon. Waits for the founder: the question as a tool of the planning session.** Before: 📝 12-25: planned after one research pass.
 **Created**: 2026-12-25
 **Assignee**: Pilot (ticket 1), session (steps 2 and 3)
 
@@ -38,10 +38,10 @@ A wrong rule in a ticket is found before a run costs time. A ticket that changes
 
 ## Acceptance Criteria
 
-- [ ] The dry run of the dispatch script refuses a leg that has two or more risk words in its Scope and no section on what ends each wait.
-- [ ] A leg with no such words is filed as today, with no new work.
-- [ ] The section is part of the filed issue, so Pilot and its review read it.
-- [ ] The experiment gives a number for found ticket faults and for false alarms, and a written decision: build it or drop it.
+- [x] The dry run of the dispatch script refuses a leg that has two or more risk words in its Scope and no section on what ends each wait.
+- [x] A leg with no such words is filed as today, with no new work.
+- [x] The section is part of the filed issue, so Pilot and its review read it.
+- [x] The experiment gives a number for found ticket faults and for false alarms, and a written decision: build it or drop it.
 
 ---
 
@@ -55,13 +55,13 @@ A wrong rule in a ticket is found before a run costs time. A ticket that changes
 - [x] 3. The result goes to the founder: build the question into Pilot, or drop it. (operator, needs 2)
 
 ### Phase 3: The question as a tool of the planning
-- [ ] 4. A script asks the question for each ticket before the dispatch, and the session reads the answer. (#7235, needs 3)
+- [x] 4. A script asks the question for each ticket before the dispatch, and the session reads the answer. (#7235, needs 3)
 
 ### Side tracks
-- [ ] The set-up wizard finishes a source with "Continue without validation" and forgets a refused token with "Skip". (#7236)
+- [x] The set-up wizard finishes a source with "Continue without validation" and forgets a refused token with "Skip". (#7236)
 
 ### Waits for you
-- [ ] Dispatch of the check, and the go for the experiment.
+- [x] Dispatch of the check, and the go for the experiment.
 
 ---
 
@@ -126,9 +126,9 @@ python3 scripts/nav-dispatch-legs.py .agent/tasks/TASK-698-a-ticket-names-what-e
 
 ## Done
 
-- [ ] The check is on main, and CI runs its tests.
-- [ ] The next dispatched leg with risk words has the section.
-- [ ] The result of the experiment is in `.agent/system/bench/`, and the decision is recorded here.
+- [x] The check is on main, and CI runs its tests.
+- [x] The next dispatched leg with risk words has the section.
+- [x] The result of the experiment is in `.agent/system/bench/`, and the decision is recorded here.
 
 ---
 

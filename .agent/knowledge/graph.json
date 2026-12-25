@@ -4238,9 +4238,9 @@
         ]
       },
       "TASK-698": {
-        "path": ".agent/tasks/TASK-698-a-ticket-names-what-ends-each-wait-and-limit.md",
+        "path": ".agent/tasks/archive/TASK-698-a-ticket-names-what-ends-each-wait-and-limit.md",
         "title": "A ticket names what ends each wait, lock and limit \u2014 a check before the dispatch, and an experiment for a ticket question in Pilot",
-        "status": "dispatched",
+        "status": "completed",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7232",
           "https://github.com/qf-studio/pilot/issues/7235",
