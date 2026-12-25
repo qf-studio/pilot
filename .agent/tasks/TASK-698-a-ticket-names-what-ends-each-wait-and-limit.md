@@ -1,6 +1,6 @@
 # TASK-698: A ticket names what ends each wait, lock and limit — a check before the dispatch, and an experiment for a ticket question in Pilot
 
-**Status**: 🔎 **12-25 10:40Z: the check is dispatched as [pilot#7232](https://github.com/qf-studio/pilot/issues/7232) (`pilot` + `no-decompose`). The experiment is done, the bar is NOT met: 6 of 7 known ticket faults found (bar 4), but 3 of 10 clean tickets with a false alarm (bar 2). No report was wrong; the extra ones are true and not worth a change. Report: `.agent/system/bench/ticket_question_experiment_2026-12.md`. No step in the daemon. Waits for the founder: the question as a tool of the planning session.** Before: 📝 12-25: planned after one research pass.
+**Status**: 🚀 **12-25: #7232 is merged ([PR 7234](https://github.com/qf-studio/pilot/pull/7234), 11:17Z), reviewed after the merge, no fault. Founder decision (12-25): no step in the daemon; the planning session asks the question before each dispatch. Two tickets dispatched (`pilot` + `no-decompose`): [pilot#7235](https://github.com/qf-studio/pilot/issues/7235) the script for the question, [pilot#7236](https://github.com/qf-studio/pilot/issues/7236) the set-up wizard (two faults that the experiment found). First use of the question, on these two tickets: four gaps in the script ticket (a SIGTERM left a model call with no end, waiting legs started after a stop, a login error was hidden, the Bedrock variables were removed), repaired before the dispatch; none in the wizard ticket.** Before: 🔎 **12-25 10:40Z: the check is dispatched as [pilot#7232](https://github.com/qf-studio/pilot/issues/7232) (`pilot` + `no-decompose`). The experiment is done, the bar is NOT met: 6 of 7 known ticket faults found (bar 4), but 3 of 10 clean tickets with a false alarm (bar 2). No report was wrong; the extra ones are true and not worth a change. Report: `.agent/system/bench/ticket_question_experiment_2026-12.md`. No step in the daemon. Waits for the founder: the question as a tool of the planning session.** Before: 📝 12-25: planned after one research pass.
 **Created**: 2026-12-25
 **Assignee**: Pilot (ticket 1), session (steps 2 and 3)
 
@@ -48,11 +48,17 @@ A wrong rule in a ticket is found before a run costs time. A ticket that changes
 ## Route
 
 ### Phase 1: The check before the dispatch
-- [ ] 1. The dispatch script asks for a section on what ends each wait, lock and limit, and the authoring rules explain it. (#7232)
+- [x] 1. The dispatch script asks for a section on what ends each wait, lock and limit, and the authoring rules explain it. (#7232)
 
 ### Phase 2: The experiment
 - [x] 2. A separate question about the ticket runs on old tickets with known faults and on clean tickets, three times each, and changes nothing. (operator)
-- [ ] 3. The result goes to the founder: build the question into Pilot, or drop it. (operator, needs 2)
+- [x] 3. The result goes to the founder: build the question into Pilot, or drop it. (operator, needs 2)
+
+### Phase 3: The question as a tool of the planning
+- [ ] 4. A script asks the question for each ticket before the dispatch, and the session reads the answer. (#7235, needs 3)
+
+### Side tracks
+- [ ] The set-up wizard finishes a source with "Continue without validation" and forgets a refused token with "Skip". (#7236)
 
 ### Waits for you
 - [ ] Dispatch of the check, and the go for the experiment.
@@ -174,6 +180,115 @@ A check of the text in the bullets. Legs that are filed already. The spec valida
 
 ---
 
+### LEG T2 — repo: qf-studio/pilot — title: feat(scripts): a script asks a model if a rule of a ticket causes a new fault — one call per leg before the dispatch, and the answer is for the writer only
+
+probe: present qf-studio/pilot ^def[[:space:]]parse_legs\(
+probe: present qf-studio/pilot ^def[[:space:]]risk_words\(
+probe: present qf-studio/pilot Does[[:space:]]a[[:space:]]rule[[:space:]]of[[:space:]]this[[:space:]]ticket|does[[:space:]]a[[:space:]]rule[[:space:]]of[[:space:]]this[[:space:]]ticket
+probe: absent  qf-studio/pilot ^def[[:space:]]ask_leg\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+Navigator TASK-698. An experiment of 12-25 (`.agent/system/bench/ticket_question_experiment_2026-12.md`) asked a model one question about 17 old tickets before their code existed: does a rule of the ticket cause a new fault? It found 6 of 7 known faults. It also reports true points that are not worth a change, on 3 of 10 good tickets, so no automatic step uses it. The founder decided on 12-25: the planning session asks the question before each dispatch, and a person or the session reads the answer.
+
+## Scope
+
+1. A new script, plain text: scripts/nav-ticket-question.py. Arguments as in `scripts/nav-dispatch-legs.py`: the task document, one or more --checkout owner/repo=path, and --only with leg ids. More options: --model (default claude-opus-5-6) and --timeout in seconds (default 300, for one call). It loads parse_legs from `scripts/nav-dispatch-legs.py` with importlib and does not copy it.
+2. For each leg it makes a temporary folder, exports origin/main of the checkout of the leg into it with git archive, and removes CLAUDE.md, the folder .claude and the file .mcp.json from the export. The export holds no git history. Legs of one repository share one export. The folder is removed at the end, also after an error, SIGINT (Ctrl-C), SIGTERM or SIGHUP.
+3. A function ask_leg runs the program claude one time for a leg, in the export folder, with the title and the body of the leg on stdin and these arguments: -p, --model, --system-prompt with the question, --tools and --allowedTools with Read,Grep,Glob, --setting-sources with an empty value, --strict-mcp-config, --disable-slash-commands, --no-session-persistence, --output-format text. The environment of the call has no variable whose name starts with GIT_ or CLAUDE, with these exceptions, which the login can need: CLAUDE_CONFIG_DIR, CLAUDE_CODE_OAUTH_TOKEN, and each name that starts with CLAUDE_CODE_USE_ or CLAUDE_CODE_SKIP_ (Bedrock, Vertex).
+4. The question is the text in the section "The question" of `.agent/system/bench/ticket_question_experiment_2026-12.md`, copied word for word into a constant of the script. Do not change its words: the result of the experiment holds for this text only. A comment names the source file.
+5. Up to four legs are asked at the same time. The output has one block for each leg, in the order of the document: the id and the title, then the answer of the model, unchanged.
+6. The exit code is 0 when each leg has an answer, also when an answer reports a fault: the script does not judge. It is 1 when a call failed, reached its limit or gave an empty answer; the block of that leg then says which, with the exit code, the last 300 characters of the error output and the last 300 characters of the standard output: the program writes a login error to the standard output. The other legs still get their answers. It is 2 for a wrong argument or a leg with no checkout.
+7. The script writes nothing into the task document and calls neither gh nor the network by itself.
+8. In `.agent/sops/development/dispatch-task-legs-to-pilot.md` add a step between the dry run and the filing: run the script; for each reported fault decide one of three: repair the text of the leg, name the effect under "Out of scope" with its reason, or drop it as not worth a change; ask again only after a change of a rule. Say that the script does not decide, and that about one good ticket of three gets a remark that is not worth a change. In `CLAUDE.md` add the script to point 4 of the session checklist, in a few words.
+
+### What ends it
+- The call of the model: it ends when the program exits or after --timeout (300 seconds); then the script kills the process group of the call. The person at the terminal waits for it. A call that hangs gives the failure block of its leg and the exit code 1, and the other legs are not stopped.
+- The wait for up to four calls: it ends when each call has ended, by the limit above. A leg that waits for a free place starts only while the script is not stopped.
+- A stop of the script by SIGINT, SIGTERM or SIGHUP: no new call starts, the process group of each call that runs is killed, the temporary folder is removed, and the script exits with 128 plus the number of the signal. After a SIGKILL of the script nothing cleans up; that is accepted.
+
+## Tests
+
+A new file, plain text: scripts/nav_ticket_question_test.py, run by CI with unittest like the other files there. No test calls the real program claude: a small shell script with the name claude in a temporary folder at the front of PATH takes its place and records its arguments, its stdin, its environment and its folder.
+
+- Two legs in a temporary git repository with a ref origin/main: two blocks in the order of the document, also when the second answer comes first; the exit code is 0 when the answer holds a fault.
+- The fake program sees the export of origin/main with no folder .git, no CLAUDE.md, no .claude, and not a file that is only in the working tree.
+- The arguments hold each option of point 3, and the environment has no variable GIT_DIR and no CLAUDECODE.
+- A fake program that sleeps with a child process and a limit of one second: the leg gets its failure block, the exit code is 1, the child is gone, and the other leg has its answer.
+- An exit code of the fake program that is not 0, with its reason only on the standard output: the failure block holds the reason. An empty answer: failure block. The exit code is 1 in both cases.
+- SIGTERM to the script with six legs and fake programs that sleep: the script ends in a short time, no fake program and no child of it is left, legs five and six never started, and the temporary folder is gone.
+- The variables CLAUDE_CODE_USE_BEDROCK and CLAUDE_CONFIG_DIR reach the fake program.
+- The temporary folder is gone after a normal run and after a failed one.
+- The constant of the script is equal to the text in the section "The question" of the report.
+
+## Acceptance
+
+- [ ] `python3 -m unittest scripts/nav_ticket_question_test.py` passes; paste the output into the PR body.
+- [ ] Kill only the program and not its process group at the limit -> the test with the child process fails
+- [ ] Handle only SIGINT and not SIGTERM -> the test with SIGTERM fails
+- [ ] Export the working tree in place of origin/main -> the test of the export fails
+- [ ] Return 1 when an answer holds a fault -> the test of the exit code fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+A step in the daemon or in CI. A change of the pre-flight of `scripts/nav-dispatch-legs.py`. A score or a filter of the answers. A run against tickets that are filed already.
+
+### LEG W1 — repo: qf-studio/pilot — title: fix(onboard): "Continue without validation" finishes the set-up of the ticket source, and "Skip" keeps the config as it was
+
+probe: present qf-studio/pilot ^func[[:space:]]handleValidationFailure\(
+probe: present qf-studio/pilot Continuing[[:space:]]without[[:space:]]validation"
+probe: absent  qf-studio/pilot ^type[[:space:]]validationChoice[[:space:]]
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree.
+
+The first-run wizard `pilot onboard` tests the credentials of a ticket source (`cmd/pilot/onboard_ticket.go`). When the test fails, handleValidationFailure offers three choices. Since GH-6796 the test of a GitHub token is a real API call, so a user with a good token and no network now reaches this menu. Two of its choices are wrong:
+
+- "2 Continue without validation" prints "Continuing without validation" and returns nil. Each caller returns that value at once, so the questions for the repository and the label are not asked, polling is not set and Enabled stays false. The source is off, and the user gets no hint.
+- "3 Skip" returns nil too, but the credentials are already in the config of the state, and `cmd/pilot/onboard.go` saves that config at the end. For GitHub, resolveGitHubToken then prefers the refused token of the config over a good GITHUB_TOKEN or the login of the gh program. When the source had a good token before, it is lost.
+
+The seven sources share this function: GitHub, Linear, Jira, GitLab, Azure DevOps, Asana and Plane. The Slack and Telegram steps in `cmd/pilot/onboard_notify.go` do it right: "Continue anyway" goes on, and "no" changes nothing.
+
+## Scope
+
+1. handleValidationFailure returns the choice of the user and starts nothing itself: a small type validationChoice with three values, retry, proceed and skip. An empty line, an unknown answer and the end of the input are skip, as today. The texts of the menu stay as they are.
+2. Each of the seven set-up functions acts on the choice:
+   - retry: put the config of this source back as it was before this set-up, then run the set-up again.
+   - proceed: go on with the questions after the test exactly as after a good test, and enable the source. The last line says that the connection was not tested, for example "✓ GitHub Issues configured (connection not tested)".
+   - skip: put the config of this source back as it was before this set-up, and return nil.
+3. "As it was before" is a copy of the config of the source from the start of the set-up function, before a default config is made: nil stays nil. The copy must not share a pointer, a slice or a map that the set-up function changes (Polling, ProjectIDs). One helper for all seven functions when that is simple. An early exit before the test ("Skipped - no token provided" and its like) puts the config back in the same way.
+4. Asana with proceed: there is no list of workspaces, so only the question for the workspace id follows, with its rules of today.
+5. Plane with proceed asks for the project pairing as after a good test. No text prints a credential; keep the mask of the Plane step.
+6. No change of the tests of the connections, of the order of the questions, or of the Slack and Telegram steps.
+
+## Tests
+
+In `cmd/pilot/onboard_test.go`, table-driven, with the reader input of the present wizard tests, a server from httptest that answers 401 for GitHub, and package variables that are put back after the test. Use the fake tokens of `internal/testutil/tokens.go`. Where the connection test of a source is a stub that only an empty value fails, make it a package variable so that a test can let it fail.
+
+- For each of the seven sources, choice 2: the source is enabled with polling on, the answers after the menu are in the config, and the output says that the connection was not tested.
+- For each of the seven sources, choice 3 and the end of the input: the config of the source is deeply equal to the one before, one time from nil and one time from a config with an older credential.
+- Choice 1 and then a good credential: the new credential is in the config, and nothing of the first try is left.
+- The case "failed connection test then skip" of `cmd/pilot/onboard_plane_test.go` passes; change it only where it asserts that the refused key stays in the config.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'Onboard|ValidateGitHubConn|ValidationFailure'` passes; paste the output into the PR body.
+- [ ] Return from the GitHub set-up at choice 2 -> its case of the test for choice 2 fails
+- [ ] Keep the credentials in the config at choice 3 -> the test for choice 3 fails
+- [ ] Share the Polling pointer between the copy and the config -> the test for choice 3 from an older config fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+Real connection tests for the sources that have a stub. The text for a rate limit of the GitHub API during the test. The Slack and Telegram steps. The order of the token sources in resolveGitHubToken.
+
+---
+
 ## Refs
 
 - PR 7219 and issue 7216 (the wrong rule), issue 7222 (its replacement).
@@ -186,3 +301,5 @@ A check of the text in the bullets. Legs that are filed already. The spec valida
 ## Refs
 
 - T1 → https://github.com/qf-studio/pilot/issues/7232
+- T2 → https://github.com/qf-studio/pilot/issues/7235
+- W1 → https://github.com/qf-studio/pilot/issues/7236
