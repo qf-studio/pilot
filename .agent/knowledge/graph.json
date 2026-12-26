@@ -4325,7 +4325,8 @@
           "api"
         ],
         "issues": [
-          "https://github.com/qf-studio/pilot/issues/7272"
+          "https://github.com/qf-studio/pilot/issues/7272",
+          "https://github.com/qf-studio/pilot/issues/7279"
         ]
       }
     },
