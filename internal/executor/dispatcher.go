@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/qf-studio/pilot/internal/acceptance"
+	"github.com/qf-studio/pilot/internal/executor/secretpatterns"
 	"github.com/qf-studio/pilot/internal/logging"
 	"github.com/qf-studio/pilot/internal/memory"
 )
@@ -2311,7 +2312,10 @@ func (d *Dispatcher) nextRetryGeneration(taskID, projectPath string) (generation
 // an escalation before the row was held, so without them it would take the hold
 // marker for a decline that counts as no progress, or fall through to the
 // stall carve-out and get a run.
-func (d *Dispatcher) stopAfterFinalOutcome(task *Task, gen int) bool {
+//
+// atRunEnd is true only for SettleFinishedRun; escalateDeterministicFailure
+// has the one rule that depends on it (GH-7279).
+func (d *Dispatcher) stopAfterFinalOutcome(task *Task, gen int, atRunEnd bool) bool {
 	// GH-5232: a model refusal (explicit stop_reason "refusal", classified by
 	// IsRefusalFailure) reproduces identically on every retry — the model
 	// already made a deliberate policy decision about the task as written, and
@@ -2339,7 +2343,7 @@ func (d *Dispatcher) stopAfterFinalOutcome(task *Task, gen int) bool {
 	// the very first occurrence, rather than waiting for
 	// dispatcherRepickHardCap.
 	if isDeterministic, errStr := d.priorClaimWasDeterministicFailure(task.ID, task.ProjectPath); isDeterministic {
-		d.escalateDeterministicFailure(task, gen, errStr)
+		d.escalateDeterministicFailure(task, gen, errStr, atRunEnd)
 		return true
 	}
 
@@ -2378,8 +2382,12 @@ func (d *Dispatcher) stopAfterFinalOutcome(task *Task, gen int) bool {
 // when the task has a newer claim, is done, was cancelled by an operator or is
 // already escalated, or when the dispatcher stops; the check at the pickup then
 // decides as before.
+//
+// GH-7279: it also does nothing for a ticket of another tracker. No comment can
+// be written there, and a tracker that never offers a failed ticket again would
+// leave the row stalled, which the daily brief and the receipts do not read.
 func (d *Dispatcher) SettleFinishedRun(task *Task, execID string) {
-	if task == nil || execID == "" || d.ctx.Err() != nil {
+	if task == nil || execID == "" || d.ctx.Err() != nil || !hasGitHubIssue(task) {
 		return
 	}
 
@@ -2419,7 +2427,7 @@ func (d *Dispatcher) SettleFinishedRun(task *Task, execID string) {
 		return
 	}
 
-	d.stopAfterFinalOutcome(task, gen+1)
+	d.stopAfterFinalOutcome(task, gen+1, true)
 }
 
 // beginWithGenerationRetry wraps ExecutionLifecycle.Begin(task, initial) so a
@@ -2509,7 +2517,7 @@ func (d *Dispatcher) beginClaimWithGenerationRetry(task *Task, initial Status) (
 	// tick (the same bypass class the GH-4502 hard-cap check above
 	// priorClaimWasStalled already exists to prevent for that escalation).
 	if wasEscalated, reason := d.priorClaimWasEscalatedForOperatorAttention(task.ID, task.ProjectPath); wasEscalated {
-		d.escalateStalledTask(task, gen, 0, reason, nil)
+		d.escalateStalledTask(task, gen, 0, reason, nil, false)
 		return "", nil
 	}
 
@@ -2525,7 +2533,7 @@ func (d *Dispatcher) beginClaimWithGenerationRetry(task *Task, initial Status) (
 	// GH-7272: the refusal, deterministic-failure, decline and no-progress
 	// stops, shared with SettleFinishedRun, which reports them when the run
 	// ends. This is the fallback for a run that nobody settled.
-	if d.stopAfterFinalOutcome(task, gen) {
+	if d.stopAfterFinalOutcome(task, gen, false) {
 		return "", nil
 	}
 
@@ -2826,7 +2834,7 @@ func (d *Dispatcher) stallTaskAfterRepickHardCap(task *Task, gen, consecutiveDro
 		"reason":            "repick_hard_cap_stalled",
 		"consecutive_drops": fmt.Sprintf("%d", consecutiveDrops),
 		"hard_cap":          fmt.Sprintf("%d", dispatcherRepickHardCap),
-	})
+	}, false)
 }
 
 // stallTaskAfterStallCap marks the task's claimed execution "stalled" and
@@ -2847,7 +2855,7 @@ func (d *Dispatcher) stallTaskAfterStallCap(task *Task, gen, stallDrops int) {
 		"reason":      "stall_repick_cap_stalled",
 		"stall_drops": fmt.Sprintf("%d", stallDrops),
 		"stall_cap":   fmt.Sprintf("%d", dispatcherStallRepickCap),
-	})
+	}, false)
 }
 
 // stallTaskAfterInfraCap marks the task's claimed execution "stalled" and
@@ -2866,7 +2874,7 @@ func (d *Dispatcher) stallTaskAfterInfraCap(task *Task, gen, infraDrops int) {
 		"reason":      "infra_repick_cap_stalled",
 		"infra_drops": fmt.Sprintf("%d", infraDrops),
 		"infra_cap":   fmt.Sprintf("%d", dispatcherInfraRepickCap),
-	})
+	}, false)
 }
 
 // stallTaskAfterDecline stalls the task on the first declined run (GH-6033),
@@ -2878,7 +2886,7 @@ func (d *Dispatcher) stallTaskAfterDecline(task *Task, gen int, declineReason st
 	d.escalateStalledTask(task, gen, 1, declinedStalledReasonPrefix+declineReason, map[string]string{
 		"reason":         "declined_stalled",
 		"decline_reason": declineReason,
-	})
+	}, false)
 }
 
 // stallTaskAfterNoProgressCap marks the task's claimed execution "stalled" and
@@ -2900,7 +2908,7 @@ func (d *Dispatcher) stallTaskAfterNoProgressCap(task *Task, gen, runs int, outc
 		"no_progress_runs":   fmt.Sprintf("%d", runs),
 		"no_progress_cap":    fmt.Sprintf("%d", dispatcherNoProgressRepickCap),
 		"latest_run_outcome": outcome,
-	})
+	}, false)
 }
 
 // parseAutoPreservedSHABranch extracts the preserved commit sha and branch
@@ -2955,7 +2963,11 @@ func parseAutoPreservedSHABranch(errStr string) (sha, branch string, ok bool) {
 // adoption text: an auto-preserved commit whose gates cannot run). Its first
 // paragraph stays in front, so the reason keeps the preserved sha and branch
 // that parseAutoPreservedSHABranch reads.
-func (d *Dispatcher) escalateDeterministicFailure(task *Task, gen int, errStr string) {
+//
+// GH-7279: at the end of a run (atRunEnd) a rejected title can have its comment
+// and labels already, from the runner (postTitleRejectionEscalation); then the
+// stop writes none. The pickup always writes them.
+func (d *Dispatcher) escalateDeterministicFailure(task *Task, gen int, errStr string, atRunEnd bool) {
 	reason := deterministicFailureReasonPrefix + errStr
 	if isGateEnvironmentFailure(errStr) {
 		envReason := gateEnvironmentStopReason(errStr)
@@ -2968,7 +2980,7 @@ func (d *Dispatcher) escalateDeterministicFailure(task *Task, gen int, errStr st
 	d.escalateStalledTask(task, gen, 0, reason, map[string]string{
 		"reason":      "deterministic_failure_stalled",
 		"prior_error": errStr,
-	})
+	}, atRunEnd && isTitleRejectedFailure(errStr))
 }
 
 // escalateIdenticalFailureStreak routes a task to the operator-attention
@@ -2988,7 +3000,7 @@ func (d *Dispatcher) escalateIdenticalFailureStreak(task *Task, gen int, errStr 
 		"reason":            "identical_failure_streak_stalled",
 		"consecutive_count": fmt.Sprintf("%d", consecutiveIdenticalFailureThreshold),
 		"prior_error":       errStr,
-	})
+	}, false)
 }
 
 // identicalInfraStreakText is the text of the stop of the GH-6961 infra
@@ -3134,7 +3146,17 @@ func (d *Dispatcher) surfaceRefusalIssue(task *Task, errStr string) {
 // backoff-window expiry — it stays quiet until a human re-arms it (e.g. via
 // SetRepickBackoffState/ClearRepickBackoffState) or the underlying issue is
 // closed.
-func (d *Dispatcher) escalateStalledTask(task *Task, gen, dropCount int, reason string, alertMetadata map[string]string) {
+//
+// GH-7279: reason and the alert metadata are redacted here, before the first
+// use. The store redacts the text it writes, so with the raw text the check
+// for a repeat would not find its own stop. titleRejected is handed to
+// surfaceStalledIssue.
+func (d *Dispatcher) escalateStalledTask(task *Task, gen, dropCount int, reason string, alertMetadata map[string]string, titleRejected bool) {
+	reason = secretpatterns.Redact(reason)
+	for k, v := range alertMetadata {
+		alertMetadata[k] = secretpatterns.Redact(v)
+	}
+
 	_, execID, found, err := d.store.LatestClaimGeneration(task.ID, task.ProjectPath)
 	if err != nil || !found || execID == "" {
 		d.log.Warn("repick cap reached but no claimed execution found to stall",
@@ -3202,7 +3224,7 @@ func (d *Dispatcher) escalateStalledTask(task *Task, gen, dropCount int, reason 
 		slog.Int("generation", gen),
 		slog.String("reason", reason),
 	)
-	d.surfaceStalledIssue(task, reason)
+	d.surfaceStalledIssue(task, reason, titleRejected)
 	if d.runner != nil {
 		d.runner.EmitAlertEvent(AlertEvent{
 			Type:      AlertEventTypeTaskFailed,
@@ -3214,6 +3236,12 @@ func (d *Dispatcher) escalateStalledTask(task *Task, gen, dropCount int, reason 
 			Timestamp: time.Now(),
 		})
 	}
+}
+
+// hasGitHubIssue reports whether the ticket of task is a GitHub issue. An empty
+// SourceAdapter is GitHub.
+func hasGitHubIssue(task *Task) bool {
+	return task.SourceAdapter == "" || task.SourceAdapter == "github"
 }
 
 // surfaceStalledIssue labels a repick-hard-cap-stalled task's GitHub issue
@@ -3238,8 +3266,14 @@ func (d *Dispatcher) escalateStalledTask(task *Task, gen, dropCount int, reason 
 // Best-effort and GitHub-only: a labeling/comment failure is logged, not
 // fatal — the store-side "stalled" status the caller already wrote is the
 // durable source of truth regardless of whether this side channel succeeds.
-func (d *Dispatcher) surfaceStalledIssue(task *Task, reason string) {
-	if task.SourceAdapter != "" && task.SourceAdapter != "github" {
+//
+// titleRejected says that the stop is the end of a run with a rejected title
+// (GH-7279). Then an issue with pilot-title-rejected and pilot-failed gets
+// nothing: the second rejection of the title in this process set both labels
+// and wrote the comment with the repair. A restart takes pilot-failed off, so
+// pilot-title-rejected alone can be from an earlier run.
+func (d *Dispatcher) surfaceStalledIssue(task *Task, reason string, titleRejected bool) {
+	if !hasGitHubIssue(task) {
 		return
 	}
 	issueNum := strings.TrimPrefix(task.ID, "GH-")
@@ -3268,6 +3302,10 @@ func (d *Dispatcher) surfaceStalledIssue(task *Task, reason string) {
 			slog.String("task_id", task.ID), slog.Any("error", err))
 	} else if state.Closed {
 		d.log.Info("stalled-issue surfacing: issue already closed, skipping pilot-blocked label and comment",
+			slog.String("task_id", task.ID))
+		return
+	} else if titleRejected && state.HasLabel(labelPilotTitleRejected) && state.HasLabel(labelPilotFailed) {
+		d.log.Info("stalled-issue surfacing: the title rejection is already reported, skipping pilot-blocked label and comment",
 			slog.String("task_id", task.ID))
 		return
 	}

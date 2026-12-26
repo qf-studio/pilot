@@ -34,6 +34,19 @@ const titleRejectionMaxCount = 2
 // duplication.
 const labelPilotFailed = retryladder.LabelFailed
 
+// labelPilotTitleRejected mirrors adapters/github.LabelTitleRejected, local for
+// the same import-cycle reason.
+const labelPilotTitleRejected = "pilot-title-rejected"
+
+// titleRejectedErrorPrefix starts the error text of a run whose PR the title
+// guard refused (executeWithOptions).
+const titleRejectedErrorPrefix = "PR creation refused"
+
+// isTitleRejectedFailure reports whether errStr is the error of such a run.
+func isTitleRejectedFailure(errStr string) bool {
+	return strings.HasPrefix(errStr, titleRejectedErrorPrefix)
+}
+
 // GH-5077: pilot-failed-retry-N ladder labels mirror
 // adapters/github.LabelFailedRetry1/2/Exhausted (types.go:159-161), defined
 // locally for the same import-cycle reason as labelPilotSuperseded
@@ -283,7 +296,7 @@ func (r *Runner) postTitleRejectionEscalation(ctx context.Context, task *Task) e
 		return fmt.Errorf("post comment: %w", err)
 	}
 
-	addLabels := []string{labelPilotFailed, "pilot-title-rejected"}
+	addLabels := []string{labelPilotFailed, labelPilotTitleRejected}
 	var removeLabels []string
 	// GH-5077: advance the pilot-failed-retry-N ladder in the same label
 	// mutation as the pilot-failed application itself — a separate follow-up

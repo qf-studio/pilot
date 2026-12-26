@@ -52,7 +52,7 @@ func TestEscalateStalledTask_IdempotenceKeyStability_GH4823(t *testing.T) {
 		{
 			name: "deterministic failure",
 			invoke: func(d *Dispatcher, task *Task) {
-				d.escalateDeterministicFailure(task, 0, "exit status 1: permission denied")
+				d.escalateDeterministicFailure(task, 0, "exit status 1: permission denied", false)
 			},
 		},
 		{
@@ -146,14 +146,14 @@ func TestEscalateStalledTask_ProseOnlyChangeBreaksIdempotence_GH4823(t *testing.
 
 	dispatcher.escalateStalledTask(task, 0, dispatcherRepickHardCap,
 		"repick backoff hard cap reached: 5 consecutive failed re-picks (cap=5) — stopping automatic retries, manual re-arm required",
-		map[string]string{"reason": "repick_hard_cap_stalled"})
+		map[string]string{"reason": "repick_hard_cap_stalled"}, false)
 
 	// Same dropCount/cap baked in, prose reworded — simulates an unrelated
 	// future edit to the message template with no code-level protocol
 	// change intended.
 	dispatcher.escalateStalledTask(task, 0, dispatcherRepickHardCap,
 		"repick backoff hard cap reached: 5 consecutive failed re-picks (cap=5). Stopping automatic retries; a human must manually re-arm this task.",
-		map[string]string{"reason": "repick_hard_cap_stalled"})
+		map[string]string{"reason": "repick_hard_cap_stalled"}, false)
 
 	if len(processor.events) != 2 {
 		t.Fatalf("expected 2 alerts (reworded reason not recognized as idempotent — known limitation), got %d: %+v", len(processor.events), processor.events)
