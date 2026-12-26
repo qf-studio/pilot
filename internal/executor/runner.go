@@ -31,7 +31,7 @@ import (
 // failures which won't change between retries (e.g. invalid issue title).
 // GH-2402: terminal-classify these so the poller stops the retry loop.
 var permanentFailurePatterns = []string{
-	"PR creation refused",
+	titleRejectedErrorPrefix,
 	// GH-6272: the secret gate refused the push; the same commits hold the same
 	// secret on every retry.
 	pushRefusedMarker,
@@ -7780,7 +7780,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 			normalizedTitle, titleErr := normalizeTitle(task.Title, task.Labels, diffStats)
 			if titleErr != nil {
 				result.Success = false
-				result.Error = fmt.Sprintf("PR creation refused: %v", titleErr)
+				result.Error = fmt.Sprintf("%s: %v", titleRejectedErrorPrefix, titleErr)
 				log.Warn("PR creation refused: non-conventional title",
 					slog.String("task_id", task.ID),
 					slog.String("title", task.Title),

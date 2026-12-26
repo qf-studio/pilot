@@ -3365,7 +3365,8 @@ func (s *Store) UpdateExecutionStatus(id, status string, errorMsg ...string) err
 func (s *Store) UpdateExecutionStatusIfNotTerminal(id, status string, errorMsg ...string) (applied bool, err error) {
 	var errStr *string
 	if len(errorMsg) > 0 && errorMsg[0] != "" {
-		errStr = &errorMsg[0]
+		redacted := secretpatterns.Redact(errorMsg[0]) // GH-7279
+		errStr = &redacted
 	}
 
 	var setClause string

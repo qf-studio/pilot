@@ -76,7 +76,7 @@ func TestSurfaceStalledIssue_SkipsWhenIssueClosed(t *testing.T) {
 	dispatcher := NewDispatcher(store, runner, nil)
 
 	task := &Task{ID: "GH-9101", ProjectPath: t.TempDir(), Title: "Closed head issue", SourceAdapter: "github"}
-	dispatcher.surfaceStalledIssue(task, "repick hard cap reached")
+	dispatcher.surfaceStalledIssue(task, "repick hard cap reached", false)
 
 	if _, err := os.ReadFile(logFile); err == nil {
 		t.Error("expected no gh CLI invocation when the issue is already closed")

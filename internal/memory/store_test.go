@@ -6105,6 +6105,32 @@ func TestUpdateExecutionStatusIfNotTerminal_AppliesFromNonTerminal(t *testing.T)
 	}
 }
 
+// TestUpdateExecutionStatusIfNotTerminal_StoresRedactedError (GH-7279): the
+// error text of the write holds no token, as in the other status writes.
+func TestUpdateExecutionStatusIfNotTerminal_StoresRedactedError(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.SaveExecution(&Execution{ID: "cas-redact", TaskID: "GH-7279", ProjectPath: "/proj", Status: "running"}); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+
+	token := "ghp" + "_" + strings.Repeat("fake", 9)
+	applied, err := store.UpdateExecutionStatusIfNotTerminal("cas-redact", "failed", "blocked: push to https://"+token+"@host refused")
+	if err != nil || !applied {
+		t.Fatalf("UpdateExecutionStatusIfNotTerminal: applied=%v err=%v", applied, err)
+	}
+	exec, err := store.GetExecution("cas-redact")
+	if err != nil {
+		t.Fatalf("GetExecution: %v", err)
+	}
+	if want := "blocked: push to https://<redacted>@host refused"; exec.Error != want {
+		t.Errorf("stored error = %q, want %q", exec.Error, want)
+	}
+}
+
 // TestUpdateExecutionStatusIfNotTerminal_RejectsWhenAlreadyTerminal is the
 // GH-4423 regression test for the TOCTOU class this issue targets: a stale
 // reaper's blind failure-write must not clobber a row that already reached a
