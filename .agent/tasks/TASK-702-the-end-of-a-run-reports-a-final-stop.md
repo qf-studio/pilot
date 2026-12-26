@@ -1,6 +1,6 @@
 # TASK-702: The end of a run reports a final stop — a declined ticket shows its answer at once and not at the next pickup
 
-**Status**: 🚀 **12-25 21:04Z: dispatched with the founder's word as [pilot#7272](https://github.com/qf-studio/pilot/issues/7272) (`pilot` + `no-decompose`). After the release that holds it the console session repeats its test on the canary.** Before: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
+**Status**: 🚀 **12-26 11:15Z: #7272 is merged ([PR 7277](https://github.com/qf-studio/pilot/pull/7277), 12-25 22:22Z) and reviewed; its mutations make a test fail. The review found two side effects and one older fault; one repair is dispatched: [pilot#7279](https://github.com/qf-studio/pilot/issues/7279) (no second comment after a rejected title, a failed run of another tracker stays in the reports, a stored error holds no secret). It should merge before the release of 12-26, 15:00Z.** Before: 🚀 **12-25 21:04Z: dispatched with the founder's word as [pilot#7272](https://github.com/qf-studio/pilot/issues/7272) (`pilot` + `no-decompose`). After the release that holds it the console session repeats its test on the canary.** Before: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -39,10 +39,12 @@ Each stop that is final when the run ends is reported when the run ends.
 ## Route
 
 ### Phase 1: The repair
-- [ ] 1. The end of a run reports a stop that is final. (#7272)
+- [x] 1. The end of a run reports a stop that is final. (#7272)
+
+- [ ] 3. No second comment after a rejected title, and a failed run of another tracker stays in the reports. (#7279, needs 1)
 
 ### Phase 2: The proof
-- [ ] 2. After a release: the console session repeats its test on the canary. (operator, needs 1)
+- [ ] 2. After a release: the console session repeats its test on the canary. (operator, needs 1, 3)
 
 ### Waits for you
 - [x] The dispatch.
@@ -134,6 +136,61 @@ In `cmd/pilot`, beside the present tests of handleIssueGeneric: a run that ends 
 
 The stops that depend on the count of the pickup: the repick cap, the stall cap, the infra cap, a streak of equal failures. A row that is stopped with no comment because the daemon stops in the middle. The two alerts of a stopped run (the end of the run and the stop), which now come close together. Runs with no handler that waits, for example after a restart of the daemon. The backoff after a restart of the ticket.
 
+### LEG R2 — repo: qf-studio/pilot — title: fix(dispatch): the report at the end of a run — no second comment after a rejected title, a failed run of another tracker stays in the reports, and a stored error holds no secret
+
+probe: present qf-studio/pilot func[[:space:]]\(d[[:space:]]\*Dispatcher\)[[:space:]]SettleFinishedRun\(
+probe: absent  qf-studio/pilot func[[:space:]]TestSettleFinishedRun_ParkedIssue\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It follows #7272 (PR 7277), which is in no release yet. The review after the merge found:
+
+- SettleFinishedRun in `internal/executor/dispatcher.go` judges each finished run, also one whose ticket the poller never offers again. A title that is rejected two times has a comment with the repair and the labels pilot-failed and pilot-title-rejected (`internal/executor/title_rejection.go`). The settle then removes pilot-failed, adds pilot-blocked and writes a second comment that says something else. A run that the pre-flight judge cancels gets a second comment too.
+- For Jira, Linear and the other trackers the settle writes no comment (surfaceStalledIssue is for GitHub only), but it changes the row from failed to stalled. A tracker that never offers a failed ticket again kept the row failed before. The daily brief and the receipts read only completed and failed rows, so the run and its cost are missing there now.
+- UpdateExecutionStatusIfNotTerminal in `internal/memory/store.go` stores the error of a failed run with no redaction of secrets; UpdateExecutionStatus and UpdateExecutionStatusIfUnchanged redact it. So a token in an error is in the database as plain text. The raw and the redacted text of one error are also different, and then the check alreadyStalled in escalateStalledTask does not know its own stop, and two callers can both report it.
+
+## Scope
+
+1. SettleFinishedRun does nothing for a task whose SourceAdapter is neither empty nor "github", the same condition as in surfaceStalledIssue. Use one function for it in both places.
+2. A stop that SettleFinishedRun reports writes its status, its event and its alert as today, with one exception: no comment and no label when both are true: the error of this run is a rejected title ("PR creation refused", the text that runner.go writes for it), and the live issue has both labels pilot-title-rejected and pilot-failed. The second rejection of one title sets both and writes the right comment; a restart takes pilot-failed off, so an old pilot-title-rejected alone says nothing about this run. surfaceStalledIssue reads the live issue already (fetchIssueState); the check uses that answer, so there is no more call to GitHub. The row is stopped, so the restart by a person (tryRearmStalled) works as for each other stop. When the issue cannot be read, the comment and the labels are written as today.
+3. The pickup (beginClaimWithGenerationRetry) does not get this rule: a stop there always writes its comment and its labels, as today. Pass the difference as an argument, not as a field of the dispatcher.
+4. UpdateExecutionStatusIfNotTerminal redacts the error text with secretpatterns.Redact, as its two siblings do.
+5. escalateStalledTask compares the stored error with the redacted reason in alreadyStalled, so a row with a stop that holds a secret is known as stopped. The comment and the alert of the stop get the redacted reason too.
+
+### What ends it
+- No wait, lock or limit changes: the read of the issue and the report after it have their one limit of 30 seconds, as today.
+
+## Tests
+
+In `internal/executor/settle_finished_run_test.go`, with fetchIssueState replaced as in the present tests of the package:
+
+- TestSettleFinishedRun_ParkedIssue: a rejected title with pilot-title-rejected and pilot-failed on the ticket: the row is stopped, and the ticket gets no comment and no label change. These get both: a rejected title with no such label; a rejected title with pilot-title-rejected alone; a different deterministic failure with that label still on; a decline with pilot-needs-clarification.
+- A title that is rejected two times, then the steps of its comment (a new title, the two labels off, pilot-retry-ready on): the restart check finds the stopped row and the next pickup starts a run.
+- A pickup that stops a run with a rejected title and that label still writes its comment and its labels.
+- A task of Jira and one of Linear with a deterministic failure: the row stays failed, and GetExecutionsForReceipts has it.
+- A deterministic failure whose text holds a token of a pattern that Redact knows (build it in the test from parts, so that no secret scan finds it): the stored error, the comment and the alert do not hold the token; the settle and a pickup at the same time write one comment.
+
+In a test file of `internal/memory`: UpdateExecutionStatusIfNotTerminal stores the redacted text.
+
+TestHandleIssueGeneric_SettlesDeclinedRun in `cmd/pilot/settle_finished_run_test.go` uses the adapter linear today. Change it to github, with a registered IssueStateChecker and a fake gh program in PATH.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run 'Settle|Decline|Refusal|Deterministic|NoProgress|Repick|Stalled'` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/memory/ -run 'UpdateExecutionStatus|Receipts'` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./cmd/pilot/ -run 'HandleIssueGeneric|Repick|Rearm|Stalled'` passes; paste the output into the PR body.
+- [ ] Leave out the exception -> TestSettleFinishedRun_ParkedIssue fails
+- [ ] Check only the label and not the error of the run -> TestSettleFinishedRun_ParkedIssue fails
+- [ ] Leave out the check of the adapter -> the test with Jira fails
+- [ ] Use the exception at the pickup too -> the test of the pickup with a rejected title fails
+- [ ] Store the raw error in UpdateExecutionStatusIfNotTerminal -> the test in internal/memory fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The second comment on a ticket with pilot-needs-clarification: it tells how to start the ticket again, and the first one does not. Rows that hold a raw error from before this change. The readers of the brief and of the receipts. A stop at the pickup for other trackers, as today. A new claim of the task between the judgement and the write.
+
 ## Refs
 
 - TASK-695 (the known limit), GH-6033, GH-5800, GH-5232, GH-4586.
@@ -145,3 +202,4 @@ The stops that depend on the count of the pickup: the repick cap, the stall cap,
 ## Refs
 
 - R1 → https://github.com/qf-studio/pilot/issues/7272
+- R2 → https://github.com/qf-studio/pilot/issues/7279
