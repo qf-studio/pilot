@@ -4257,9 +4257,9 @@
         ]
       },
       "TASK-699": {
-        "path": ".agent/tasks/TASK-699-four-user-reports-of-december.md",
+        "path": ".agent/tasks/archive/TASK-699-four-user-reports-of-december.md",
         "title": "Four user reports of December \u2014 the fix of a gate retry is in the pull request, all check runs are read, a GitHub outage is no code failure, and test files do not block parallel runs",
-        "status": "dispatched",
+        "status": "completed",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7245",
           "https://github.com/qf-studio/pilot/issues/7250",
@@ -4281,9 +4281,9 @@
         ]
       },
       "TASK-700": {
-        "path": ".agent/tasks/TASK-700-desktop-app-sends-the-gateway-token.md",
+        "path": ".agent/tasks/archive/TASK-700-desktop-app-sends-the-gateway-token.md",
         "title": "The desktop app sends the token of the daemon \u2014 and says that it has no access in place of default values",
-        "status": "dispatched",
+        "status": "completed",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7260",
           "https://github.com/qf-studio/pilot/issues/7266",
@@ -4301,9 +4301,9 @@
         ]
       },
       "TASK-701": {
-        "path": ".agent/tasks/TASK-701-a-hanging-fetch-does-not-block-the-repository.md",
+        "path": ".agent/tasks/archive/TASK-701-a-hanging-fetch-does-not-block-the-repository.md",
         "title": "A fetch that hangs does not block the repository \u2014 a limit for the fetch before a run, and an end that does not wait for its children",
-        "status": "dispatched",
+        "status": "completed",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7263",
           "https://github.com/qf-studio/pilot/issues/7267"

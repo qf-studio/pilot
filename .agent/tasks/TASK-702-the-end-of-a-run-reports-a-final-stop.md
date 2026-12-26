@@ -1,6 +1,6 @@
 # TASK-702: The end of a run reports a final stop — a declined ticket shows its answer at once and not at the next pickup
 
-**Status**: 🚀 **12-26 11:15Z: #7272 is merged ([PR 7277](https://github.com/qf-studio/pilot/pull/7277), 12-25 22:22Z) and reviewed; its mutations make a test fail. The review found two side effects and one older fault; one repair is dispatched: [pilot#7279](https://github.com/qf-studio/pilot/issues/7279) (no second comment after a rejected title, a failed run of another tracker stays in the reports, a stored error holds no secret). It should merge before the release of 12-26, 15:00Z.** Before: 🚀 **12-25 21:04Z: dispatched with the founder's word as [pilot#7272](https://github.com/qf-studio/pilot/issues/7272) (`pilot` + `no-decompose`). After the release that holds it the console session repeats its test on the canary.** Before: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
+**Status**: ✅ **12-26 15:12Z: #7279 is merged ([PR 7281](https://github.com/qf-studio/pilot/pull/7281), 12:15Z) and reviewed; its seven mutations make a test fail. Released in v2.348.1 (12-26 15:05Z); the founder box runs it since 15:09Z. Open: the proof on the canary by the console session.** KNOWN LIMIT (as before #7272): after a title that was rejected two times, a new title alone does not start the ticket; the steps of the comment do. Before: 🚀 **12-26 11:15Z: #7272 is merged ([PR 7277](https://github.com/qf-studio/pilot/pull/7277), 12-25 22:22Z) and reviewed; its mutations make a test fail. The review found two side effects and one older fault; one repair is dispatched: [pilot#7279](https://github.com/qf-studio/pilot/issues/7279) (no second comment after a rejected title, a failed run of another tracker stays in the reports, a stored error holds no secret). It should merge before the release of 12-26, 15:00Z.** Before: 🚀 **12-25 21:04Z: dispatched with the founder's word as [pilot#7272](https://github.com/qf-studio/pilot/issues/7272) (`pilot` + `no-decompose`). After the release that holds it the console session repeats its test on the canary.** Before: 📝 **12-25: planned after a request of the pilot-console session; the cause is checked in the code. Waits for the founder: the dispatch.**
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -41,7 +41,7 @@ Each stop that is final when the run ends is reported when the run ends.
 ### Phase 1: The repair
 - [x] 1. The end of a run reports a stop that is final. (#7272)
 
-- [ ] 3. No second comment after a rejected title, and a failed run of another tracker stays in the reports. (#7279, needs 1)
+- [x] 3. No second comment after a rejected title, and a failed run of another tracker stays in the reports. (#7279, needs 1)
 
 ### Phase 2: The proof
 - [ ] 2. After a release: the console session repeats its test on the canary. (operator, needs 1, 3)

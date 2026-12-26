@@ -1,6 +1,6 @@
 # TASK-701: A fetch that hangs does not block the repository — a limit for the fetch before a run, and an end that does not wait for its children
 
-**Status**: ✅ **12-25 21:04Z: #7267 is merged ([PR 7270](https://github.com/qf-studio/pilot/pull/7270), 20:59Z) and reviewed; its mutation makes a test fail. All code is on main; open: the release of 12-26 (15:00Z).** KNOWN LIMIT (as before #7263): a run that a restart of the daemon cancels during the fetch counts toward the repick cap of 5. Before: 🚀 **12-25 20:11Z: #7263 is merged ([PR 7265](https://github.com/qf-studio/pilot/pull/7265), 19:52Z) and reviewed; each mutation makes a test fail. One small repair is dispatched: [pilot#7267](https://github.com/qf-studio/pilot/issues/7267) (the error names a cancel by the caller again).** KNOWN LIMIT (the choice of the ticket): the 10 minutes are the whole time of one try, so a fetch that is slow but alive is cut too, and there is no config key. Before: 🚀 **12-25: dispatched with the founder's word as [pilot#7263](https://github.com/qf-studio/pilot/issues/7263) (`pilot` + `no-decompose`).** Before: 📝 12-25: planned, each fact checked in the code and with a small test program.
+**Status**: ✅ **COMPLETE, archived 12-26 15:12Z: released in v2.348.1 (12-26 15:05Z); the founder box runs it since 15:09Z.** Before: ✅ **12-25 21:04Z: #7267 is merged ([PR 7270](https://github.com/qf-studio/pilot/pull/7270), 20:59Z) and reviewed; its mutation makes a test fail. All code is on main; open: the release of 12-26 (15:00Z).** KNOWN LIMIT (as before #7263): a run that a restart of the daemon cancels during the fetch counts toward the repick cap of 5. Before: 🚀 **12-25 20:11Z: #7263 is merged ([PR 7265](https://github.com/qf-studio/pilot/pull/7265), 19:52Z) and reviewed; each mutation makes a test fail. One small repair is dispatched: [pilot#7267](https://github.com/qf-studio/pilot/issues/7267) (the error names a cancel by the caller again).** KNOWN LIMIT (the choice of the ticket): the 10 minutes are the whole time of one try, so a fetch that is slow but alive is cut too, and there is no config key. Before: 🚀 **12-25: dispatched with the founder's word as [pilot#7263](https://github.com/qf-studio/pilot/issues/7263) (`pilot` + `no-decompose`).** Before: 📝 12-25: planned, each fact checked in the code and with a small test program.
 **Created**: 2026-12-25
 **Assignee**: Pilot
 
@@ -68,7 +68,7 @@ The commands are in the Acceptance section of the leg.
 
 ## Done
 
-- [ ] The ticket is merged and reviewed, and a release holds it.
+- [x] The ticket is merged and reviewed, and a release holds it.
 
 ---
 
