@@ -4315,9 +4315,9 @@
         ]
       },
       "TASK-702": {
-        "path": ".agent/tasks/TASK-702-the-end-of-a-run-reports-a-final-stop.md",
+        "path": ".agent/tasks/archive/TASK-702-the-end-of-a-run-reports-a-final-stop.md",
         "title": "The end of a run reports a final stop \u2014 a declined ticket shows its answer at once and not at the next pickup",
-        "status": "dispatched",
+        "status": "completed",
         "concepts": [
           "context",
           "deployment",
