@@ -4328,6 +4328,20 @@
           "https://github.com/qf-studio/pilot/issues/7272",
           "https://github.com/qf-studio/pilot/issues/7279"
         ]
+      },
+      "TASK-703": {
+        "path": ".agent/tasks/TASK-703-a-retry-keeps-user-files-and-tells-the-truth.md",
+        "title": "A retry without a worktree \u2014 a local run keeps the files of the user, and the retry prompt tells what the reset removed",
+        "status": "planned",
+        "concepts": [
+          "markers",
+          "knowledge",
+          "testing",
+          "workflow",
+          "context",
+          "api",
+          "deployment"
+        ]
       }
     },
     "memories": {
@@ -17085,6 +17099,41 @@
       "from": "mem-375",
       "to": "TASK-699",
       "type": "learned-from"
+    },
+    {
+      "from": "TASK-703",
+      "to": "markers",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-703",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-703",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-703",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-703",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-703",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-703",
+      "to": "deployment",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17310,7 +17359,8 @@
       "TASK-699",
       "TASK-700",
       "TASK-702",
-      "mem-374"
+      "mem-374",
+      "TASK-703"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17809,7 +17859,8 @@
       "TASK-699",
       "TASK-700",
       "TASK-701",
-      "TASK-702"
+      "TASK-702",
+      "TASK-703"
     ],
     "conversational-bot": [
       "mem-036",
@@ -18183,7 +18234,8 @@
       "TASK-699",
       "TASK-700",
       "TASK-701",
-      "TASK-702"
+      "TASK-702",
+      "TASK-703"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18766,7 +18818,8 @@
       "TASK-696",
       "TASK-697",
       "TASK-699",
-      "TASK-700"
+      "TASK-700",
+      "TASK-703"
     ],
     "labels": [
       "mem-100",
@@ -18850,7 +18903,8 @@
       "TASK-672",
       "TASK-690",
       "TASK-695",
-      "TASK-699"
+      "TASK-699",
+      "TASK-703"
     ],
     "memory": [
       "TASK-358",
@@ -19433,7 +19487,8 @@
       "TASK-701",
       "TASK-702",
       "mem-373",
-      "mem-375"
+      "mem-375",
+      "TASK-703"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19620,7 +19675,8 @@
       "mem-372",
       "TASK-699",
       "mem-374",
-      "mem-375"
+      "mem-375",
+      "TASK-703"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -20273,11 +20329,11 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-25T18:43:19.321576+00:00",
+  "last_updated": "2026-12-27T10:19:42.311043+00:00",
   "stats": {
-    "total_nodes": 934,
-    "total_edges": 1171,
-    "memory_count": 509
+    "total_nodes": 938,
+    "total_edges": 1183,
+    "memory_count": 512
   },
   "metadata": {
     "last_updated": null
