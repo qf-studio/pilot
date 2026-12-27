@@ -1,6 +1,6 @@
 # TASK-703: A retry without a worktree — a local run keeps the files of the user, and the retry prompt tells what the reset removed
 
-**Status**: 📝 **Planned 12-27 10:20Z: two legs, the dry run is clean, three rounds of the ticket question are answered. Not dispatched: the founder's word is open.**
+**Status**: 🚀 **BOTH LEGS DISPATCHED 12-27 11:25Z (founder's word) → B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285), A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) (`pilot` + `no-decompose`); A1 waits for B1.**
 **Created**: 2026-12-27
 **Assignee**: Pilot
 
@@ -52,14 +52,14 @@ A local run never removes a file or an edit of the user. In direct mode, a retry
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. A local run does not remove files or edits of the user.
-- [ ] 2. In direct mode, the retry gets a true text about its last try, and a small failure gets a small repair. (needs 1)
+- [ ] 1. A local run does not remove files or edits of the user. (#7285)
+- [ ] 2. In direct mode, the retry gets a true text about its last try, and a small failure gets a small repair. (#7286, needs 1)
 
 ### Phase 2: After the release
 - [ ] 3. The reporter of #6902 gets the version, and the issue is closed. (operator, needs 2)
 
 ### Waits for you
-- [ ] The dispatch of the two tickets.
+- [x] The dispatch of the two tickets.
 
 ---
 
@@ -257,7 +257,8 @@ The prompt of worktree mode. The reset itself: the work of a rejected attempt is
 
 ## Refs
 
-(filled by the dispatch script)
+- B1 → https://github.com/qf-studio/pilot/issues/7285
+- A1 → https://github.com/qf-studio/pilot/issues/7286
 
 - [#6902](https://github.com/qf-studio/pilot/issues/6902) (report, open) · [PR 7080](https://github.com/qf-studio/pilot/pull/7080) (merged 12-27 10:08Z)
 

@@ -4332,7 +4332,11 @@
       "TASK-703": {
         "path": ".agent/tasks/TASK-703-a-retry-keeps-user-files-and-tells-the-truth.md",
         "title": "A retry without a worktree \u2014 a local run keeps the files of the user, and the retry prompt tells what the reset removed",
-        "status": "planned",
+        "status": "dispatched",
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7285",
+          "https://github.com/qf-studio/pilot/issues/7286"
+        ],
         "concepts": [
           "markers",
           "knowledge",
