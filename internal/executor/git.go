@@ -2375,6 +2375,75 @@ func (g *GitOperations) ResetHardToCommit(ctx context.Context, sha string) error
 	return nil
 }
 
+// maxPreviousAttemptDiffBytes bounds the diff captured before a direct-mode
+// quality-gate reset so a huge or binary change cannot bloat the retry prompt.
+const maxPreviousAttemptDiffBytes = 16 * 1024
+
+// boundedDiffWriter keeps at most limit bytes of git diff output and records
+// whether anything had to be dropped.
+type boundedDiffWriter struct {
+	sb        strings.Builder
+	remaining int
+	truncated bool
+}
+
+func (w *boundedDiffWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if w.remaining <= 0 {
+		w.truncated = true
+		return len(p), nil
+	}
+	if len(p) > w.remaining {
+		w.sb.Write(p[:w.remaining])
+		w.remaining = 0
+		w.truncated = true
+		return len(p), nil
+	}
+	w.sb.Write(p)
+	w.remaining -= len(p)
+	return len(p), nil
+}
+
+// DiffAgainstCommit returns a bounded unified diff of the current working tree
+// relative to ref. It includes changes committed since ref as well as
+// uncommitted tracked edits (untracked files are not included). The boolean
+// reports whether the output was truncated at maxPreviousAttemptDiffBytes.
+func (g *GitOperations) DiffAgainstCommit(ctx context.Context, ref string) (string, bool, error) {
+	if strings.TrimSpace(ref) == "" {
+		return "", false, fmt.Errorf("empty diff baseline")
+	}
+	return g.boundedDiff(ctx, "git diff "+ref, "diff", "--no-color", "--no-ext-diff", ref)
+}
+
+// DiffCommitAgainstParent returns a bounded unified diff of commit against its
+// first parent. It is used for an adopted preserved commit (GH-5718), whose
+// work already sits at HEAD: the retry prompt shows that commit's own change
+// instead of comparing the tree against the commit (which would be empty). The
+// boolean reports whether the output was truncated at
+// maxPreviousAttemptDiffBytes.
+func (g *GitOperations) DiffCommitAgainstParent(ctx context.Context, commit string) (string, bool, error) {
+	if strings.TrimSpace(commit) == "" {
+		return "", false, fmt.Errorf("empty diff commit")
+	}
+	return g.boundedDiff(ctx, "git diff "+commit+"^ "+commit, "diff", "--no-color", "--no-ext-diff", commit+"^", commit)
+}
+
+// boundedDiff runs a diff-producing git command and keeps at most
+// maxPreviousAttemptDiffBytes of its stdout. label is used only in the error.
+func (g *GitOperations) boundedDiff(ctx context.Context, label string, args ...string) (string, bool, error) {
+	cmd := g.gitCmd(ctx, args...)
+	writer := &boundedDiffWriter{remaining: maxPreviousAttemptDiffBytes}
+	var stderr strings.Builder
+	cmd.Stdout = writer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", false, fmt.Errorf("%s failed: %w: %s", label, err, strings.TrimSpace(stderr.String()))
+	}
+	return writer.sb.String(), writer.truncated, nil
+}
+
 // GetDiff returns the diff between the base branch and HEAD.
 // Uses three-dot notation (base...HEAD) to show changes on the current branch.
 func (g *GitOperations) GetDiff(ctx context.Context, baseBranch string) (string, error) {

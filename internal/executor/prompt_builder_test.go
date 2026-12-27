@@ -1373,7 +1373,7 @@ func TestBuildRetryPrompt_StripsInvisibleFromFeedback(t *testing.T) {
 		Description: "Something to retry",
 	}
 
-	prompt := runner.buildRetryPrompt(task, "assertion failed"+hidden, 2)
+	prompt := runner.buildRetryPrompt(task, "assertion failed"+hidden, 2, retryPromptContext{})
 
 	if promptHasInvisible(prompt) {
 		t.Errorf("retry prompt leaked invisible runes: %q", prompt)
@@ -1399,7 +1399,7 @@ func TestBuildRetryPrompt_TellsTheAgentToCommit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tt.task.Description = "Something to retry"
-			prompt := NewRunner().buildRetryPrompt(&tt.task, "gate failed", 1)
+			prompt := NewRunner().buildRetryPrompt(&tt.task, "gate failed", 1, retryPromptContext{})
 			if got := strings.Contains(prompt, commit+end); got != tt.wantCommit {
 				t.Errorf("the prompt holds %q: %v, want %v:\n%s", commit+end, got, tt.wantCommit, prompt)
 			}
@@ -1407,6 +1407,222 @@ func TestBuildRetryPrompt_TellsTheAgentToCommit(t *testing.T) {
 				t.Errorf("the prompt of a LocalMode task speaks of a commit:\n%s", prompt)
 			}
 		})
+	}
+}
+
+// TestBuildRetryPrompt_ResetModeMatchesCleanWorkspace covers the direct-mode
+// quality-gate retry after the clone is hard-reset (GH-4594): the prompt must
+// not tell the agent to inspect or delete work that is no longer in the tree,
+// and must include the captured previous-attempt diff and gate feedback.
+func TestBuildRetryPrompt_ResetModeMatchesCleanWorkspace(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner()
+	task := &Task{
+		ID:          "TEST-44",
+		Title:       "Retry after reset",
+		Description: "Implement the fix",
+	}
+	diff := "diff --git a/foo.go b/foo.go\n+func broken() {}\n"
+
+	prompt := runner.buildRetryPrompt(task, "unit tests failed", 2, retryPromptContext{
+		WorkspaceReset:        true,
+		PreviousDiff:          diff,
+		PreviousDiffTruncated: true,
+	})
+
+	for _, forbidden := range []string{
+		"git diff HEAD~1",
+		"DELETE your previous approach entirely",
+		"Implement a COMPLETELY DIFFERENT solution",
+		"Delete it and start over",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Errorf("reset-mode retry prompt must not contain %q:\n%s", forbidden, prompt)
+		}
+	}
+	for _, want := range []string{
+		"unit tests failed",
+		"reset to the clean pre-attempt baseline",
+		"+func broken() {}",
+		"truncated",
+		"previous attempt's diff",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("reset-mode retry prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+// TestBuildRetryPrompt_ResetModeWithoutDiff verifies reset mode stays coherent
+// when no previous diff could be captured.
+func TestBuildRetryPrompt_ResetModeWithoutDiff(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner()
+	task := &Task{
+		ID:          "TEST-45",
+		Title:       "Retry after reset with no diff",
+		Description: "Implement the fix",
+	}
+
+	prompt := runner.buildRetryPrompt(task, "lint failed", 3, retryPromptContext{
+		WorkspaceReset: true,
+	})
+
+	for _, forbidden := range []string{
+		"git diff HEAD~1",
+		"DELETE your previous approach entirely",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Errorf("reset-mode retry prompt must not contain %q:\n%s", forbidden, prompt)
+		}
+	}
+	for _, want := range []string{
+		"lint failed",
+		"reset to the clean pre-attempt baseline",
+		"diff is unavailable",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("reset-mode retry prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+// TestBuildRetryPrompt_NonResetModeKeepsPreviousApproachWording pins the
+// worktree-mode wording: there the previous attempt is still in the tree.
+func TestBuildRetryPrompt_NonResetModeKeepsPreviousApproachWording(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner()
+	task := &Task{
+		ID:          "TEST-46",
+		Title:       "Retry in worktree",
+		Description: "Implement the fix",
+	}
+
+	prompt := runner.buildRetryPrompt(task, "tests failed", 2, retryPromptContext{})
+
+	for _, want := range []string{
+		"tests failed",
+		"git diff HEAD~1",
+		"DELETE your previous approach entirely",
+		"Implement a COMPLETELY DIFFERENT solution",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("non-reset retry prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "reset to the clean pre-attempt baseline") {
+		t.Errorf("non-reset retry prompt must not claim the workspace was reset:\n%s", prompt)
+	}
+}
+
+// TestBuildRetryPrompt_ResetModeStripsInvisibleFromDiff ensures the captured
+// diff token passes through the prompt sanitization chokepoint too.
+func TestBuildRetryPrompt_ResetModeStripsInvisibleFromDiff(t *testing.T) {
+	t.Parallel()
+	hidden := encodeTagSmuggle("diff inject")
+	runner := NewRunner()
+	task := &Task{
+		ID:          "TEST-47",
+		Title:       "Retry reset sanitization",
+		Description: "Implement the fix",
+	}
+
+	prompt := runner.buildRetryPrompt(task, "tests failed", 2, retryPromptContext{
+		WorkspaceReset: true,
+		PreviousDiff:   "diff --git a/x.go b/x.go\n+// " + hidden + "\n",
+	})
+
+	if promptHasInvisible(prompt) {
+		t.Errorf("reset-mode retry prompt leaked invisible runes: %q", prompt)
+	}
+}
+
+// TestBuildRetryPrompt_AdoptedBaselineShowsParentDiff covers the adopted-work
+// case (GH-5718): the rejected attempt was preserved as a commit that stays at
+// HEAD, so the prompt must show that commit's diff against its parent, say the
+// commit stays as the baseline, and never claim changes were discarded or the
+// diff is unavailable.
+func TestBuildRetryPrompt_AdoptedBaselineShowsParentDiff(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner()
+	task := &Task{
+		ID:          "TEST-48",
+		Title:       "Retry with adopted baseline",
+		Description: "Implement the fix",
+	}
+	diff := "diff --git a/adopted.go b/adopted.go\n+func adopted() {}\n"
+
+	prompt := runner.buildRetryPrompt(task, "unit tests failed", 2, retryPromptContext{
+		WorkspaceReset:        true,
+		AdoptedBaseline:       true,
+		PreviousDiff:          diff,
+		PreviousDiffTruncated: true,
+	})
+
+	for _, forbidden := range []string{
+		"git diff HEAD~1",
+		"DELETE your previous approach entirely",
+		"Implement a COMPLETELY DIFFERENT solution",
+		"Delete it and start over",
+		"discarded",
+		"diff is unavailable",
+		"diff against its parent is unavailable",
+		"reset to the clean pre-attempt baseline",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Errorf("adopted-baseline retry prompt must not contain %q:\n%s", forbidden, prompt)
+		}
+	}
+	for _, want := range []string{
+		"unit tests failed",
+		"stays at HEAD as the baseline",
+		"not rolled back past that commit",
+		"+func adopted() {}",
+		"diff above was truncated",
+		"The adopted commit's diff against its parent",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("adopted-baseline retry prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+// TestBuildRetryPrompt_AdoptedBaselineWithoutDiff verifies the non-fatal
+// fallback when the adopted commit's parent diff could not be captured: the
+// prompt still says the adopted commit stays as the baseline and does not
+// claim the work was discarded or reset.
+func TestBuildRetryPrompt_AdoptedBaselineWithoutDiff(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner()
+	task := &Task{
+		ID:          "TEST-49",
+		Title:       "Retry with adopted baseline and no diff",
+		Description: "Implement the fix",
+	}
+
+	prompt := runner.buildRetryPrompt(task, "lint failed", 2, retryPromptContext{
+		WorkspaceReset:  true,
+		AdoptedBaseline: true,
+	})
+
+	for _, forbidden := range []string{
+		"git diff HEAD~1",
+		"discarded",
+		"reset to the clean pre-attempt baseline",
+		"no tracked changes were captured",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Errorf("adopted-baseline retry prompt must not contain %q:\n%s", forbidden, prompt)
+		}
+	}
+	for _, want := range []string{
+		"lint failed",
+		"stays at HEAD as the baseline",
+		"diff against its parent is unavailable",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("adopted-baseline retry prompt missing %q:\n%s", want, prompt)
+		}
 	}
 }
 
