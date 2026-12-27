@@ -81,6 +81,10 @@ It makes one call per leg (about 30 seconds and 0.6 dollars each, up to four at 
 
 Ask again only after a change of a rule. After each edit repeat the dry run.
 
+Two or three rounds are enough: the points become rarer with each round, and the rest goes under `## Out of scope` or into the task doc as a known limit (mem-375).
+
+Before the first round answer in the leg: who else reads the status, label, error text or row that it changes; what happens to the finished work when the new step fails; and whether the rule holds for other trackers, direct mode and a subtask with no branch.
+
 A leg that depends on a leg that is not merged is judged against code without that change. Read its answer with that in mind.
 
 The script does not decide: exit code 0 says that each leg has an answer, not that the leg is good. About one good ticket of three gets a remark that is not worth a change (`.agent/system/bench/ticket_question_experiment_2026-12.md`). Exit code 1 says that a call failed; the block of that leg gives the reason.

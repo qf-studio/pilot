@@ -11189,6 +11189,19 @@
         ],
         "created": "2026-12-25",
         "last_validated": "2026-12-25"
+      },
+      "mem-375": {
+        "type": "learning",
+        "summary": "Most important faults of 12-25 and 12-26 came from the rules of a ticket and were found by the review after the merge: 4 of 8 tickets needed a repair ticket. Each time the ticket did not say who else reads or writes the state that it changes, or what happens to the work when the new step fails.",
+        "path": "memories/learnings/mem-375.md",
+        "confidence": 0.85,
+        "concepts": [
+          "workflow",
+          "testing",
+          "executor"
+        ],
+        "created": "2026-12-27",
+        "last_validated": "2026-12-27"
       }
     }
   },
@@ -17062,6 +17075,16 @@
       "from": "mem-374",
       "to": "TASK-699",
       "type": "learned-from"
+    },
+    {
+      "from": "mem-375",
+      "to": "TASK-702",
+      "type": "learned-from"
+    },
+    {
+      "from": "mem-375",
+      "to": "TASK-699",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -18368,7 +18391,8 @@
       "mem-332",
       "mem-338",
       "mem-368",
-      "mem-373"
+      "mem-373",
+      "mem-375"
     ],
     "external-contributor": [
       "external-fork-pr-sweeps-stale-agent-state"
@@ -19408,7 +19432,8 @@
       "TASK-700",
       "TASK-701",
       "TASK-702",
-      "mem-373"
+      "mem-373",
+      "mem-375"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19594,7 +19619,8 @@
       "TASK-695",
       "mem-372",
       "TASK-699",
-      "mem-374"
+      "mem-374",
+      "mem-375"
     ],
     "workflow-discipline": [
       "TASK-359",
