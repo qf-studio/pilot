@@ -629,18 +629,33 @@ type retryPromptContext struct {
 // attempt diff and tells the agent to start from the clean baseline. When the
 // attempt was adopted as a preserved commit (GH-5718), the prompt says that
 // commit stays at HEAD as the baseline and shows its diff against its parent.
+// For a task with keepWorkspace (GH-7285) the previous attempt is still in the
+// tree, mixed with the changes of the user, so the prompt asks for a correction
+// with edits and forbids the git commands that discard changes.
 func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retryCtx retryPromptContext) (prompt string) {
 	defer sanitizePromptReturn("buildRetryPrompt", &prompt)
 	var sb strings.Builder
 
 	fmt.Fprintf(&sb, "## Quality Gate Retry (Attempt %d)\n\n", attempt)
-	sb.WriteString("Your PREVIOUS approach FAILED. Do NOT retry the same strategy.\n\n")
+	if task.keepWorkspace {
+		sb.WriteString("The quality gates failed after the previous attempt.\n\n")
+	} else {
+		sb.WriteString("Your PREVIOUS approach FAILED. Do NOT retry the same strategy.\n\n")
+	}
 
 	sb.WriteString("## What Failed\n\n")
 	sb.WriteString(feedback)
 	sb.WriteString("\n\n")
 
-	if retryCtx.WorkspaceReset {
+	if task.keepWorkspace {
+		sb.WriteString("## Workspace State\n\n")
+		sb.WriteString("The changes of the previous attempt are still in the working tree.\n")
+		sb.WriteString("The tree also holds changes that were there before this task. Keep them.\n")
+		if !task.LocalMode {
+			sb.WriteString("The previous attempt can already be in the history; `git log` shows it.\n")
+		}
+		sb.WriteString("\n")
+	} else if retryCtx.WorkspaceReset {
 		sb.WriteString("## Workspace State\n\n")
 		if retryCtx.AdoptedBaseline {
 			sb.WriteString("The previous attempt's work was preserved as an adopted commit and stays at HEAD as the baseline for this retry.\n")
@@ -689,7 +704,14 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retr
 	sb.WriteString("\n\n")
 
 	sb.WriteString("## Instructions\n\n")
-	if retryCtx.WorkspaceReset {
+	if task.keepWorkspace {
+		sb.WriteString("1. Read `git status` and `git diff`.\n")
+		sb.WriteString("2. Correct what the gate feedback above names.\n")
+		sb.WriteString("3. Change your own approach only when the feedback shows that it is wrong, and do that with edits.\n")
+		sb.WriteString("4. Do NOT run `git reset`, `git checkout`, `git restore`, `git clean` or `git stash`.\n")
+		sb.WriteString("5. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
+		sb.WriteString("6. If tests pass, STOP.\n\n")
+	} else if retryCtx.WorkspaceReset {
 		if retryCtx.AdoptedBaseline {
 			sb.WriteString("1. Review the adopted commit's diff above (the adopted commit stays at HEAD as the baseline)\n")
 			sb.WriteString("2. Build on top of the adopted commit and implement a fix that addresses the gate feedback above\n")
