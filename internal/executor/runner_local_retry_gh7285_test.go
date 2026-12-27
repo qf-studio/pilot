@@ -18,8 +18,11 @@ type failingFirstQualityChecker struct {
 	failures int
 }
 
-func (c *failingFirstQualityChecker) Check(_ context.Context) (*QualityOutcome, error) {
+func (c *failingFirstQualityChecker) Check(ctx context.Context) (*QualityOutcome, error) {
 	*c.calls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if *c.calls <= c.failures {
 		return &QualityOutcome{ShouldRetry: true, RetryFeedback: "synthetic gate failure", Attempt: 1}, nil
 	}
