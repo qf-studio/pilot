@@ -605,49 +605,67 @@ func TestRetryCapture_PathsNeverWriteTheIndex(t *testing.T) {
 
 // TestRetryCapture_UndoneCommit pins GH-7300: a path that the attempt committed
 // and then restored with no commit is not a changed path, and the capture of the
-// lists leaves the index as it is.
+// lists leaves the index as it is. A restored binary file stays in the list.
 //
-// mutation pin: no differsInContent in attemptChanged -> this test fails
-// mutation pin: no copy of the index in differsInContent -> this test fails
+// mutation pin: a restored path of both lists stays in the changed paths of attemptChanged -> this test fails
 func TestRetryCapture_UndoneCommit(t *testing.T) {
-	dir := retryRepo(t, ".gitattributes", "*.png binary\n", "text.go", "package x\n", "data.bin", "a\x00b", "image.png", "one\n", "twice.go", "package x\n", "mode.sh", "true\n")
-	base := strings.TrimSpace(headSHA(t, dir))
-	restored := []string{"text.go", "package x\n", "data.bin", "a\x00b", "image.png", "one\n"}
-	commitFiles(t, dir, "feat: attempt", "text.go", "package y\n", "data.bin", "a\x00c", "image.png", "two\n")
-	for i := 0; i < len(restored); i += 2 {
-		writeTestFile(t, filepath.Join(dir, restored[i]), restored[i+1])
-	}
+	for _, agentRoute := range []bool{false, true} {
+		t.Run(fmt.Sprintf("agentRoute=%v", agentRoute), func(t *testing.T) {
+			dir := retryRepo(t, ".gitattributes", "*.png binary\n", "text.go", "package x\n", "a\tb.go", "package x\n",
+				"twice.go", "package x\n", "mode.sh", "true\n", "data.bin", "a\x00b", "image.png", "one\n")
+			base := strings.TrimSpace(headSHA(t, dir))
+			if agentRoute {
+				stubRunAsGOOS(t)
+				mockSudoExec(t)
+				setRunAsStateForTest(t, gitRouteSettings(t, filepath.Dir(dir)), "")
+			}
+			git := NewGitOperations(dir)
+			if _, agent := agentCmdUser(git.gitHardened(context.Background(), "status")); agent != agentRoute {
+				t.Fatalf("agent route = %v, want %v", agent, agentRoute)
+			}
+			index := filepath.Join(dir, ".git", "index")
+			check := func(want []changedPath) {
+				t.Helper()
+				before := readTestFile(t, index)
+				changed, err := git.attemptChanged(context.Background(), base, "")
+				if err != nil || !slices.Equal(changed, want) {
+					t.Errorf("changed = %v, error = %v, want %v", changed, err, want)
+				}
+				if readTestFile(t, index) != before {
+					t.Error("the list wrote the index")
+				}
+			}
 
-	runner, task, git := NewRunner(), &Task{ID: "GH-7300", Description: "task"}, NewGitOperations(dir)
-	index := filepath.Join(dir, ".git", "index")
-	before := readTestFile(t, index)
-	changed, err := git.attemptChanged(context.Background(), base, "")
-	if err != nil || len(changed) != 0 {
-		t.Errorf("changed = %v, error = %v, want no path", changed, err)
-	}
-	if readTestFile(t, index) != before {
-		t.Error("the list wrote the index")
-	}
-	c := runner.captureAttempt(context.Background(), task, git, base, false, slog.Default())
-	prompt := runner.buildRetryPrompt(task, "gate failed", 1, retryPromptContext{WorkspaceReset: true, Previous: c})
-	wantPrompt(t, prompt, []string{gh7286NoChange}, []string{"The changed paths", "could not be read"})
+			commitFiles(t, dir, "feat: attempt", "text.go", "package y\n", "a\tb.go", "package y\n")
+			writeTestFile(t, filepath.Join(dir, "text.go"), "package x\n")
+			writeTestFile(t, filepath.Join(dir, "a\tb.go"), "package x\n")
+			check(nil)
+			runner, task := NewRunner(), &Task{ID: "GH-7300", Description: "task"}
+			c := runner.captureAttempt(context.Background(), task, git, base, false, slog.Default())
+			prompt := runner.buildRetryPrompt(task, "gate failed", 1, retryPromptContext{WorkspaceReset: true, Previous: c})
+			wantPrompt(t, prompt, []string{gh7286NoChange}, []string{"The changed paths", "could not be read"})
 
-	// A path with a second change, or with the old content and a new mode, stays.
-	commitFiles(t, dir, "feat: attempt", "twice.go", "package y\n", "mode.sh", "false\n")
-	writeTestFile(t, filepath.Join(dir, "twice.go"), "package z\n")
-	writeTestFile(t, filepath.Join(dir, "mode.sh"), "true\n")
-	if err := os.Chmod(filepath.Join(dir, "mode.sh"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	want := []changedPath{{"M", "mode.sh"}, {"M", "twice.go"}}
-	if changed, err := git.attemptChanged(context.Background(), base, ""); err != nil || !slices.Equal(changed, want) {
-		t.Errorf("changed = %v, error = %v, want %v", changed, err, want)
-	}
+			// Other content, the old content with a new mode, and the known limit
+			// of the binary files.
+			commitFiles(t, dir, "feat: attempt", "twice.go", "package y\n", "mode.sh", "false\n",
+				"data.bin", "a\x00c", "image.png", "two\n")
+			writeTestFile(t, filepath.Join(dir, "twice.go"), "package z\n")
+			writeTestFile(t, filepath.Join(dir, "mode.sh"), "true\n")
+			if err := os.Chmod(filepath.Join(dir, "mode.sh"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(dir, "data.bin"), "a\x00b")
+			writeTestFile(t, filepath.Join(dir, "image.png"), "one\n")
+			check([]changedPath{{"M", "data.bin"}, {"M", "image.png"}, {"M", "mode.sh"}, {"M", "twice.go"}})
 
-	// With no answer about the content, the paths stay in the list.
-	failGitCommand(t, `*"--git-path index"*`)
-	if changed, err := git.attemptChanged(context.Background(), base, ""); err != nil || len(changed) != 5 {
-		t.Errorf("changed = %v, error = %v, want the 5 committed paths", changed, err)
+			// With no answer about the content, each path stays in the list.
+			logs := captureLog(t)
+			failGitCommand(t, `*"diff --numstat"*`)
+			check([]changedPath{{"M", "a\tb.go"}, {"M", "data.bin"}, {"M", "image.png"}, {"M", "mode.sh"}, {"M", "text.go"}, {"M", "twice.go"}})
+			if !strings.Contains(logs.String(), "Could not compare the content of the changed paths") {
+				t.Errorf("no warning in the log: %s", logs.String())
+			}
+		})
 	}
 }
 

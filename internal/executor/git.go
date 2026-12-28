@@ -2578,7 +2578,7 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 	// same content. Such a file differs neither between the index and the working
 	// tree nor between from and the index.
 	differs := map[string]bool{}
-	undone := false
+	var both []string
 	if to == "" {
 		for _, args := range [][]string{
 			{"ls-files", "--modified", "-z", "--full-name", "--", ":(top)"},
@@ -2589,69 +2589,47 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 				return nil, err
 			}
 			for _, path := range paths {
-				undone = undone || (path != "" && differs[path])
+				if path != "" && differs[path] {
+					both = append(both, path)
+				}
 				differs[path] = true
 			}
 		}
 	}
-	// A path in both lists can hold the content of from again: the attempt
-	// committed a change and then undid it in the working tree only (GH-7300).
-	// Only this read can run a clean filter on a file with a new size. When it
-	// fails, such a path stays in the list.
-	if undone {
-		if paths, err := g.differsInContent(ctx, from); err != nil {
+	// A path in both lists can hold the content and the mode of from again: the
+	// attempt committed a change and then undid it in the working tree only
+	// (GH-7300). git diff --numstat has no entry for such a path. It writes
+	// nothing, but it can run a clean filter. When it fails, each path stays in
+	// the list.
+	//
+	// Known limit: a restored binary file has the entry "- -" and stays in the
+	// list.
+	restored := map[string]bool{}
+	if len(both) > 0 {
+		entries, err := list("diff", "--numstat", "--no-renames", "--no-ext-diff", "-z", from, "--")
+		if err != nil {
 			slog.Warn("Could not compare the content of the changed paths", slog.Any("error", err))
 		} else {
-			differs = paths
+			for _, path := range both {
+				restored[path] = true
+			}
+			for _, entry := range entries {
+				// added TAB deleted TAB path
+				if parts := strings.SplitN(entry, "\t", 3); len(parts) == 3 {
+					delete(restored, parts[2])
+				}
+			}
 		}
 	}
 	var changed []changedPath
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, path := fields[i], fields[i+1]
-		if isAgentStatePath(path) || (to == "" && status == "M" && !differs[path]) {
+		if isAgentStatePath(path) || restored[path] || (to == "" && status == "M" && !differs[path]) {
 			continue
 		}
 		changed = append(changed, changedPath{Status: status, Path: path})
 	}
 	return changed, nil
-}
-
-// differsInContent gives the paths whose content or mode in the working tree is
-// not the one of the commit from, with names from the top of the repository.
-// git diff leaves out a file with only a new time when it can refresh the index,
-// so it gets a copy of the index to write.
-func (g *GitOperations) differsInContent(ctx context.Context, from string) (map[string]bool, error) {
-	pathCmd := g.gitHardened(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
-	out, err := runGitInGroup(pathCmd, pathCmd.Output)
-	if err != nil {
-		return nil, fmt.Errorf("failed to find the index: %w", err)
-	}
-	index, err := os.ReadFile(strings.TrimSuffix(string(out), "\n"))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the index: %w", err)
-	}
-	dir, err := os.MkdirTemp("", "pilot-index-*")
-	if err != nil {
-		return nil, fmt.Errorf("failed to make a folder for a copy of the index: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	indexCopy := filepath.Join(dir, "index")
-	if err := os.WriteFile(indexCopy, index, 0o600); err != nil {
-		return nil, fmt.Errorf("failed to copy the index: %w", err)
-	}
-
-	cmd := g.gitHardened(ctx, "-c", "diff.autoRefreshIndex=true", "-c", "diff.relative=false",
-		"diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, "--")
-	appendGitEnv(cmd, "GIT_INDEX_FILE="+indexCopy)
-	out, err = runGitInGroup(cmd, cmd.Output)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compare the working tree with %s: %w", from, err)
-	}
-	differs := map[string]bool{}
-	for _, path := range strings.Split(string(out), "\x00") {
-		differs[path] = true
-	}
-	return differs, nil
 }
 
 // GetDiff returns the diff between the base branch and HEAD.
