@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -230,7 +231,7 @@ func TestRunner_DirectRetryPrompt_HangingCleanFilter(t *testing.T) {
 	writeTestFile(t, filter, fmt.Sprintf("#!/bin/sh\nrm '%s' 2>/dev/null || exec cat\nsleep 30 &\necho $! > '%s'\nwait\n", flag, pidFile))
 	runGit(t, dir, "config", "filter.slow.clean", "sh '"+filter+"'")
 
-	const limit = 500 * time.Millisecond
+	const limit = time.Second
 	var failed time.Time
 	var untilRetry time.Duration
 	prompts := directRetry{
@@ -375,7 +376,7 @@ func TestRunner_DirectRetryPrompt_ProjectBelowTheTop(t *testing.T) {
 // .gitignore and then removes the file. It names no ignored file that is still
 // there after the reset.
 //
-// mutation pin: --exclude-standard in attemptUntracked -> this test fails
+// mutation pin: no read of the ignored files in attemptUntracked -> this test fails
 // mutation pin: the project path in dropExisting -> this test fails
 func TestRunner_DirectRetryPrompt_NewIgnoredFile(t *testing.T) {
 	dir := retryRepo(t, "sub/.gitignore", "*.env\n", "sub/f.go", "package sub\n")
@@ -557,6 +558,70 @@ func TestRetryCapture_TopOfTheRepository(t *testing.T) {
 	failGitCommand(t, `*"rev-parse --show-toplevel"*`)
 	if c := capture(); !c.UntrackedUnread || c.ChangedUnread || c.DiffUnread || len(c.Untracked) != 0 {
 		t.Errorf("capture = %+v, want only the untracked files as unread", c)
+	}
+}
+
+// TestRetryCapture_IgnoredFolders pins GH-7319: the capture does not list the
+// content of an ignored folder. It names such a folder once, each ignored file
+// that is in no such folder, and no parent folder of an ignored file.
+//
+// mutation pin: the untracked read walks the ignored folders (no --directory in attemptUntracked) -> this test fails
+func TestRetryCapture_IgnoredFolders(t *testing.T) {
+	dir := retryRepo(t, ".gitignore", ".venv/\n", "sub/f.go", "package sub\n")
+	base := strings.TrimSpace(headSHA(t, dir))
+	for _, name := range []string{
+		".venv/lib/a.py", ".venv/lib/b.py", "target/debug/c.o", "sub/vendor/v/v.go",
+		"logs/x/run.out", "node_modules/m/index.js", "new/new.go", "sub/new.go",
+	} {
+		writeTestFile(t, filepath.Join(dir, name), "x\n")
+	}
+	// Of these, only .venv is ignored at the baseline.
+	writeTestFile(t, filepath.Join(dir, ".gitignore"), ".venv/\ntarget/\nvendor/\n*.out\n")
+
+	git := NewGitOperations(dir)
+	c := NewRunner().captureAttempt(context.Background(), &Task{ID: "GH-7319"}, git, base, false, slog.Default())
+	want := []string{"new/new.go", "sub/new.go", ".venv/", "logs/x/run.out", "node_modules/", "sub/vendor/", "target/"}
+	if c.unread() || !slices.Equal(c.Untracked, want) {
+		t.Errorf("untracked = %q, unread = %v, want %q", c.Untracked, c.unread(), want)
+	}
+	if err := git.ResetHardToCommit(context.Background(), base); err != nil {
+		t.Fatal(err)
+	}
+	c.dropExisting()
+	want = []string{"new/new.go", "sub/new.go", "logs/x/run.out", "sub/vendor/", "target/"}
+	if !slices.Equal(c.Untracked, want) {
+		t.Errorf("untracked = %q after the reset, want %q", c.Untracked, want)
+	}
+}
+
+// TestRetryCapture_SlowUntracked pins GH-7319: when the list of the untracked
+// files takes too long, the changed paths and the diff are still read.
+//
+// mutation pin: the untracked read uses the whole limit of captureAttempt -> this test fails
+func TestRetryCapture_SlowUntracked(t *testing.T) {
+	dir := retryRepo(t)
+	base := strings.TrimSpace(headSHA(t, dir))
+	commitFiles(t, dir, "feat: attempt", "feature.go", "package feature\n")
+	next, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not found")
+	}
+	bin := t.TempDir()
+	wrapper := filepath.Join(bin, "git")
+	writeTestFile(t, wrapper, fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *\"ls-files --others\"*) exec sleep 30;; esac\nexec '%s' \"$@\"\n", next))
+	if err := os.Chmod(wrapper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	runner := NewRunner()
+	runner.retryCaptureTimeout = 2 * time.Second
+	c := runner.captureAttempt(context.Background(), &Task{ID: "GH-7319"}, NewGitOperations(dir), base, false, slog.Default())
+	if !c.UntrackedUnread || c.ChangedUnread || c.DiffUnread {
+		t.Errorf("capture = %+v, want only the untracked files as unread", c)
+	}
+	if !slices.Equal(c.Changed, []changedPath{{"A", "feature.go"}}) || !strings.Contains(c.Diff, "+package feature") {
+		t.Errorf("capture = %+v, want the change of feature.go", c)
 	}
 }
 

@@ -65,9 +65,11 @@ func (c *attemptChanges) dropExisting() {
 // used up; they keep its values and have one limit of their own. The diff is the
 // last one, because it runs the clean filters: when one hangs until the limit,
 // the lists are there, and the reset is about to delete the untracked files
-// (GH-7298).
+// (GH-7298). The untracked files get at most half of the limit, so that a slow
+// walk of the folders does not cost the other two parts (GH-7319).
 func (r *Runner) captureAttempt(ctx context.Context, task *Task, git *GitOperations, commit string, againstParent bool, log *slog.Logger) attemptChanges {
-	partCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(r.retryCaptureTimeout, retryCaptureLimit))
+	limit := cmp.Or(r.retryCaptureTimeout, retryCaptureLimit)
+	partCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancel()
 
 	var c attemptChanges
@@ -76,9 +78,11 @@ func (r *Runner) captureAttempt(ctx context.Context, task *Task, git *GitOperati
 		c.Changed, changedErr = git.attemptChanged(partCtx, commit+"^", commit)
 		c.Diff, c.DiffTruncated, diffErr = git.DiffCommitAgainstParent(partCtx, commit)
 	} else {
+		untrackedCtx, cancelUntracked := context.WithTimeout(partCtx, limit/2)
+		defer cancelUntracked()
 		// Without the top, dropExisting cannot tell which files the reset kept.
-		if c.Top, untrackedErr = git.repositoryTop(partCtx); untrackedErr == nil {
-			c.Untracked, untrackedErr = git.attemptUntracked(partCtx)
+		if c.Top, untrackedErr = git.repositoryTop(untrackedCtx); untrackedErr == nil {
+			c.Untracked, untrackedErr = git.attemptUntracked(untrackedCtx)
 		}
 		c.Changed, changedErr = git.attemptChanged(partCtx, commit, "")
 		c.Diff, c.DiffTruncated, diffErr = git.DiffAgainstCommit(partCtx, commit)
