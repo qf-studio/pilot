@@ -1458,6 +1458,10 @@ type Runner struct {
 	// retryCommitTimeout is the limit of the git commands that commit the edits
 	// of a quality-gate retry (GH-7245); finalizeGitTimeout when zero.
 	retryCommitTimeout time.Duration
+	// retryCaptureTimeout is the limit of the git commands of one part of the
+	// attempt that a direct-mode retry resets (GH-7286); retryCaptureLimit when
+	// zero.
+	retryCaptureTimeout time.Duration
 }
 
 // SetRepoAllowlist injects the allowlist used by the sub-issue creation
@@ -6782,6 +6786,9 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 				// retry when git refused it (GH-7254), else "". The next pass then
 				// runs no gates: it starts one more retry with this text.
 				var refusedCommit string
+				// gateFeedback is the feedback of the last gate run that failed; a
+				// pass with refusedCommit runs no gates and keeps it (GH-7286).
+				var gateFeedback string
 
 				for retryAttempt := 0; retryAttempt <= maxAutoRetries; retryAttempt++ {
 					var checker QualityChecker
@@ -6883,6 +6890,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 
 					// Quality gates failed
 					if refusedCommit == "" {
+						gateFeedback = outcome.RetryFeedback
 						log.Warn("Quality gates failed",
 							slog.Bool("should_retry", outcome.ShouldRetry),
 							slog.Int("attempt", outcome.Attempt),
@@ -6974,41 +6982,26 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 							if adoptedBaseline {
 								resetTarget = adoption.sha
 							}
-							// Capture the rejected attempt's diff before the reset
-							// discards it, so the retry prompt can still show what
-							// was tried. Capture failure is non-fatal: the reset and
-							// retry proceed with an "unavailable" note in the prompt.
-							// Use a separate context so a slow diff cannot eat into the
-							// reset's timeout budget.
+							// Capture the rejected attempt's diff and paths before the
+							// reset discards them, so the retry prompt can still show
+							// what was tried. A capture failure is non-fatal: the reset
+							// and the retry proceed, and the prompt says what could not
+							// be read. Each part has a limit of its own, so a slow diff
+							// cannot eat into the reset's timeout budget.
 							//
-							// GH-5718: with an adopted commit the reset target is
-							// already at HEAD, so the reset is a no-op and a tree
-							// diff against it is empty. Show the adopted commit's
-							// diff against its parent instead, and keep the prompt
-							// wording that says the commit stays as the baseline.
+							// GH-5718: an adopted commit stays at HEAD, so show its
+							// change against its parent. GH-7286: what is on top of it,
+							// the work of an earlier retry or a file that the adoption
+							// left out, is removed by the reset and is a part of its own.
 							retryPromptCtx.WorkspaceReset = true
 							retryPromptCtx.AdoptedBaseline = adoptedBaseline
-							diffCtx, diffCancel := context.WithTimeout(context.Background(), 10*time.Second)
-							var prevDiff string
-							var prevDiffTruncated bool
-							var diffErr error
+							retryPromptCtx.RefusedCommit = refusedCommit
+							removed := &retryPromptCtx.Previous
 							if adoptedBaseline {
-								prevDiff, prevDiffTruncated, diffErr = git.DiffCommitAgainstParent(diffCtx, adoption.sha)
-							} else {
-								prevDiff, prevDiffTruncated, diffErr = git.DiffAgainstCommit(diffCtx, resetTarget)
+								retryPromptCtx.Previous = r.captureAttempt(ctx, task, git, adoption.sha, true, log)
+								removed = &retryPromptCtx.RemovedOnTop
 							}
-							diffCancel()
-							if diffErr != nil {
-								log.Warn("Failed to capture previous attempt diff before quality-gate retry reset",
-									slog.String("task_id", task.ID),
-									slog.Int("retry_attempt", retryAttempt+1),
-									slog.Bool("adopted_baseline", adoptedBaseline),
-									slog.Any("error", diffErr),
-								)
-							} else {
-								retryPromptCtx.PreviousDiff = prevDiff
-								retryPromptCtx.PreviousDiffTruncated = prevDiffTruncated
-							}
+							*removed = r.captureAttempt(ctx, task, git, resetTarget, false, log)
 							// GH-4876: use a fresh context for the reset instead of the
 							// (possibly exhausted) attempt ctx, matching the dirt-discard
 							// reset pattern — a parent deadline that has already run out
@@ -7038,6 +7031,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 								slog.Int("retry_attempt", retryAttempt+1),
 								slog.String("sha", resetTarget),
 							)
+							removed.dropExisting(git.ProjectPath())
 						}
 
 						// GH-7254: the HEAD this retry starts from, for pinRetryEdits.
@@ -7056,7 +7050,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						}
 
 						// Build retry prompt with feedback
-						retryPrompt := r.buildRetryPrompt(task, outcome.RetryFeedback, retryAttempt+1, retryPromptCtx)
+						retryPrompt := r.buildRetryPrompt(task, gateFeedback, retryAttempt+1, retryPromptCtx)
 						if refusedCommit != "" && preAttemptSHA == "" {
 							// GH-7254: the edits are still there. In direct mode the
 							// reset above removed them, so the retry starts over.
