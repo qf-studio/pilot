@@ -1,6 +1,6 @@
 # TASK-703: A retry without a worktree — a local run keeps the files of the user, and the retry prompt tells what the reset removed
 
-**Status**: 🚧 **12-28 10:55Z: B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285) is released in v2.348.3 (10:06Z). A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) is merged ([PR 7297](https://github.com/qf-studio/pilot/pull/7297), 10:53Z), reviewed before the merge, five mutations each fail a test. A2 [pilot#7298](https://github.com/qf-studio/pilot/issues/7298) is dispatched (founder's word): two gaps of that review. [pilot#7292](https://github.com/qf-studio/pilot/issues/7292), two rarer cases of lost user files, is in work. Open: the next release and the answer on #6902.**
+**Status**: 🚧 **12-28 10:54Z: B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285) is released in v2.348.3 (10:06Z). A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) is merged ([PR 7297](https://github.com/qf-studio/pilot/pull/7297), 10:53Z), reviewed before the merge, five mutations each fail a test. A2 [pilot#7298](https://github.com/qf-studio/pilot/issues/7298) is dispatched (founder's word): two gaps of that review. [pilot#7292](https://github.com/qf-studio/pilot/issues/7292), two rarer cases of lost user files, is in work. Open: the next release and the answer on #6902.**
 **Created**: 2026-12-27
 **Assignee**: Pilot
 
