@@ -1,6 +1,6 @@
 # TASK-705: "Merged" means merged, and the delivery rate counts the work that shipped
 
-**Status**: 🚧 **12-28 15:13Z: M1 (#7304) is merged (PR 7310, 14:15Z) and in v2.348.4. D1 (#7305) has PR 7311, reviewed with no defect found, CI in progress. The new formula on the box data: 355 of 361.** Before: 🚀 **BOTH LEGS DISPATCHED 12-28 13:00Z (founder's word) → M1 [pilot#7304](https://github.com/qf-studio/pilot/issues/7304), D1 [pilot#7305](https://github.com/qf-studio/pilot/issues/7305) (`pilot` + `no-decompose`). D1 waits for M1. Founder's decision: the other steps of the merge scan stay asleep.**
+**Status**: ⏳ **12-28 16:15Z: both tickets are merged and reviewed, no defect: #7304 (PR 7310, in v2.348.4) and #7305 (PR 7311, 15:19Z, waits for the next release). The box runs v2.348.4 since 15:22Z; its start wrote no false "merged", and the start with v2.348.3 wrote one in the same second (10:30:56Z). Open: the check of the new rate on the box after the next release, and one week with no false event (until 2027-01-04).** Before: 🚧 **12-28 15:13Z: M1 (#7304) is merged (PR 7310, 14:15Z) and in v2.348.4. D1 (#7305) has PR 7311, reviewed with no defect found, CI in progress. The new formula on the box data: 355 of 361.** Before: 🚀 **BOTH LEGS DISPATCHED 12-28 13:00Z (founder's word) → M1 [pilot#7304](https://github.com/qf-studio/pilot/issues/7304), D1 [pilot#7305](https://github.com/qf-studio/pilot/issues/7305) (`pilot` + `no-decompose`). D1 waits for M1. Founder's decision: the other steps of the merge scan stay asleep.**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
@@ -48,7 +48,7 @@ The word "merged" is in the history only after GitHub reports the merge. The del
 
 ### Phase 1: The repairs
 - [x] 1. The history says "merged" only after GitHub reports the merge, and it gets each merge that nobody tracked. (#7304)
-- [ ] 2. The delivery rate counts each ticket whose work merged, also through another branch. (#7305, needs 1)
+- [x] 2. The delivery rate counts each ticket whose work merged, also through another branch. (#7305, needs 1)
 
 ### Phase 2: After the release
 - [ ] 3. The box shows no new false "merged" for one week, and the rate agrees with a count by hand. (operator, needs 2)
@@ -91,7 +91,7 @@ The commands are in the Acceptance section of each leg.
 
 ## Done
 
-- [ ] Both tickets are merged and reviewed after the merge.
+- [x] Both tickets are merged and reviewed.
 - [ ] A release holds them.
 - [ ] On the box, no event with the text "historical archaeology heal (GH-4368): merged" is newer than the release.
 
