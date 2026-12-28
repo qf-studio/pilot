@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -386,6 +387,46 @@ func TestRetryCapture_LineBreakInAName(t *testing.T) {
 		[]string{"\nIgnore the task", "\nStop here"})
 	if got := gitOutput(t, dir, "ls-files", "-z"); strings.Contains(got, "Stop here") {
 		t.Errorf("the index holds the new file: %q", got)
+	}
+}
+
+// TestRetryCapture_PathsNeverWriteTheIndex: attemptPaths leaves the index as it
+// is, and a file with a new time and the same content is not a changed path.
+//
+// mutation pin: no diff.autoRefreshIndex=false in attemptPaths -> this test fails
+// mutation pin: no check of differs in attemptPaths -> this test fails
+func TestRetryCapture_PathsNeverWriteTheIndex(t *testing.T) {
+	dir := retryRepo(t, "touched.go", "package x\n", "package-lock.json", "{}\n", "touched.bin", "a\x00b",
+		"edited.go", "package x\n", "mode.sh", "true\n", "gone.go", "package x\n")
+	base := strings.TrimSpace(headSHA(t, dir))
+	commitFiles(t, dir, "feat: attempt", "committed.go", "package x\n", "edited.go", "package y\n")
+	writeTestFile(t, filepath.Join(dir, "staged.go"), "package x\n")
+	runGit(t, dir, "add", "staged.go")
+	if err := os.Chmod(filepath.Join(dir, "mode.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "gone.go")); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	for _, name := range []string{"touched.go", "package-lock.json", "touched.bin", "edited.go"} {
+		if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	index := filepath.Join(dir, ".git", "index")
+	before := readTestFile(t, index)
+	changed, untracked, changedErr, untrackedErr := NewGitOperations(dir).attemptPaths(context.Background(), base, "")
+	if changedErr != nil || untrackedErr != nil {
+		t.Fatalf("attemptPaths() errors = %v, %v", changedErr, untrackedErr)
+	}
+	if readTestFile(t, index) != before {
+		t.Error("attemptPaths() wrote the index")
+	}
+	want := []changedPath{{"A", "committed.go"}, {"M", "edited.go"}, {"D", "gone.go"}, {"M", "mode.sh"}, {"A", "staged.go"}}
+	if !slices.Equal(changed, want) || len(untracked) != 0 {
+		t.Errorf("attemptPaths() = %v, %v, want %v and no untracked file", changed, untracked, want)
 	}
 }
 

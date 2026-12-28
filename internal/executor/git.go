@@ -2476,9 +2476,9 @@ type changedPath struct {
 // paths of isAgentStatePath are in neither, because Pilot writes there during a
 // run. Each list has its own error, and one that fails does not stop the other.
 //
-// It adds nothing to the index (no git add -N for the new files) and does not
-// read the content of an untracked file, which can be a secret. git diff itself
-// can refresh the cached file times of the index, as git status does.
+// It never writes the index: no git add -N for the new files, and no refresh of
+// the cached file times by git diff (diff.autoRefreshIndex). It does not read the
+// content of an untracked file, which can be a secret.
 func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (changed []changedPath, untracked []string, changedErr, untrackedErr error) {
 	// The untracked files first: that command runs no clean filter.
 	if to == "" {
@@ -2495,20 +2495,46 @@ func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (chan
 		}
 	}
 
+	list := func(args ...string) ([]string, error) {
+		cmd := g.gitHardened(ctx, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
+		out, err := runGitInGroup(cmd, cmd.Output)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list the changed paths: %w", err)
+		}
+		return strings.Split(string(out), "\x00"), nil
+	}
 	args := []string{"diff", "--name-status", "--no-renames", "--no-ext-diff", "-z", from}
 	if to != "" {
 		args = append(args, to)
 	}
-	cmd := g.gitHardened(ctx, append(args, "--")...)
-	out, err := runGitInGroup(cmd, cmd.Output)
+	fields, err := list(append(args, "--")...)
 	if err != nil {
-		return nil, untracked, fmt.Errorf("failed to list the changed paths: %w", err), untrackedErr
+		return nil, untracked, err, untrackedErr
 	}
-	fields := strings.Split(string(out), "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		if !isAgentStatePath(fields[i+1]) {
-			changed = append(changed, changedPath{Status: fields[i], Path: fields[i+1]})
+	// With no refresh, git diff gives M also for a file with a new time and the
+	// same content. Such a file differs neither between the index and the working
+	// tree nor between from and the index.
+	differs := map[string]bool{}
+	if to == "" {
+		for _, args := range [][]string{
+			{"ls-files", "--modified", "-z"},
+			{"diff", "--cached", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, "--"},
+		} {
+			paths, err := list(args...)
+			if err != nil {
+				return nil, untracked, err, untrackedErr
+			}
+			for _, path := range paths {
+				differs[path] = true
+			}
 		}
+	}
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, path := fields[i], fields[i+1]
+		if isAgentStatePath(path) || (to == "" && status == "M" && !differs[path]) {
+			continue
+		}
+		changed = append(changed, changedPath{Status: status, Path: path})
 	}
 	return changed, untracked, nil, untrackedErr
 }
