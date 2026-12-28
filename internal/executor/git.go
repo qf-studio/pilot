@@ -2517,13 +2517,23 @@ func (g *GitOperations) repositoryTop(ctx context.Context) (string, error) {
 // attemptUntracked lists the files of the project folder that git does not
 // track, with names from the top of the repository (GH-7286). It lists no file
 // outside of that folder, because the git clean of ResetHardToCommit keeps such
-// a file (GH-7298). The excluded paths (isExcluded) are in the list and the paths
-// of isAgentStatePath are not, as in attemptChanged.
+// a file (GH-7298). The paths of isAgentStatePath are not in the list, as in
+// attemptChanged, and the content of a folder of defaultExcludeDirs is not, at
+// each depth: that git clean keeps it, and node_modules can be slow to list.
+//
+// Decision: the ignored files are in the list, because the reset first undoes an
+// edit of .gitignore and the git clean then removes the new files which that edit
+// made ignored (GH-7300). The ones that it keeps, such as a .env file, leave the
+// list in attemptChanges.dropExisting.
 //
 // It runs no clean filter, it adds nothing to the index (no git add -N), and it
 // does not read the content of a file, which can be a secret.
 func (g *GitOperations) attemptUntracked(ctx context.Context) ([]string, error) {
-	cmd := g.gitHardened(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--full-name")
+	args := []string{"ls-files", "--others", "-z", "--full-name"}
+	for _, dir := range defaultExcludeDirs {
+		args = append(args, "-x", dir)
+	}
+	cmd := g.gitHardened(ctx, args...)
 	out, err := runGitInGroup(cmd, cmd.Output)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the untracked files: %w", err)
@@ -2568,6 +2578,7 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 	// same content. Such a file differs neither between the index and the working
 	// tree nor between from and the index.
 	differs := map[string]bool{}
+	undone := false
 	if to == "" {
 		for _, args := range [][]string{
 			{"ls-files", "--modified", "-z", "--full-name", "--", ":(top)"},
@@ -2578,8 +2589,20 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 				return nil, err
 			}
 			for _, path := range paths {
+				undone = undone || (path != "" && differs[path])
 				differs[path] = true
 			}
+		}
+	}
+	// A path in both lists can hold the content of from again: the attempt
+	// committed a change and then undid it in the working tree only (GH-7300).
+	// Only this read can run a clean filter on a file with a new size. When it
+	// fails, such a path stays in the list.
+	if undone {
+		if paths, err := g.differsInContent(ctx, from); err != nil {
+			slog.Warn("Could not compare the content of the changed paths", slog.Any("error", err))
+		} else {
+			differs = paths
 		}
 	}
 	var changed []changedPath
@@ -2591,6 +2614,44 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 		changed = append(changed, changedPath{Status: status, Path: path})
 	}
 	return changed, nil
+}
+
+// differsInContent gives the paths whose content or mode in the working tree is
+// not the one of the commit from, with names from the top of the repository.
+// git diff leaves out a file with only a new time when it can refresh the index,
+// so it gets a copy of the index to write.
+func (g *GitOperations) differsInContent(ctx context.Context, from string) (map[string]bool, error) {
+	pathCmd := g.gitHardened(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	out, err := runGitInGroup(pathCmd, pathCmd.Output)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find the index: %w", err)
+	}
+	index, err := os.ReadFile(strings.TrimSuffix(string(out), "\n"))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the index: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "pilot-index-*")
+	if err != nil {
+		return nil, fmt.Errorf("failed to make a folder for a copy of the index: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	indexCopy := filepath.Join(dir, "index")
+	if err := os.WriteFile(indexCopy, index, 0o600); err != nil {
+		return nil, fmt.Errorf("failed to copy the index: %w", err)
+	}
+
+	cmd := g.gitHardened(ctx, "-c", "diff.autoRefreshIndex=true", "-c", "diff.relative=false",
+		"diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, "--")
+	appendGitEnv(cmd, "GIT_INDEX_FILE="+indexCopy)
+	out, err = runGitInGroup(cmd, cmd.Output)
+	if err != nil {
+		return nil, fmt.Errorf("failed to compare the working tree with %s: %w", from, err)
+	}
+	differs := map[string]bool{}
+	for _, path := range strings.Split(string(out), "\x00") {
+		differs[path] = true
+	}
+	return differs, nil
 }
 
 // GetDiff returns the diff between the base branch and HEAD.

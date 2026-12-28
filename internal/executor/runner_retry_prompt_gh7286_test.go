@@ -276,7 +276,6 @@ func TestRunner_DirectRetryPrompt_HangingCleanFilter(t *testing.T) {
 // that the reset removed from the top, and no new file that the reset keeps.
 //
 // mutation pin: no --full-name of git ls-files --modified -> this test fails
-// mutation pin: the project path in dropExisting -> the case with the folder build fails
 func TestRunner_DirectRetryPrompt_ProjectBelowTheTop(t *testing.T) {
 	const edited, added = "sub/f.go", "sub/new.go"
 	tests := []struct {
@@ -371,11 +370,47 @@ func TestRunner_DirectRetryPrompt_ProjectBelowTheTop(t *testing.T) {
 	})
 }
 
+// TestRunner_DirectRetryPrompt_NewIgnoredFile pins GH-7300: the prompt names a
+// new file that the attempt itself made ignored, because the reset restores
+// .gitignore and then removes the file. It names no ignored file that is still
+// there after the reset.
+//
+// mutation pin: --exclude-standard in attemptUntracked -> this test fails
+// mutation pin: the project path in dropExisting -> this test fails
+func TestRunner_DirectRetryPrompt_NewIgnoredFile(t *testing.T) {
+	dir := retryRepo(t, "sub/.gitignore", "*.env\n", "sub/f.go", "package sub\n")
+	path := func(name string) string { return filepath.Join(dir, "sub", name) }
+	writeTestFile(t, path("local.env"), "content-of-the-env-file\n")
+	prompts := directRetry{
+		sessions: []func(){
+			func() { commitFiles(t, dir, "feat: attempt", "sub/feature.go", "package feature\n") },
+			func() {
+				if _, err := os.Stat(path("report.out")); !os.IsNotExist(err) {
+					t.Errorf("report.out is left after the reset: %v", err)
+				}
+				if _, err := os.Stat(path("local.env")); err != nil {
+					t.Errorf("local.env is not left after the reset: %v", err)
+				}
+				commitFiles(t, dir, "fix: retry", "sub/retry.go", "package x\n")
+			},
+		},
+		failures: 1,
+		beforeGateFails: func() {
+			writeTestFile(t, path(".gitignore"), "*.env\n*.out\n")
+			writeTestFile(t, path("report.out"), "content-of-the-new-file\n")
+			writeTestFile(t, path("node_modules/m/index.js"), "x\n")
+		},
+	}.run(t, path(""))
+	wantPrompt(t, prompts[1],
+		[]string{`- M "sub/.gitignore"`, gh7286NewFiles, `- "sub/report.out"`},
+		[]string{"local.env", "node_modules", "content-of-the"})
+}
+
 // TestRunner_DirectRetryPrompt_UnreadList: a list that could not be read is not
 // the same as no change.
 func TestRunner_DirectRetryPrompt_UnreadList(t *testing.T) {
 	dir := retryRepo(t, ".agent/plan.md", "old\n")
-	flag := failGitCommand(t, `*"ls-files --others --exclude-standard -z"*`)
+	flag := failGitCommand(t, `*"ls-files --others -z"*`)
 	if err := os.Remove(flag); err != nil {
 		t.Fatal(err)
 	}
@@ -565,6 +600,54 @@ func TestRetryCapture_PathsNeverWriteTheIndex(t *testing.T) {
 	want := []changedPath{{"A", "committed.go"}, {"M", "edited.go"}, {"D", "gone.go"}, {"M", "mode.sh"}, {"A", "staged.go"}}
 	if !slices.Equal(changed, want) || len(untracked) != 0 {
 		t.Errorf("changed = %v, untracked = %v, want %v and no untracked file", changed, untracked, want)
+	}
+}
+
+// TestRetryCapture_UndoneCommit pins GH-7300: a path that the attempt committed
+// and then restored with no commit is not a changed path, and the capture of the
+// lists leaves the index as it is.
+//
+// mutation pin: no differsInContent in attemptChanged -> this test fails
+// mutation pin: no copy of the index in differsInContent -> this test fails
+func TestRetryCapture_UndoneCommit(t *testing.T) {
+	dir := retryRepo(t, ".gitattributes", "*.png binary\n", "text.go", "package x\n", "data.bin", "a\x00b", "image.png", "one\n", "twice.go", "package x\n", "mode.sh", "true\n")
+	base := strings.TrimSpace(headSHA(t, dir))
+	restored := []string{"text.go", "package x\n", "data.bin", "a\x00b", "image.png", "one\n"}
+	commitFiles(t, dir, "feat: attempt", "text.go", "package y\n", "data.bin", "a\x00c", "image.png", "two\n")
+	for i := 0; i < len(restored); i += 2 {
+		writeTestFile(t, filepath.Join(dir, restored[i]), restored[i+1])
+	}
+
+	runner, task, git := NewRunner(), &Task{ID: "GH-7300", Description: "task"}, NewGitOperations(dir)
+	index := filepath.Join(dir, ".git", "index")
+	before := readTestFile(t, index)
+	changed, err := git.attemptChanged(context.Background(), base, "")
+	if err != nil || len(changed) != 0 {
+		t.Errorf("changed = %v, error = %v, want no path", changed, err)
+	}
+	if readTestFile(t, index) != before {
+		t.Error("the list wrote the index")
+	}
+	c := runner.captureAttempt(context.Background(), task, git, base, false, slog.Default())
+	prompt := runner.buildRetryPrompt(task, "gate failed", 1, retryPromptContext{WorkspaceReset: true, Previous: c})
+	wantPrompt(t, prompt, []string{gh7286NoChange}, []string{"The changed paths", "could not be read"})
+
+	// A path with a second change, or with the old content and a new mode, stays.
+	commitFiles(t, dir, "feat: attempt", "twice.go", "package y\n", "mode.sh", "false\n")
+	writeTestFile(t, filepath.Join(dir, "twice.go"), "package z\n")
+	writeTestFile(t, filepath.Join(dir, "mode.sh"), "true\n")
+	if err := os.Chmod(filepath.Join(dir, "mode.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := []changedPath{{"M", "mode.sh"}, {"M", "twice.go"}}
+	if changed, err := git.attemptChanged(context.Background(), base, ""); err != nil || !slices.Equal(changed, want) {
+		t.Errorf("changed = %v, error = %v, want %v", changed, err, want)
+	}
+
+	// With no answer about the content, the paths stay in the list.
+	failGitCommand(t, `*"--git-path index"*`)
+	if changed, err := git.attemptChanged(context.Background(), base, ""); err != nil || len(changed) != 5 {
+		t.Errorf("changed = %v, error = %v, want the 5 committed paths", changed, err)
 	}
 }
 
