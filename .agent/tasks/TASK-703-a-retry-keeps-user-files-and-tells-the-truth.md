@@ -1,6 +1,6 @@
 # TASK-703: A retry without a worktree — a local run keeps the files of the user, and the retry prompt tells what the reset removed
 
-**Status**: 🚧 **12-28 10:54Z: B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285) is released in v2.348.3 (10:06Z). A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) is merged ([PR 7297](https://github.com/qf-studio/pilot/pull/7297), 10:53Z), reviewed before the merge, five mutations each fail a test. A2 [pilot#7298](https://github.com/qf-studio/pilot/issues/7298) is dispatched (founder's word): two gaps of that review. [pilot#7292](https://github.com/qf-studio/pilot/issues/7292), two rarer cases of lost user files, is in work. Open: the next release and the answer on #6902.**
+**Status**: 🚧 **12-28 11:59Z: B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285) is released in v2.348.3 (10:06Z). A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) is merged ([PR 7297](https://github.com/qf-studio/pilot/pull/7297), 10:53Z), not released. A2 [pilot#7298](https://github.com/qf-studio/pilot/issues/7298) is dispatched. [pilot#7292](https://github.com/qf-studio/pilot/issues/7292) is queued again since 11:54Z: the review before the pull request stopped its first run, because a copy of keepWorkspace to an epic child left two more places with no protection; the new rule (founder's word) is that a LocalMode task never goes into the epic path, which creates sub-issues and pull requests on GitHub. [pilot#7300](https://github.com/qf-studio/pilot/issues/7300), three small notes of the review of PR 7297, waits for A2. Open: the release and the answer on #6902.**
 **Created**: 2026-12-27
 **Assignee**: Pilot
 
@@ -55,9 +55,11 @@ A local run never removes a file or an edit of the user. In direct mode, a retry
 - [x] 1. A local run does not remove files or edits of the user. (#7285)
 - [x] 2. In direct mode, the retry gets a true text about its last try, and a small failure gets a small repair. (#7286, needs 1)
 - [ ] 4. The retry also learns the new files when the diff hangs, and each changed file in a project folder below the top. (#7298, needs 2)
+- [ ] 5. A very large local run stays one task in the directory and creates nothing on GitHub, and the lint before a push does not change the last commit of the user. (#7292, needs 1)
+- [ ] 6. Three small notes of the review of the retry prompt. (#7300, needs 4)
 
 ### Phase 2: After the release
-- [ ] 3. The reporter of #6902 gets the version, and the issue is closed. (operator, needs 2, 4)
+- [ ] 3. The reporter of #6902 gets the version, and the issue is closed. (operator, needs 2, 4, 5)
 
 ### Waits for you
 - [x] The dispatch of the two tickets.
@@ -79,6 +81,7 @@ A local run never removes a file or an edit of the user. In direct mode, a retry
 | How a local run protects the files | refuse a dirty tree; save the changes with git stash and put them back; never reset in local mode; no reset when the directory had changes before the run | no reset when it had changes | A refusal breaks the benchmark containers, which start dirty. A stash can fail when it is put back and then hides the work. With no reset at all, a failed chat question leaves edits in a shared clone and blocks its next task |
 | New files in the retry prompt | their content through a temporary index; their names only | names | A temporary index runs clean filters and writes objects, and the content of an unknown file can be a secret |
 | Excluded paths (documents, lock files) | show in path order; leave out completely; leave out of the diff and name them | name them | The reset removes them too, so a silent omission is not true |
+| How a very large local run is protected (12-28) | copy keepWorkspace to each epic child; a local run never goes into the epic path | never into the epic path | The copy needs a check at each reset and each amend, and the review found two that were missing. The command says "local (no git workflow)", so a run that creates tickets is wrong in itself. The cost: no split, so such a run can reach its time limit |
 | The wording for a failed gate in direct mode | always a different solution; decide by the type of the gate; reuse what is sound | reuse what is sound | Pilot cannot tell a small failure from a wrong design; the agent reads the feedback and can |
 
 ---

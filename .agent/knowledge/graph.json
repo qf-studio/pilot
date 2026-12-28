@@ -4337,7 +4337,8 @@
           "https://github.com/qf-studio/pilot/issues/7285",
           "https://github.com/qf-studio/pilot/issues/7286",
           "https://github.com/qf-studio/pilot/issues/7292",
-          "https://github.com/qf-studio/pilot/issues/7298"
+          "https://github.com/qf-studio/pilot/issues/7298",
+          "https://github.com/qf-studio/pilot/issues/7300"
         ],
         "concepts": [
           "markers",
@@ -11254,6 +11255,19 @@
         ],
         "created": "2026-12-28",
         "last_validated": "2026-12-28"
+      },
+      "mem-377": {
+        "type": "learning",
+        "summary": "When a repair copies a protection to one more place and the review finds two more places without it, look for the path that leads there. #7292 copied keepWorkspace to an epic child; the second lint gate and the reset of the pre-PR fix round still had no check. The root: a LocalMode task could go into the epic path at all, which creates sub-issues and pull requests on GitHub although the command says local (no git workflow). One condition at the entry replaced three checks.",
+        "path": "memories/learnings/mem-377.md",
+        "confidence": 0.9,
+        "concepts": [
+          "executor",
+          "workflow",
+          "epic"
+        ],
+        "created": "2026-12-28",
+        "last_validated": "2026-12-28"
       }
     }
   },
@@ -17217,6 +17231,11 @@
       "from": "mem-376",
       "to": "TASK-704",
       "type": "learned-from"
+    },
+    {
+      "from": "mem-377",
+      "to": "TASK-703",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -18414,7 +18433,8 @@
       "epic-waiter-misreads-takeover-stalled-row",
       "mem-100",
       "takeover-execution-never-finalized-stale-subexecid",
-      "epic-children-on-shared-files-conflict-multi-part-leg-needs-no-decompose"
+      "epic-children-on-shared-files-conflict-multi-part-leg-needs-no-decompose",
+      "mem-377"
     ],
     "epic-decomposition": [
       "mem-023",
@@ -18533,7 +18553,8 @@
       "mem-338",
       "mem-368",
       "mem-373",
-      "mem-375"
+      "mem-375",
+      "mem-377"
     ],
     "external-contributor": [
       "external-fork-pr-sweeps-stale-agent-state"
@@ -19770,7 +19791,8 @@
       "mem-375",
       "TASK-703",
       "TASK-704",
-      "mem-376"
+      "mem-376",
+      "mem-377"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -20425,9 +20447,9 @@
   },
   "last_updated": "2026-12-28T10:29:44.950422+00:00",
   "stats": {
-    "total_nodes": 940,
-    "total_edges": 1192,
-    "memory_count": 513
+    "total_nodes": 941,
+    "total_edges": 1193,
+    "memory_count": 514
   },
   "metadata": {
     "last_updated": null
