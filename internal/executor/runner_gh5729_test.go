@@ -20,6 +20,7 @@ type pushScenario struct {
 	remoteHead string // origin/<branch> before the run (not an ancestor of localHead)
 	mainSHA    string
 	pushLog    string // file the fake git appends one line per `git push` to
+	session    func() // what the session of run does; nil for nothing
 }
 
 // newPushScenario builds the scenario and puts a recording `git` wrapper on
@@ -100,7 +101,12 @@ func (s *pushScenario) run(t *testing.T, id string, fromPR int, fixFromSHA strin
 	t.Helper()
 	setUpFakeGhPATH(t, []byte(`[]`), []byte(`[{"url":"https://github.com/o/r/pull/408"}]`))
 
-	runner := NewRunnerWithBackend(&mockFixedBackend{result: &BackendResult{Success: true, Output: "implementation complete"}})
+	runner := NewRunnerWithBackend(&ctxRespectingBackend{run: func(context.Context, int, ExecuteOptions) (*BackendResult, error) {
+		if s.session != nil {
+			s.session()
+		}
+		return &BackendResult{Success: true, Output: "implementation complete"}, nil
+	}})
 	runner.SetRecordingEnabled(false)
 	runner.skipPreflightChecks = true
 	runner.config = &BackendConfig{UseWorktree: boolPtr(false), SkipSelfReview: true}
@@ -179,9 +185,13 @@ func TestPushChdirFalsePositive_AcceptedWhenHeadsMatch(t *testing.T) {
 
 // TestPushAutopilotFixContinuation_ForceWithLeaseOnFooterSHA (GH-5729): a
 // rebase continuation whose origin head is still the footer SHA is pushed once
-// more with a lease on that SHA — never a plain force.
+// more with a lease on that SHA — never a plain force. The run starts on the
+// footer SHA and its session rebases the branch (GH-7306).
 func TestPushAutopilotFixContinuation_ForceWithLeaseOnFooterSHA(t *testing.T) {
 	s := newPushScenario(t, "pilot/GH-5729-c", false)
+	runGit(t, s.dir, "fetch", "origin", s.branch)
+	runGit(t, s.dir, "reset", "--hard", s.remoteHead)
+	s.session = func() { runGit(t, s.dir, "reset", "--hard", s.localHead) }
 
 	result := s.run(t, "GH-5729-c", 403, s.remoteHead)
 
@@ -208,6 +218,25 @@ func TestPushAutopilotFixContinuation_ForceWithLeaseOnFooterSHA(t *testing.T) {
 				t.Errorf("push %q uses a plain force", p)
 			}
 		}
+	}
+}
+
+// TestPushAutopilotFixContinuation_NoForceWhenBranchCutAgain (GH-7306): origin
+// still sits on the footer SHA, but the branch of the run was cut from main, so
+// a forced push would erase the first change.
+func TestPushAutopilotFixContinuation_NoForceWhenBranchCutAgain(t *testing.T) {
+	s := newPushScenario(t, "pilot/GH-7306-a", false)
+
+	result := s.run(t, "GH-7306-a", 403, s.remoteHead)
+
+	if got := TerminalStatus(result); result.Success || got != "failed" {
+		t.Fatalf("Success = %v, TerminalStatus = %q, want failed and not infra (PR=%q)", result.Success, got, result.PRUrl)
+	}
+	if got := s.pushes(t); len(got) != 1 {
+		t.Errorf("push invocations = %q, want only the plain push (no force)", got)
+	}
+	if got := s.originHead(t); got != s.remoteHead {
+		t.Errorf("origin head = %s, want it untouched at %s", got, s.remoteHead)
 	}
 }
 

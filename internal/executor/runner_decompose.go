@@ -560,38 +560,10 @@ func (r *Runner) finalizeDecomposedParentPR(ctx context.Context, task *Task, git
 
 	r.reportProgress(task.ID, "Creating PR", 96, "Pushing branch...")
 
-	var pushErr error
-	for attempt := 1; attempt <= gitPushRetryAttempts; attempt++ {
-		pushErr = git.Push(ctx, task.Branch, task.ID)
-		if pushErr == nil {
-			break
-		}
-		if IsPushRefused(pushErr) || IsPushNothingNew(pushErr) {
-			// GH-6272: terminal; no retry, no sleep, no forgiving. TASK-651:
-			// nothing new is not a failure, and a retry finds nothing either.
-			break
-		}
-		// GH-1389: a worktree push may report a chdir error even though the
-		// data reached the remote.
-		if pushFailureForgiven(ctx, git, task.Branch, pushErr) {
-			log.Warn("Decomposed-parent push reported error but branch exists on remote, continuing",
-				slog.String("task_id", task.ID),
-				slog.String("branch", task.Branch),
-				slog.Any("error", pushErr),
-			)
-			pushErr = nil
-			break
-		}
-		if attempt < gitPushRetryAttempts {
-			log.Warn("Decomposed-parent push failed, retrying",
-				slog.String("task_id", task.ID),
-				slog.Int("attempt", attempt),
-				slog.Int("max_attempts", gitPushRetryAttempts),
-				slog.Any("error", pushErr),
-			)
-			time.Sleep(gitPushRetryDelay)
-		}
-	}
+	// GH-7306: the push of the direct path, with its retries, its leases and its
+	// compare of the remote head with the local HEAD.
+	var pushes int
+	pushErr := r.pushBranchCounting(ctx, git, task, log, &pushes)
 	if IsPushRefused(pushErr) {
 		r.failPushRefused(ctx, task, git, result, log, pushErr)
 		return
@@ -606,7 +578,7 @@ func (r *Runner) finalizeDecomposedParentPR(ctx context.Context, task *Task, git
 	}
 	if pushErr != nil {
 		result.Success = false
-		result.Error = formatGitStepFailureWithRecovery(ctx, git, "push", gitPushRetryAttempts, pushErr, task.ID, task.Branch, result.CommitSHA)
+		result.Error = formatGitStepFailureWithRecovery(ctx, git, "push", pushes, pushErr, task.ID, task.Branch, result.CommitSHA)
 		r.reportProgress(task.ID, "PR Failed", 100, result.Error)
 		return
 	}

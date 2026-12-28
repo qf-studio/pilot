@@ -338,22 +338,25 @@ func acceptForgivenPush(git *GitOperations, branch, head string) {
 
 // pushFailureForgiven reports whether a failed Push of branch may be ignored
 // because the data is already on origin (the GH-1389 chdir false positive).
-// A gate stop is never forgiven (GH-6272): an earlier push of the same branch
-// only means the remote holds a stale head, not this one. Every Push call site
-// that tolerates an existing remote branch goes through here.
+// A gate stop is never forgiven (GH-6272). A push site with no retry loop of
+// its own goes through here; pushBranchCounting has the same compare.
 //
-// For an agent workspace (TASK-651) the remote head must be the hand-over SHA
-// of this attempt, as in pushFailureForgivenHead; an existing branch is not
-// enough, and a failed hand-over (no hand-over SHA) is never forgiven.
+// The head of the branch on the remote must be the head this push had to
+// publish (pushFailureForgivenHead): the local HEAD, or for an agent workspace
+// (TASK-651) the hand-over SHA of this attempt. An existing branch is not
+// enough (GH-7306): the remote can hold an older head. A head that cannot be
+// read, local or remote, is not forgiven.
 func pushFailureForgiven(ctx context.Context, git *GitOperations, branch string, err error) bool {
 	if pushNeverForgiven(err) {
 		return false
 	}
+	var localHead string
+	var localErr error
 	if git.daemonRepo == "" {
-		return git.RemoteBranchExists(ctx, branch)
+		localHead, localErr = git.LocalHead(ctx)
 	}
-	want := git.attemptHandOverSHA()
-	if want == "" {
+	want, ok := pushFailureForgivenHead(git, localHead, localErr)
+	if !ok {
 		return false
 	}
 	remote, remoteOK := git.RemoteBranchHead(ctx, branch)

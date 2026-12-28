@@ -111,7 +111,7 @@ func (gh *repairGh) wantTitleReads(t *testing.T, want int) {
 	if got := strings.Count(string(data), "\n"); got != want {
 		t.Errorf("%d calls of gh pr view, want %d:\n%s", got, want, data)
 	}
-	if want > 0 && !strings.Contains(string(data), "pr view 7288 --json title") {
+	if want > 0 && !strings.Contains(string(data), "pr view 7288 --json title,state") {
 		t.Errorf("gh pr view did not read the title of PR 7288:\n%s", data)
 	}
 }
@@ -297,23 +297,39 @@ func TestRunner_RepairTitle_TicketOfAPerson(t *testing.T) {
 func TestRunner_RepairTitle_TimeoutSalvage(t *testing.T) {
 	gh := setUpRepairGh(t, ghTitle(repairFirstTitle))
 	dir, sha := repairRepo(t)
+
+	result := repairSalvage(t, repairTask(dir, sha), false, nil)
+	if !result.Success {
+		t.Fatalf("result = %+v, want a salvaged pull request", result)
+	}
+	gh.wantTitle(t, repairNewTitle)
+}
+
+// repairSalvage executes task with a session that commits one file, after before
+// when it is set, and then runs into the timeout of the task.
+func repairSalvage(t *testing.T, task *Task, worktree bool, before func(dir string)) *ExecutionResult {
+	t.Helper()
 	taskCtx := newManualDeadlineCtx()
 	defer taskCtx.expire()
 	runner := newGH4964Runner(&ctxRespectingBackend{run: func(ctx context.Context, _ int, opts ExecuteOptions) (*BackendResult, error) {
+		if before != nil {
+			before(opts.ProjectPath)
+		}
 		commitFiles(t, opts.ProjectPath, "fix: repair", "repair.go", "package repair\n")
 		taskCtx.expire()
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}})
+	runner.config.UseWorktree = boolPtr(worktree)
 	runner.qualityCheckerFactory = func(string, string, string) QualityChecker {
 		return &stubQualityChecker{outcome: &QualityOutcome{Passed: true}}
 	}
 
-	result, err := runner.Execute(taskCtx, repairTask(dir, sha))
-	if err != nil || !result.Success {
-		t.Fatalf("Execute() = %+v, %v, want a salvaged pull request", result, err)
+	result, err := runner.Execute(taskCtx, task)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
 	}
-	gh.wantTitle(t, repairNewTitle)
+	return result
 }
 
 // TestRunner_RepairTitle_SplitTask: the parent of a split task reads the title;

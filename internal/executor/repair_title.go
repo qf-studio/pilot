@@ -42,7 +42,9 @@ func (r *Runner) fixContinuesPR(ctx context.Context, task *Task, git *GitOperati
 // ticket number in front. It is task.Title, except for a repair ticket of
 // autopilot whose run went on with the commits of the pull request FromPR
 // (GH-7294): the new pull request holds the whole change, so it gets the title
-// of the first one. Each problem with that title gives task.Title and a warning.
+// of the first one. A first pull request that is already merged gives task.Title:
+// its title is in the release notes, and a second one would count the change
+// twice (GH-7306). Each problem with that title gives task.Title and a warning.
 func (r *Runner) pullRequestTitle(ctx context.Context, task *Task, git *GitOperations, log *slog.Logger) string {
 	if !IsGeneratedRepairTitle(task.Title) || task.FromPR <= 0 || !task.continuesFixPR {
 		return task.Title
@@ -51,7 +53,14 @@ func (r *Runner) pullRequestTitle(ctx context.Context, task *Task, git *GitOpera
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repairTitleTimeout)
 	defer cancel()
 
-	title, err := git.GetPRTitle(readCtx, task.FromPR)
+	title, state, err := git.GetPRTitle(readCtx, task.FromPR, task.SourceRepo)
+	if err == nil && state == "MERGED" {
+		log.Info("The first pull request is merged, the new one gets the title of the repair ticket",
+			slog.String("task_id", task.ID),
+			slog.Int("from_pr", task.FromPR),
+		)
+		return task.Title
+	}
 	if err == nil {
 		title = StripIssuePrefix(strings.TrimSpace(title))
 		err = validatePRTitle(title)
