@@ -4383,6 +4383,18 @@
           "https://github.com/qf-studio/pilot/issues/7304",
           "https://github.com/qf-studio/pilot/issues/7305"
         ]
+      },
+      "TASK-706": {
+        "path": ".agent/tasks/TASK-706-hold-labels-leave-after-a-resolved-conflict.md",
+        "title": "A ticket stops asking for a person as soon as its merge conflict is resolved",
+        "status": "dispatched",
+        "concepts": [
+          "workflow",
+          "testing"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7313"
+        ]
       }
     },
     "memories": {
@@ -17271,6 +17283,26 @@
       "from": "mem-378",
       "to": "TASK-705",
       "type": "learned-from"
+    },
+    {
+      "from": "TASK-706",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-706",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-706",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-706",
+      "to": "context",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17498,7 +17530,8 @@
       "TASK-702",
       "mem-374",
       "TASK-703",
-      "TASK-704"
+      "TASK-704",
+      "TASK-706"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -18001,7 +18034,8 @@
       "TASK-701",
       "TASK-702",
       "TASK-703",
-      "TASK-704"
+      "TASK-704",
+      "TASK-706"
     ],
     "conversational-bot": [
       "mem-036",
@@ -18378,7 +18412,8 @@
       "TASK-701",
       "TASK-702",
       "TASK-703",
-      "TASK-704"
+      "TASK-704",
+      "TASK-706"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -19636,7 +19671,8 @@
       "mem-373",
       "mem-375",
       "TASK-703",
-      "TASK-704"
+      "TASK-704",
+      "TASK-706"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19943,7 +19979,8 @@
       "TASK-694",
       "TASK-696",
       "TASK-697",
-      "TASK-698"
+      "TASK-698",
+      "TASK-706"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -20480,10 +20517,10 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-28T10:29:44.950422+00:00",
+  "last_updated": "2026-12-28T15:10:53.430022+00:00",
   "stats": {
-    "total_nodes": 943,
-    "total_edges": 1194,
+    "total_nodes": 945,
+    "total_edges": 1198,
     "memory_count": 515
   },
   "metadata": {

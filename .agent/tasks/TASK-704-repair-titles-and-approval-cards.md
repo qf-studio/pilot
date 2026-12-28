@@ -1,6 +1,6 @@
 # TASK-704: A repair pull request keeps the title of the change, and an approval card always shows the decision
 
-**Status**: 🚀 **12-28 13:10Z: T1 is merged (PR 7301, 12:27Z). Its review found three gaps → T2 [pilot#7306](https://github.com/qf-studio/pilot/issues/7306) dispatched (founder's choice). S1 (#7295) is in work.** Before: **BOTH LEGS DISPATCHED 12-28 10:29Z (founder's word) → T1 [pilot#7294](https://github.com/qf-studio/pilot/issues/7294), S1 [pilot#7295](https://github.com/qf-studio/pilot/issues/7295) (`pilot` + `no-decompose`).**
+**Status**: 🚧 **12-28 15:13Z: S1 (#7295) is merged (PR 7309) and in v2.348.4, with T1. T2 (#7306) is in the queue. Open: one real approval on the box.** Before: 🚀 **12-28 13:10Z: T1 is merged (PR 7301, 12:27Z). Its review found three gaps → T2 [pilot#7306](https://github.com/qf-studio/pilot/issues/7306) dispatched (founder's choice). S1 (#7295) is in work.** Before: **BOTH LEGS DISPATCHED 12-28 10:29Z (founder's word) → T1 [pilot#7294](https://github.com/qf-studio/pilot/issues/7294), S1 [pilot#7295](https://github.com/qf-studio/pilot/issues/7295) (`pilot` + `no-decompose`).**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
@@ -38,7 +38,7 @@ A repair of a pull request is merged under the title of the change that it repai
 
 ### Phase 1: The repairs
 - [x] 1. A repair pull request keeps the title of the change that it repairs. (#7294)
-- [ ] 2. An approval card shows each decision, also after a restart. (#7295)
+- [x] 2. An approval card shows each decision, also after a restart. (#7295)
 - [ ] 4. A repair that could not be pushed never becomes a pull request without the repair, and a repair takes no title from a merged or foreign pull request. (#7306, needs 1)
 
 ### Phase 2: After the release

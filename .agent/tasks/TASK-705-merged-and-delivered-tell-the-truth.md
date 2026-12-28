@@ -1,6 +1,6 @@
 # TASK-705: "Merged" means merged, and the delivery rate counts the work that shipped
 
-**Status**: 🚀 **BOTH LEGS DISPATCHED 12-28 13:00Z (founder's word) → M1 [pilot#7304](https://github.com/qf-studio/pilot/issues/7304), D1 [pilot#7305](https://github.com/qf-studio/pilot/issues/7305) (`pilot` + `no-decompose`). D1 waits for M1. Founder's decision: the other steps of the merge scan stay asleep.**
+**Status**: 🚧 **12-28 15:13Z: M1 (#7304) is merged (PR 7310, 14:15Z) and in v2.348.4. D1 (#7305) has PR 7311, reviewed with no defect found, CI in progress. The new formula on the box data: 355 of 361.** Before: 🚀 **BOTH LEGS DISPATCHED 12-28 13:00Z (founder's word) → M1 [pilot#7304](https://github.com/qf-studio/pilot/issues/7304), D1 [pilot#7305](https://github.com/qf-studio/pilot/issues/7305) (`pilot` + `no-decompose`). D1 waits for M1. Founder's decision: the other steps of the merge scan stay asleep.**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
@@ -47,7 +47,7 @@ The word "merged" is in the history only after GitHub reports the merge. The del
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. The history says "merged" only after GitHub reports the merge, and it gets each merge that nobody tracked. (#7304)
+- [x] 1. The history says "merged" only after GitHub reports the merge, and it gets each merge that nobody tracked. (#7304)
 - [ ] 2. The delivery rate counts each ticket whose work merged, also through another branch. (#7305, needs 1)
 
 ### Phase 2: After the release
