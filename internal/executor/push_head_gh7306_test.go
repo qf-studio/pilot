@@ -285,28 +285,44 @@ func TestRunner_RepairTitle_StateOfTheFirstPR(t *testing.T) {
 }
 
 // TestRunner_RepairTitle_RepositoryOfTheFirstPR: gh gets the repository of the
-// task, or the one of the daemon for an agent workspace, and never both.
+// task, else the one of origin and not of upstream, or only the one of the daemon
+// for an agent workspace.
 //
 // mutation pin: GetPRTitle does not give its repo to gh -> this test fails
+// mutation pin: pullRequestTitle gives task.SourceRepo to GetPRTitle -> the cases with no repository in the task fail
 func TestRunner_RepairTitle_RepositoryOfTheFirstPR(t *testing.T) {
+	const onGitHub = "https://github.com/origin-owner/origin-repo.git"
 	tests := []struct {
 		name, sourceRepo string
+		origin           string // "" for a clone with no origin
 		daemon           bool
 		wantRepo         string // "" for a call with no --repo
 	}{
-		{"repository of the task", "some-owner/some-repo", false, "some-owner/some-repo"},
-		{"no repository", "", false, ""},
-		{"repository of the daemon", "some-owner/some-repo", true, "daemon-owner/daemon-repo"},
+		{"repository of the task", "some-owner/some-repo", onGitHub, false, "some-owner/some-repo"},
+		{"queue of the dispatcher", "", onGitHub, false, "origin-owner/origin-repo"},
+		{"queue of the dispatcher, ssh", "", "git@github.com:origin-owner/origin-repo.git", false, "origin-owner/origin-repo"},
+		{"origin on another host", "", "https://git.example.com/origin-owner/origin-repo.git", false, ""},
+		{"repository of the task, origin on another host", "some-owner/some-repo", "https://git.example.com/some-owner/some-repo.git", false, ""},
+		{"origin with no repository", "", "https://github.com/origin-owner", false, ""},
+		{"no origin", "", "", false, ""},
+		{"repository of the daemon", "some-owner/some-repo", handOverDaemonRemote, true, "daemon-owner/daemon-repo"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var git *GitOperations
 			if tt.daemon {
 				e := newHandOverPushEnv(t)
-				wsGit(t, e.repo, "remote", "set-url", "origin", handOverDaemonRemote)
+				wsGit(t, e.repo, "remote", "set-url", "origin", tt.origin)
 				git = e.git
 			} else {
-				git = NewGitOperations(retryRepo(t))
+				dir := retryRepo(t)
+				runGit(t, dir, "remote", "add", "upstream", "https://github.com/upstream-owner/origin-repo.git")
+				if tt.origin == "" {
+					runGit(t, dir, "remote", "remove", "origin")
+				} else {
+					runGit(t, dir, "remote", "set-url", "origin", tt.origin)
+				}
+				git = NewGitOperations(dir)
 			}
 			gh := setUpRepairGh(t, ghTitle(repairFirstTitle))
 			task := repairTask(git.ProjectPath(), "")
