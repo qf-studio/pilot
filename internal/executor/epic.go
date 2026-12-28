@@ -2977,6 +2977,10 @@ func (r *Runner) executeSubIssuesTracked(ctx context.Context, parent *Task, issu
 			// branch instead of the runner's GetDefaultBranch fallback. Same rule
 			// as decomposed subtasks (decompose.go, BaseBranch: parent.BaseBranch).
 			BaseBranch: parent.BaseBranch,
+			// GH-7292: with use_worktree: false the child works in the directory of
+			// the parent, with the changes that the user had there. It gets no
+			// LocalMode: it has a branch and creates a pull request.
+			keepWorkspace: parent.keepWorkspace,
 		}
 
 		// GH-4944: revalidate the child issue's live GitHub state immediately

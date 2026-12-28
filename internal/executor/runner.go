@@ -876,8 +876,9 @@ type Task struct {
 	LocalMode bool
 	// keepWorkspace is true when the directory of a LocalMode task had changes
 	// before the run (GH-7285). They are the files of the user, so the run never
-	// resets the directory. The runner sets it (markKeepWorkspace) and a subtask
-	// inherits it (decompose.go createSubtasks).
+	// resets the directory. The runner sets it (markKeepWorkspace); a subtask
+	// (decompose.go createSubtasks) and an epic child (epic.go
+	// executeSubIssuesTracked) inherit it.
 	keepWorkspace bool
 	// State is the current issue state in the source adapter (GH-2867).
 	// Examples: "open", "closed", "merged"
@@ -7398,7 +7399,11 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 		// Handle direct commit mode: push directly to main
 
 		// Pre-push lint gate (GH-1376)
-		if r.config != nil && r.config.PrePushLint != nil && *r.config.PrePushLint {
+		// GH-7292: not for a LocalMode task, which pushes nothing, and not for a
+		// task with keepWorkspace: the amend of the lint fix stages the whole
+		// directory (git add -A), so the changes of the user would go into the
+		// last commit.
+		if !task.LocalMode && !task.keepWorkspace && r.config != nil && r.config.PrePushLint != nil && *r.config.PrePushLint {
 			// GH-6676: no restore of the settings file here, the contract
 			// evidence session below still runs with the hook entries of the
 			// daemon; the amend of the lint fix takes the file out of the index

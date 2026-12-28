@@ -175,6 +175,153 @@ func TestRunner_LocalModeRetry_KeepsUserFiles(t *testing.T) {
 	})
 }
 
+// mutation pin: the pre-push lint gate of runner.go without !task.LocalMode or without !task.keepWorkspace -> this test fails
+//
+// TestRunner_LocalMode_NoLintAmend (GH-7292): the lint fix amends the last
+// commit with all changes of the directory. A LocalMode task and a task with
+// keepWorkspace leave the last commit as it is; the lint gate still runs for
+// another task.
+func TestRunner_LocalMode_NoLintAmend(t *testing.T) {
+	const edited = "edited by the user\n"
+	tests := []struct {
+		name     string
+		task     Task
+		wantLint bool
+	}{
+		{"a LocalMode task", Task{LocalMode: true}, false},
+		{"a subtask with keepWorkspace", Task{keepWorkspace: true}, false},
+		{"another task", Task{}, true},
+	}
+	for _, tt := range tests {
+		for _, userEdit := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/user_edit=%t", tt.name, userEdit), func(t *testing.T) {
+				dir, _ := setupTestRepoWithRemote(t)
+				writeFileT(t, dir, "go.mod", "module example.com/lint\n\ngo 1.21\n")
+				runGit(t, dir, "add", "go.mod")
+				runGit(t, dir, "commit", "-m", "the last commit of the user")
+				headBefore := gitOutput(t, dir, "rev-parse", "HEAD")
+				if userEdit {
+					writeFileT(t, dir, "README.md", edited)
+				}
+				lintOut := mockLintFixWrites(t)
+				setRunAsStateForTest(t, nil, "")
+
+				backend := &recordingRetryBackend{run: func(context.Context, int, ExecuteOptions) (*BackendResult, error) {
+					return &BackendResult{Success: true, Output: "done"}, nil
+				}}
+				runner := NewRunnerWithBackend(backend)
+				runner.config = &BackendConfig{UseWorktree: boolPtr(false), PrePushLint: boolPtr(true)}
+				runner.SetSkipPreflightChecks(true)
+				runner.SetRecordingEnabled(false)
+
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				task := tt.task
+				task.ID, task.Title, task.Description = "GH-7292", "a local run", "Read the files"
+				task.ProjectPath, task.SkipQualityGates = dir, true
+				result, err := runner.Execute(ctx, &task)
+				if err != nil || result == nil || !result.Success {
+					t.Fatalf("result = %+v, error = %v, want success", result, err)
+				}
+
+				_, statErr := os.Stat(filepath.Join(lintOut, "fixed"))
+				if got := statErr == nil; got != tt.wantLint {
+					t.Errorf("the lint fix ran: %v, want %v", got, tt.wantLint)
+				}
+				headAfter := gitOutput(t, dir, "rev-parse", "HEAD")
+				if amended := headAfter != headBefore; amended != tt.wantLint {
+					t.Errorf("the last commit is amended: %v, want %v", amended, tt.wantLint)
+				}
+				if userEdit {
+					if got, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(got) != edited {
+						t.Errorf("the change of the user is lost: %q, %v", got, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// mutation pin: the subTask literal of epic.go without keepWorkspace -> this test fails
+//
+// TestRunner_LocalModeEpic_ChildKeepsUserFiles (GH-7292): with use_worktree:
+// false the child of a LocalMode epic runs in the directory of the user. When
+// it fails, it does not reset the changes that the user had there before the
+// run; in a directory with no changes it still removes its own.
+func TestRunner_LocalModeEpic_ChildKeepsUserFiles(t *testing.T) {
+	const (
+		lockFile  = "package-lock.json"
+		agentFile = "agent.txt"
+		edited    = "edited by the user\n"
+	)
+	for _, userEdit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("user_edit=%t", userEdit), func(t *testing.T) {
+			dir, _ := setupTestRepoWithRemote(t)
+			writeFileT(t, dir, lockFile, "{}\n")
+			runGit(t, dir, "add", lockFile)
+			runGit(t, dir, "commit", "-m", "add the lock file")
+			runGit(t, dir, "push", "origin", "HEAD:main")
+			want := "{}\n"
+			if userEdit {
+				want = edited
+				writeFileT(t, dir, lockFile, edited)
+			}
+
+			backend := &recordingRetryBackend{run: func(_ context.Context, _ int, opts ExecuteOptions) (*BackendResult, error) {
+				if err := os.WriteFile(filepath.Join(opts.ProjectPath, agentFile), []byte("written by the agent\n"), 0o644); err != nil {
+					return nil, err
+				}
+				return nil, errors.New("synthetic backend failure")
+			}}
+			runner := NewRunnerWithBackend(backend)
+			runner.config = &BackendConfig{UseWorktree: boolPtr(false)}
+			runner.SetSkipPreflightChecks(true)
+			runner.SetRecordingEnabled(false)
+			runner.dryRun = true
+
+			subtasks := []PlannedSubtask{
+				{Order: 1, Title: "feat(gateway): add websocket handler", Description: "Implement upgrade handler in internal/gateway/server.go"},
+				{Order: 2, Title: "feat(adapters): add telegram bot", Description: "Wire bot client in internal/adapters/telegram/bot.go"},
+			}
+			runner.planEpicFn = func(_ context.Context, task *Task, _ string) (*EpicPlan, error) {
+				return &EpicPlan{ParentTask: task, Subtasks: subtasks}, nil
+			}
+			runner.openSubIssueCheck = func(context.Context, string, string) (bool, error) { return true, nil }
+			runner.recoverSubIssuesFn = func(context.Context, string, string) ([]CreatedIssue, error) {
+				return []CreatedIssue{
+					{Number: 7301, Identifier: "7301", URL: "https://github.com/o/r/issues/7301", State: "open", Subtask: subtasks[0]},
+					{Number: 7302, Identifier: "7302", URL: "https://github.com/o/r/issues/7302", State: "open", Subtask: subtasks[1]},
+				}, nil
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			result, err := runner.Execute(ctx, &Task{
+				ID:          "GH-7292",
+				Title:       "[epic] a local run with children",
+				Description: "Change two packages",
+				ProjectPath: dir,
+				LocalMode:   true,
+			})
+			if err == nil && result != nil && result.Success {
+				t.Fatalf("result = %+v, want a failed run", result)
+			}
+			if backend.callCount() == 0 {
+				t.Fatalf("no child ran (result %+v, error %v)", result, err)
+			}
+			if branch := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "--abbrev-ref", "HEAD")); branch != "pilot/GH-7301" {
+				t.Fatalf("branch = %q, want the one of the first child", branch)
+			}
+			if got, err := os.ReadFile(filepath.Join(dir, lockFile)); err != nil || string(got) != want {
+				t.Errorf("%s = %q, %v, want %q", lockFile, got, err, want)
+			}
+			if _, err := os.Stat(filepath.Join(dir, agentFile)); (err == nil) != userEdit {
+				t.Errorf("the file of the agent is there: %v, want %v", err == nil, userEdit)
+			}
+		})
+	}
+}
+
 // TestBuildRetryPrompt_KeepWorkspaceSubtask: a subtask of a LocalMode task has
 // no LocalMode, so its previous attempt can be a commit and it is told so; the
 // only sentence on a commit is the one at the end of the prompt (GH-7285).
