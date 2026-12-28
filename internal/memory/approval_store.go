@@ -27,11 +27,19 @@ type PendingApproval struct {
 	// for (approval.Request.Project — GH-4773). Empty for pre-migration rows
 	// and requests submitted with no project context.
 	Project string
+
+	// MessageChannel and MessageTS locate the card sent for this request
+	// (GH-7295). Written only by SetPendingApprovalMessage, after the send;
+	// InsertPendingApproval ignores them. Empty when not known.
+	MessageChannel string
+	MessageTS      string
 }
 
 // InsertPendingApproval persists a new pending approval record.
 // Replaces any existing row with the same ID.
 // CreatedAt defaults to now when zero; ExpiresAt must be set by the caller (schema NOT NULL).
+// MessageChannel and MessageTS are not written: a replaced row keeps its values
+// (see SetPendingApprovalMessage).
 func (s *Store) InsertPendingApproval(a *PendingApproval) error {
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now().UTC()
@@ -71,6 +79,16 @@ func (s *Store) InsertPendingApproval(a *PendingApproval) error {
 	})
 }
 
+// SetPendingApprovalMessage records the channel and the message id of the card
+// sent for the pending approval id (GH-7295). No row for id is not an error: a
+// fast decision deletes the row before the sender gets here.
+func (s *Store) SetPendingApprovalMessage(id, channel, ts string) error {
+	return s.withRetry("SetPendingApprovalMessage", func() error {
+		_, err := s.db.Exec(`UPDATE approval_pending SET message_channel = ?, message_ts = ? WHERE id = ?`, channel, ts, id)
+		return err
+	})
+}
+
 // DeletePendingApproval removes a pending approval by ID.
 func (s *Store) DeletePendingApproval(id string) error {
 	return s.withRetry("DeletePendingApproval", func() error {
@@ -86,6 +104,7 @@ func (s *Store) LoadPendingApprovals() ([]*PendingApproval, error) {
 			COALESCE(description, ''), COALESCE(metadata, ''),
 			COALESCE(approvers, ''), COALESCE(preferred_channel, ''),
 			COALESCE(project, ''),
+			COALESCE(message_channel, ''), COALESCE(message_ts, ''),
 			created_at, expires_at
 		FROM approval_pending
 		ORDER BY created_at ASC
@@ -189,6 +208,7 @@ func scanPendingApproval(row interface {
 	if err := row.Scan(
 		&a.ID, &a.TaskID, &a.Stage, &a.Title, &a.Description,
 		&metaJSON, &approversJSON, &a.PreferredChannel, &a.Project,
+		&a.MessageChannel, &a.MessageTS,
 		&a.CreatedAt, &a.ExpiresAt,
 	); err != nil {
 		return nil, err

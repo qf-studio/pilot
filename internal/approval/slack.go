@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -262,7 +263,11 @@ func (h *SlackHandler) isAuthorizedApprover(userID string, approvers []string) b
 // query token can expire while the daemon is down), Slack interactive
 // components stay clickable indefinitely, so Rehydrate deliberately does NOT
 // repost a fresh message: it re-arms the existing button's requestID in place
-// (GH-4411). Expired rows are pruned. No-op when no store is attached.
+// (GH-4411). The stored channel and message id of the card are restored too, so
+// later updates still reach it (GH-7295); a row without them (written before
+// GH-7295, or a stop between the send and the write) gets the channel of the
+// current config and no message id. Expired rows are pruned. No-op when no
+// store is attached.
 func (h *SlackHandler) Rehydrate(ctx context.Context) error {
 	if h.store == nil {
 		return nil
@@ -299,11 +304,15 @@ func (h *SlackHandler) Rehydrate(ctx context.Context) error {
 			CreatedAt:        row.CreatedAt,
 			ExpiresAt:        row.ExpiresAt,
 		}
-		channel := h.resolveChannel(req)
+		channel, ts := h.resolveChannel(req), ""
+		if row.MessageChannel != "" && row.MessageTS != "" {
+			channel, ts = row.MessageChannel, row.MessageTS
+		}
 		h.mu.Lock()
 		if _, exists := h.pending[req.ID]; !exists {
 			h.pending[req.ID] = &slackPending{
 				Request:    req,
+				TS:         ts,
 				Channel:    channel,
 				ResponseCh: make(chan *Response, 1),
 			}
@@ -349,13 +358,7 @@ func (h *SlackHandler) PruneExpired(ctx context.Context) (int, error) {
 					slog.String("request_id", p.Request.ID), slog.Any("error", err))
 			}
 		}
-		if p.TS != "" {
-			blocks := h.buildExpiredBlocks(p.Request)
-			text := h.formatExpiredText(p.Request)
-			if err := h.client.UpdateInteractiveMessage(ctx, p.Channel, p.TS, blocks, text); err != nil {
-				h.log.Warn("failed to update expired message", slog.Any("error", err))
-			}
-		}
+		h.updateCard(ctx, p, h.buildExpiredBlocks(p.Request), h.formatExpiredText(p.Request))
 		select {
 		case p.ResponseCh <- &Response{RequestID: p.Request.ID, Decision: DecisionTimeout, RespondedAt: now}:
 		default:
@@ -410,7 +413,14 @@ func (h *SlackHandler) SendApprovalRequest(ctx context.Context, req *Request) (<
 	h.mu.Unlock()
 
 	// The pending-approval row is written by Manager.SubmitApprovalRequest
-	// before this send (GH-6788); h.store serves Rehydrate and the deletes.
+	// before this send (GH-6788); h.store serves Rehydrate, the deletes and the
+	// location of the card (GH-7295).
+	if ms, ok := h.store.(PendingApprovalMessageStore); ok {
+		if err := ms.SetPendingApprovalMessage(req.ID, resp.Channel, resp.TS); err != nil {
+			h.log.Warn("failed to persist approval message id",
+				slog.String("request_id", req.ID), slog.Any("error", err))
+		}
+	}
 
 	h.log.Debug("Sent approval request",
 		slog.String("request_id", req.ID),
@@ -440,18 +450,75 @@ func (h *SlackHandler) CancelRequest(ctx context.Context, requestID string) erro
 	}
 
 	// Update message to show cancelled
-	if pending.TS != "" {
-		blocks := h.buildCancelledBlocks(pending.Request)
-		text := h.formatCancelledText(pending.Request)
-		if err := h.client.UpdateInteractiveMessage(ctx, pending.Channel, pending.TS, blocks, text); err != nil {
-			h.log.Warn("Failed to update cancelled message", slog.Any("error", err))
-		}
-	}
+	h.updateCard(ctx, pending, h.buildCancelledBlocks(pending.Request), h.formatCancelledText(pending.Request))
 
 	// Close response channel
 	close(pending.ResponseCh)
 
 	return nil
+}
+
+// NotifyDecision implements DecisionNotifier: it shows a decision made outside
+// this handler (GH-7295) on the request's card. A request this handler no
+// longer holds is a no-op — HandleInteraction took it out and shows the result
+// itself. The card is changed in its own goroutine, bounded by
+// decisionCardTimeout; the caller never waits for Slack.
+func (h *SlackHandler) NotifyDecision(requestID string, decision Decision, by string) {
+	h.mu.Lock()
+	pending, exists := h.pending[requestID]
+	if exists {
+		delete(h.pending, requestID)
+	}
+	h.mu.Unlock()
+
+	if !exists {
+		return
+	}
+
+	if h.store != nil {
+		if err := h.store.DeletePendingApproval(requestID); err != nil {
+			h.log.Warn("failed to delete persisted approval on decision", slog.String("request_id", requestID), slog.Any("error", err))
+		}
+	}
+
+	close(pending.ResponseCh)
+
+	logging.SafeGo("approval-slack-decision-card", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), decisionCardTimeout)
+		defer cancel()
+		h.updateCard(ctx, pending,
+			h.buildResponseBlocks(pending.Request, decision, by),
+			h.formatResponseText(pending.Request, decision, by))
+	})
+}
+
+// updateCard replaces the card of p with blocks/text. A failure is logged. It
+// returns false when the message id of the card is not known (GH-7295: a row
+// restored without one), so no update was possible.
+func (h *SlackHandler) updateCard(ctx context.Context, p *slackPending, blocks []interface{}, text string) bool {
+	if p.TS == "" {
+		h.log.Warn("cannot update approval card: message id not known",
+			slog.String("request_id", p.Request.ID))
+		return false
+	}
+	if err := h.client.UpdateInteractiveMessage(ctx, p.Channel, p.TS, blocks, text); err != nil {
+		h.log.Warn("failed to update approval card",
+			slog.String("request_id", p.Request.ID), slog.Any("error", err))
+	}
+	return true
+}
+
+// updateCardAfterClick is updateCard for a click by userID: when the card
+// cannot be updated for want of its message id, the clicker gets text as an
+// ephemeral message instead of silence (GH-7295).
+func (h *SlackHandler) updateCardAfterClick(ctx context.Context, p *slackPending, userID string, blocks []interface{}, text string) {
+	if h.updateCard(ctx, p, blocks, text) || p.Channel == "" || userID == "" {
+		return
+	}
+	if err := h.client.PostEphemeralToUser(ctx, p.Channel, userID, text); err != nil {
+		h.log.Warn("failed to send approval result ephemeral response",
+			slog.String("request_id", p.Request.ID), slog.Any("error", err))
+	}
 }
 
 // deliveryDelay returns now minus actionTS, where actionTS is a Slack
@@ -591,13 +658,7 @@ func (h *SlackHandler) HandleInteraction(ctx context.Context, actionID, value, u
 			slog.String("request_id", requestID),
 			slog.String("decision", string(decision)),
 			slog.String("user", username))
-		if pending.TS != "" {
-			blocks := h.buildExpiredBlocks(pending.Request)
-			text := h.formatExpiredText(pending.Request)
-			if err := h.client.UpdateInteractiveMessage(ctx, pending.Channel, pending.TS, blocks, text); err != nil {
-				h.log.Warn("Failed to update expired message", slog.Any("error", err))
-			}
-		}
+		h.updateCardAfterClick(ctx, pending, userID, h.buildExpiredBlocks(pending.Request), h.formatExpiredText(pending.Request))
 		select {
 		case pending.ResponseCh <- &Response{RequestID: requestID, Decision: DecisionTimeout, RespondedAt: time.Now()}:
 		default:
@@ -629,20 +690,13 @@ func (h *SlackHandler) HandleInteraction(ctx context.Context, actionID, value, u
 	}
 
 	// Update message to show result
-	if pending.TS != "" {
-		var blocks []interface{}
-		var text string
-		if raceLost {
-			blocks = h.buildAlreadyDecidedBlocks(pending.Request)
-			text = h.formatAlreadyDecidedText(pending.Request)
-		} else {
-			blocks = h.buildResponseBlocks(pending.Request, decision, username)
-			text = h.formatResponseText(pending.Request, decision, username)
-		}
-		if err := h.client.UpdateInteractiveMessage(ctx, pending.Channel, pending.TS, blocks, text); err != nil {
-			h.log.Warn("Failed to update response message", slog.Any("error", err))
-		}
+	blocks := h.buildResponseBlocks(pending.Request, decision, username)
+	text := h.formatResponseText(pending.Request, decision, username)
+	if raceLost {
+		blocks = h.buildAlreadyDecidedBlocks(pending.Request)
+		text = h.formatAlreadyDecidedText(pending.Request)
 	}
+	h.updateCardAfterClick(ctx, pending, userID, blocks, text)
 
 	// Send response
 	response := &Response{
@@ -784,13 +838,16 @@ func (h *SlackHandler) buildResponseBlocks(req *Request, decision Decision, user
 	case DecisionRejected:
 		icon = "❌"
 		status = "REJECTED"
+	case DecisionChangesRequested:
+		icon = "✏️"
+		status = "CHANGES REQUESTED"
 	default:
 		icon = "⏱"
 		status = "TIMEOUT"
 	}
 
 	text := fmt.Sprintf("%s *%s*\n\n*Task:* `%s`\n*Title:* %s\n\n*Decision by:* %s",
-		icon, status, req.TaskID, req.Title, username)
+		icon, status, req.TaskID, escapeSlackText(req.Title), escapeSlackText(username))
 
 	return []interface{}{
 		SlackSectionBlock{
@@ -871,12 +928,21 @@ func (h *SlackHandler) formatFallbackText(req *Request) string {
 
 // formatResponseText creates fallback text for response messages
 func (h *SlackHandler) formatResponseText(req *Request, decision Decision, username string) string {
-	return fmt.Sprintf("Task %s %s by %s", req.TaskID, string(decision), username)
+	return fmt.Sprintf("Task %s %s by %s", req.TaskID, string(decision), escapeSlackText(username))
 }
 
 // formatCancelledText creates fallback text for cancelled messages
 func (h *SlackHandler) formatCancelledText(req *Request) string {
 	return fmt.Sprintf("Approval request for task %s was cancelled", req.TaskID)
+}
+
+// slackTextEscaper replaces the three control characters of Slack message text.
+var slackTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// escapeSlackText makes s plain text in a Slack message, so a name that came
+// from an API caller cannot mention a channel ("<!channel>") or forge a link.
+func escapeSlackText(s string) string {
+	return slackTextEscaper.Replace(s)
 }
 
 // truncateForSlack truncates text to fit Slack message limits

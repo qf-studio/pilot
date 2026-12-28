@@ -512,3 +512,95 @@ func TestInsertPendingApproval_UpsertPreservesCreatedAt(t *testing.T) {
 		t.Errorf("Title not updated: got %q", all[0].Title)
 	}
 }
+
+// loadOnePendingApproval returns the only pending approval row.
+func loadOnePendingApproval(t *testing.T, s *Store) *PendingApproval {
+	t.Helper()
+	all, err := s.LoadPendingApprovals()
+	if err != nil {
+		t.Fatalf("LoadPendingApprovals: %v", err)
+	}
+	if len(all) != 1 {
+		t.Fatalf("rows = %d, want 1", len(all))
+	}
+	return all[0]
+}
+
+// GH-7295: the location of the card is set apart from the row, and a second
+// insert of the same id keeps it.
+func TestPendingApproval_DecisionCard_MessageSurvivesReinsert(t *testing.T) {
+	s, cleanup := newTestStore(t)
+	defer cleanup()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	a := &PendingApproval{
+		ID: "req-card", TaskID: "GH-7295", Stage: "pre_merge", Title: "t",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		MessageChannel: "ignored", MessageTS: "ignored",
+	}
+	if err := s.InsertPendingApproval(a); err != nil {
+		t.Fatalf("InsertPendingApproval: %v", err)
+	}
+	if got := loadOnePendingApproval(t, s); got.MessageChannel != "" || got.MessageTS != "" {
+		t.Fatalf("message after insert = (%q, %q), want empty", got.MessageChannel, got.MessageTS)
+	}
+
+	if err := s.SetPendingApprovalMessage(a.ID, "C0CARD", "1700000000.000100"); err != nil {
+		t.Fatalf("SetPendingApprovalMessage: %v", err)
+	}
+	if err := s.SetPendingApprovalMessage("no-such-row", "C1", "1"); err != nil {
+		t.Fatalf("SetPendingApprovalMessage with no row: %v", err)
+	}
+	if got := loadOnePendingApproval(t, s); got.MessageChannel != "C0CARD" || got.MessageTS != "1700000000.000100" {
+		t.Fatalf("message after set = (%q, %q), want (C0CARD, 1700000000.000100)", got.MessageChannel, got.MessageTS)
+	}
+
+	a.Title = "updated"
+	if err := s.InsertPendingApproval(a); err != nil {
+		t.Fatalf("second InsertPendingApproval: %v", err)
+	}
+	got := loadOnePendingApproval(t, s)
+	if got.Title != "updated" || got.MessageChannel != "C0CARD" || got.MessageTS != "1700000000.000100" {
+		t.Fatalf("row after second insert = %+v, want the new title and the kept message", got)
+	}
+}
+
+// GH-7295: a database written before the two columns opens, and its rows have
+// no message.
+func TestPendingApproval_DecisionCard_OpensOldDatabase(t *testing.T) {
+	dir := t.TempDir()
+	old, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := old.InsertPendingApproval(&PendingApproval{
+		ID: "old-row", TaskID: "GH-1", Stage: "pre_merge", Title: "t",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("InsertPendingApproval: %v", err)
+	}
+	for _, column := range []string{"message_channel", "message_ts"} {
+		if _, err := old.DB().Exec(`ALTER TABLE approval_pending DROP COLUMN ` + column); err != nil {
+			t.Fatalf("drop %s: %v", column, err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	s, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore on the old database: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if got := loadOnePendingApproval(t, s); got.ID != "old-row" || got.MessageChannel != "" || got.MessageTS != "" {
+		t.Fatalf("old row = %+v, want no message", got)
+	}
+	if err := s.SetPendingApprovalMessage("old-row", "C1", "2"); err != nil {
+		t.Fatalf("SetPendingApprovalMessage: %v", err)
+	}
+	if got := loadOnePendingApproval(t, s); got.MessageChannel != "C1" || got.MessageTS != "2" {
+		t.Fatalf("old row after set = %+v, want (C1, 2)", got)
+	}
+}

@@ -36,6 +36,17 @@ type MergeNotifier interface {
 	NotifyMerged(ctx context.Context, requestID, shortSHA string) error
 }
 
+// DecisionNotifier is implemented by handlers that show a decision on the card
+// they sent (GH-7295). Manager calls it for every stored decision, whoever made
+// it; a handler that does not hold the request ignores the call. It must not
+// wait for the chat service.
+type DecisionNotifier interface {
+	NotifyDecision(requestID string, decision Decision, by string)
+}
+
+// decisionCardTimeout bounds one card change started by NotifyDecision.
+const decisionCardTimeout = 10 * time.Second
+
 // destinationDescriber is implemented by handlers that can report the
 // resolved human-readable destination for a request (channel name/ID or DM
 // target) — for logging only, not routing. Currently only SlackHandler
@@ -219,9 +230,10 @@ func (m *Manager) CancelPending(ctx context.Context, taskID string) {
 }
 
 // Cancel cancels the approval request requestID because the thing it gates is
-// gone (GH-6131: its PR was closed without merge) and remembers it, so a later
-// RecordDecision for the id (a stale Slack/Telegram click) is ignored instead
-// of being persisted onto the execution row. Safe for an unknown id, and for a
+// gone (GH-6131: its PR was closed without merge; GH-7295: its PR needs a new
+// decision) and remembers it, so a later RecordDecision for the id (a stale
+// Slack/Telegram click) is ignored instead of being persisted onto the
+// execution row. Safe for an unknown id, and for a
 // request that is no longer in the pending map (e.g. rehydrated after a
 // restart): every registered handler is asked to withdraw it.
 func (m *Manager) Cancel(ctx context.Context, requestID string) {
@@ -594,13 +606,31 @@ func (m *Manager) NotifyMerged(ctx context.Context, requestID, shortSHA string) 
 	}
 }
 
+// notifyDecision shows a stored decision on the card of the request, through
+// every registered handler that implements DecisionNotifier (GH-7295).
+func (m *Manager) notifyDecision(requestID string, decision Decision, by string) {
+	m.mu.RLock()
+	notifiers := make([]DecisionNotifier, 0, len(m.handlers))
+	for _, h := range m.handlers {
+		if n, ok := h.(DecisionNotifier); ok {
+			notifiers = append(notifiers, n)
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, n := range notifiers {
+		n.NotifyDecision(requestID, decision, by)
+	}
+}
+
 // RecordDecision records the outcome of a pending approval request.
 // It persists the decision via the state writer (if configured) and cancels
 // any background goroutine waiting on this request. Safe to call from
 // handler callbacks (e.g. Telegram button taps).
 //
 // Writer outcomes (GH-4777, GH-5803, GH-5888):
-//   - success: the pending entry is dropped and the waiter cancelled.
+//   - success: the handlers show the decision on the card (DecisionNotifier),
+//     then the pending entry is dropped and the waiter cancelled.
 //   - memory.ErrApprovalAlreadyDecided (lost race) or sql.ErrNoRows (unlinked
 //     request: SetApprovalRequestID never landed): the same cleanup runs, then
 //     the error is returned. The row can never accept this decision, so the
@@ -663,6 +693,12 @@ func (m *Manager) RecordDecisionWithReason(ctx context.Context, requestID string
 			slog.String("by", by),
 			slog.Any("error", writerErr))
 		return writerErr
+	}
+
+	// GH-7295: before the waiter ends — it calls CancelRequest, which would
+	// put CANCELLED on the card of a decided request.
+	if writerErr == nil {
+		m.notifyDecision(requestID, decision, by)
 	}
 
 	m.mu.Lock()

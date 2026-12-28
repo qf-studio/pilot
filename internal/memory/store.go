@@ -510,6 +510,11 @@ func (s *Store) migrate() error {
 		// Empty-string default keeps pre-migration rows attributing via the
 		// join exactly as before (no backfill — they expire within 24h).
 		`ALTER TABLE approval_pending ADD COLUMN project TEXT DEFAULT ''`,
+		// GH-7295: where the card of the request is (Slack channel id and message
+		// ts), so a decision, expiry or cancel after a restart still changes it.
+		// Rows from before the migration have ''.
+		`ALTER TABLE approval_pending ADD COLUMN message_channel TEXT DEFAULT ''`,
+		`ALTER TABLE approval_pending ADD COLUMN message_ts TEXT DEFAULT ''`,
 		// GH-4890: currently-firing alerts, so a condition that recovers while
 		// the daemon is down still emits its resolution once the daemon
 		// restarts (follow-up to #4886's resolution-notifications work).
