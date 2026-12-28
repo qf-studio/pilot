@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2076,6 +2077,38 @@ func (g *GitOperations) FindOpenPRByBranch(ctx context.Context, branch string) (
 		return "", fmt.Errorf("failed to list open PRs for %s: %w: %s", branch, err, output)
 	}
 	return parseFirstPRURL(output), nil
+}
+
+// ghPRTitleWaitDelay bounds the wait for the output of the gh command of
+// GetPRTitle after its context ended.
+const ghPRTitleWaitDelay = 5 * time.Second
+
+// GetPRTitle returns the title of the pull request number (GH-7294). It reads
+// only standard output, so a notice of gh on standard error cannot become a
+// part of the title.
+func (g *GitOperations) GetPRTitle(ctx context.Context, number int) (string, error) {
+	dir, repoArgs, err := g.ghDirForDaemonRepo(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the title of PR #%d: %w", number, err)
+	}
+	cmd := withGhCredentials(ctx, exec.CommandContext(ctx, "gh", append([]string{"pr", "view", strconv.Itoa(number),
+		"--json", "title",
+	}, repoArgs...)...))
+	cmd.Dir = dir
+	cmd.WaitDelay = ghPRTitleWaitDelay
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("failed to read the title of PR #%d: %w: %s", number, err, strings.TrimSpace(stderr.String()))
+	}
+	var pr struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(output, &pr); err != nil {
+		return "", fmt.Errorf("failed to parse the title of PR #%d: %w", number, err)
+	}
+	return pr.Title, nil
 }
 
 // GetPRStateByURL returns GitHub's own state for the PR at prURL: "OPEN",

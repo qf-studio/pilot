@@ -85,6 +85,10 @@ func (r *Runner) executeDecomposedTask(ctx context.Context, parentTask *Task, su
 		r.reportProgress(parentTask.ID, "Branching", 5, fmt.Sprintf("Branch %s already checked out in worktree", parentTask.Branch))
 	}
 
+	// GH-7294: the branch is ready and no subtask ran yet. The parent opens the
+	// pull request, so the answer stays on it.
+	parentTask.continuesFixPR = r.fixContinuesPR(ctx, parentTask, git)
+
 	// Aggregate result
 	aggregateResult := &ExecutionResult{
 		TaskID:  parentTask.ID,
@@ -629,7 +633,7 @@ func (r *Runner) finalizeDecomposedParentPR(ctx context.Context, task *Task, git
 	// epic parent's, so it hits the same validatePRTitle rejection (git.go:178)
 	// deterministically. Route it through the same normalizeTitle machinery.
 	decomposedDiffStats, _ := git.GetDiffStats(ctx, baseBranch)
-	normalizedDecomposedTitle, titleErr := normalizeTitle(task.Title, task.Labels, decomposedDiffStats)
+	normalizedDecomposedTitle, titleErr := normalizeTitle(r.pullRequestTitle(ctx, task, git, log), task.Labels, decomposedDiffStats)
 	if titleErr != nil {
 		result.Success = false
 		result.Error = fmt.Sprintf("decomposed-parent PR creation failed: %v", titleErr)
