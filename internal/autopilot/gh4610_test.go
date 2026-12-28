@@ -203,6 +203,100 @@ func TestReAdoptHeldRebasePR_CapReached(t *testing.T) {
 	}
 }
 
+// TestReAdoptHeldRebasePR_HoldLabels covers GH-7313: the labels of the hold
+// leave the issue at the re-adoption, not only at the merge — but only when the
+// PR sits on the issue's own branch, and never past the retry-ladder guard.
+func TestReAdoptHeldRebasePR_HoldLabels(t *testing.T) {
+	const issuePath = "/repos/owner/repo/issues/67"
+	tests := []struct {
+		name         string
+		branch       string
+		newHead      string
+		readoptCount int
+		issueLabels  []string
+		issueStatus  int
+		wantRemovals int // per hold label
+		wantReads    int
+		wantStage    PRStage
+	}{
+		{"new head on the issue's own branch", "pilot/GH-67", "new-sha", 0, nil, http.StatusOK, 1, 1, StageWaitingCI},
+		{"same head", "pilot/GH-67", "old-sha", 0, nil, http.StatusOK, 0, 0, StageFailed},
+		{"re-adoption cap reached", "pilot/GH-67", "new-sha", maxReadoptAttempts, nil, http.StatusOK, 0, 0, StageFailed},
+		{"retry ladder exhausted", "pilot/GH-67", "new-sha", 0, []string{github.LabelFailedRetryExhausted}, http.StatusOK, 0, 1, StageWaitingCI},
+		{"PR on another issue's branch", "pilot/GH-60", "new-sha", 0, nil, http.StatusOK, 0, 0, StageWaitingCI},
+		{"issue read fails", "pilot/GH-67", "new-sha", 0, nil, http.StatusNotFound, 0, 1, StageWaitingCI},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, recSrv := newRecordingGHServer()
+			defer recSrv.Close()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != issuePath {
+					recSrv.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				rec.record(r.Method, r.URL.Path)
+				issue := github.Issue{Number: 67, State: "open", Labels: []github.Label{{Name: labelNeedsHuman}, {Name: labelNeedsManualRebase}}}
+				for _, l := range tt.issueLabels {
+					issue.Labels = append(issue.Labels, github.Label{Name: l})
+				}
+				w.WriteHeader(tt.issueStatus)
+				_ = json.NewEncoder(w).Encode(issue)
+			}))
+			defer srv.Close()
+
+			c := NewController(DefaultConfig(), github.NewClientWithBaseURL(testutil.FakeGitHubToken, srv.URL), nil, "owner", "repo")
+			prState := &PRState{
+				PRNumber:         167,
+				IssueNumber:      67,
+				BranchName:       tt.branch,
+				HeadSHA:          "old-sha",
+				Stage:            StageFailed,
+				Error:            "auto-rebase failed",
+				RebaseHoldActive: true,
+				ReadoptCount:     tt.readoptCount,
+			}
+			c.reAdoptHeldRebasePR(context.Background(), prState, &github.PullRequest{Number: 167, Head: github.PRRef{SHA: tt.newHead}})
+
+			if prState.Stage != tt.wantStage {
+				t.Errorf("Stage = %v, want %v", prState.Stage, tt.wantStage)
+			}
+			for _, label := range []string{labelNeedsHuman, labelNeedsManualRebase} {
+				if n := rec.count(http.MethodDelete, issuePath+"/labels/"+label); n != tt.wantRemovals {
+					t.Errorf("removals of %s = %d, want %d", label, n, tt.wantRemovals)
+				}
+			}
+			if n := rec.count(http.MethodDelete, issuePath+"/labels/"); n != 2*tt.wantRemovals {
+				t.Errorf("label removals = %d, want %d", n, 2*tt.wantRemovals)
+			}
+			if n := rec.count(http.MethodGet, issuePath); n != tt.wantReads {
+				t.Errorf("issue reads = %d, want %d", n, tt.wantReads)
+			}
+		})
+	}
+}
+
+// TestReAdoptHeldRebasePR_SecondHoldLabelsAgain covers GH-7313: a conflict that
+// comes back after a re-adoption puts both hold labels on the issue again.
+func TestReAdoptHeldRebasePR_SecondHoldLabelsAgain(t *testing.T) {
+	srv, labels := gh5042LabelServer(t, 67, nil, "open")
+	defer srv.Close()
+
+	c := NewController(DefaultConfig(), github.NewClientWithBaseURL(testutil.FakeGitHubToken, srv.URL), nil, "owner", "repo")
+	prState := &PRState{PRNumber: 167, IssueNumber: 67, BranchName: "pilot/GH-67", HeadSHA: "old-sha"}
+	holdLabels := []string{labelNeedsHuman, labelNeedsManualRebase}
+
+	c.escalateAndHold(context.Background(), prState, "auto-rebase failed", []string{labelNeedsManualRebase}, "", false)
+	assertLabelSet(t, labels(), holdLabels)
+
+	c.reAdoptHeldRebasePR(context.Background(), prState, &github.PullRequest{Number: 167, Head: github.PRRef{SHA: "new-sha"}})
+	assertLabelSet(t, labels(), nil)
+
+	c.escalateAndHold(context.Background(), prState, "auto-rebase failed", []string{labelNeedsManualRebase}, "", false)
+	assertLabelSet(t, labels(), holdLabels)
+}
+
 // TestController_ProcessAllPRs_ReAdoptsHeldRebasePR is an end-to-end check
 // through processAllPRs (the real poll loop entry point, GH-4610): a held
 // PR whose branch was pushed must be revived AND actually re-enter

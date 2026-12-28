@@ -21,6 +21,49 @@ import (
 // StageWaitingCI — never reaching closeAndReexecute.
 func TestController_HandleMergeConflict_MechanicalResolutionSucceeds(t *testing.T) {
 	local := newFixtureRepo(t)
+	pr, prClosed, commentPosted, _ := runMechanicalRung(t, local, 20, 0)
+	if pr.Stage != StageWaitingCI {
+		t.Fatalf("Stage = %s, want %s (mechanical resolution should succeed)", pr.Stage, StageWaitingCI)
+	}
+	if pr.RebaseAttempts != 1 {
+		t.Fatalf("RebaseAttempts = %d, want 1", pr.RebaseAttempts)
+	}
+	if prClosed {
+		t.Fatal("PR should not have been closed — mechanical resolution should have succeeded")
+	}
+	if commentPosted {
+		t.Fatal("no close-and-reexecute comment should have been posted")
+	}
+
+	logOut := runFixtureGit(t, local, "log", "-1", "--format=%s", "origin/feature/dep-a")
+	if strings.TrimSpace(logOut) != mechanicalResolutionCommitMessage {
+		t.Fatalf("expected top commit on origin/feature/dep-a to be %q, got %q", mechanicalResolutionCommitMessage, strings.TrimSpace(logOut))
+	}
+}
+
+// TestController_HandleMergeConflict_MechanicalResolutionAttemptCapLabels
+// covers GH-7313: a mechanical resolution that reaches MaxRebaseAttempts parks
+// the PR and labels the issue pilot-needs-human.
+func TestController_HandleMergeConflict_MechanicalResolutionAttemptCapLabels(t *testing.T) {
+	for name, issueNumber := range map[string]int{"with issue": 20, "without issue": 0} {
+		t.Run(name, func(t *testing.T) {
+			pr, prClosed, _, labelCalls := runMechanicalRung(t, newFixtureRepo(t), issueNumber, 2)
+			if pr.Stage != StageFailed || !strings.HasPrefix(pr.Error, "conflict-resolution oscillation") {
+				t.Fatalf("Stage = %s, Error = %q, want %s at the conflict-resolution cap", pr.Stage, pr.Error, StageFailed)
+			}
+			if prClosed {
+				t.Error("PR must not be closed at the cap")
+			}
+			labelCalls.assertAttemptCapLabels(t, issueNumber)
+		})
+	}
+}
+
+// runMechanicalRung builds a go.mod-only conflict in local and drives
+// handleMergeConflict for PR 55 with MaxRebaseAttempts 3, after rebaseAttempts
+// earlier rebases.
+func runMechanicalRung(t *testing.T, local string, issueNumber, rebaseAttempts int) (pr *PRState, prClosed, commentPosted bool, labelCalls *issueLabelCalls) {
+	t.Helper()
 	ctx := context.Background()
 
 	newLocalReplaceModule(t, local, "depa", "depa")
@@ -54,8 +97,8 @@ func TestController_HandleMergeConflict_MechanicalResolutionSucceeds(t *testing.
 	runFixtureGit(t, local, "commit", "-m", "add depb")
 	runFixtureGit(t, local, "push", "origin", "main")
 
-	var prClosed, commentPosted bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	labelCalls = &issueLabelCalls{}
+	server := httptest.NewServer(labelCalls.wrap(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/owner/repo/pulls/55/update-branch" && r.Method == http.MethodPut:
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -82,13 +125,14 @@ func TestController_HandleMergeConflict_MechanicalResolutionSucceeds(t *testing.
 	c := NewController(cfg, ghClient, nil, "owner", "repo", WithProjectPath(local))
 	c.mu.Lock()
 	c.activePRs[55] = &PRState{
-		PRNumber:    55,
-		PRURL:       "https://github.com/owner/repo/pull/55",
-		IssueNumber: 20,
-		BranchName:  "feature/dep-a",
-		HeadSHA:     "deadbeef",
-		Stage:       StageMerging,
-		CreatedAt:   time.Now(),
+		PRNumber:       55,
+		PRURL:          "https://github.com/owner/repo/pull/55",
+		IssueNumber:    issueNumber,
+		BranchName:     "feature/dep-a",
+		HeadSHA:        "deadbeef",
+		Stage:          StageMerging,
+		RebaseAttempts: rebaseAttempts,
+		CreatedAt:      time.Now(),
 	}
 	c.mu.Unlock()
 
@@ -100,23 +144,7 @@ func TestController_HandleMergeConflict_MechanicalResolutionSucceeds(t *testing.
 	if !ok {
 		t.Fatal("PR 55 not found in activePRs")
 	}
-	if pr.Stage != StageWaitingCI {
-		t.Fatalf("Stage = %s, want %s (mechanical resolution should succeed)", pr.Stage, StageWaitingCI)
-	}
-	if pr.RebaseAttempts != 1 {
-		t.Fatalf("RebaseAttempts = %d, want 1", pr.RebaseAttempts)
-	}
-	if prClosed {
-		t.Fatal("PR should not have been closed — mechanical resolution should have succeeded")
-	}
-	if commentPosted {
-		t.Fatal("no close-and-reexecute comment should have been posted")
-	}
-
-	logOut := runFixtureGit(t, local, "log", "-1", "--format=%s", "origin/feature/dep-a")
-	if strings.TrimSpace(logOut) != mechanicalResolutionCommitMessage {
-		t.Fatalf("expected top commit on origin/feature/dep-a to be %q, got %q", mechanicalResolutionCommitMessage, strings.TrimSpace(logOut))
-	}
+	return pr, prClosed, commentPosted, labelCalls
 }
 
 // TestController_HandleMergeConflict_SourceFileConflictEscalatesInsteadOfClosing

@@ -304,16 +304,23 @@ func TestController_HandleMerging_CallsOnIssueDone(t *testing.T) {
 
 // TestController_HandleMerging_MergeAttemptCapEscalates verifies that when a PR
 // reaches MaxMergeAttempts on a non-conflict merge failure it transitions to
-// StageFailed (never retried) and posts an escalation comment on the issue.
+// StageFailed (never retried), posts an escalation comment on the issue and
+// labels it pilot-needs-human (GH-7313).
 // TASK-336 / B5.
 func TestController_HandleMerging_MergeAttemptCapEscalates(t *testing.T) {
+	t.Run("with issue", func(t *testing.T) { testMergeAttemptCapEscalates(t, 40) })
+	t.Run("without issue", func(t *testing.T) { testMergeAttemptCapEscalates(t, 0) })
+}
+
+func testMergeAttemptCapEscalates(t *testing.T, issueNumber int) {
 	var (
+		labelCalls              issueLabelCalls
 		escalationCommentPosted bool
 		prFetched               bool
 	)
 
 	mergeable := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(labelCalls.wrap(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/owner/repo/pulls/88/merge" && r.Method == http.MethodPut:
 			// Simulate a persistent non-conflict merge failure (e.g. branch-protection).
@@ -354,7 +361,7 @@ func TestController_HandleMerging_MergeAttemptCapEscalates(t *testing.T) {
 	c.activePRs[88] = &PRState{
 		PRNumber:      88,
 		PRURL:         "https://github.com/owner/repo/pull/88",
-		IssueNumber:   40,
+		IssueNumber:   issueNumber,
 		BranchName:    "pilot/GH-40",
 		HeadSHA:       "sha88",
 		Stage:         StageMerging,
@@ -382,9 +389,10 @@ func TestController_HandleMerging_MergeAttemptCapEscalates(t *testing.T) {
 	if !prFetched {
 		t.Error("GetPullRequest should have been called to check for conflict")
 	}
-	if !escalationCommentPosted {
-		t.Error("escalation comment should have been posted on the issue")
+	if wantComment := issueNumber > 0; escalationCommentPosted != wantComment {
+		t.Errorf("escalation comment posted on the issue = %v, want %v", escalationCommentPosted, wantComment)
 	}
+	labelCalls.assertAttemptCapLabels(t, issueNumber)
 }
 
 // TestController_HandleMerging_BelowCapReturnsRetryableError verifies that a merge

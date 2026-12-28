@@ -370,10 +370,48 @@ func TestStackedContentGuard_PatchIDMatchesLandedCommit(t *testing.T) {
 // without closing the PR or escalating.
 func TestController_HandleMergeConflict_StackedRungRebasesEpicBranch(t *testing.T) {
 	local := newEpicFixture(t)
+	pr, prClosed, commentPosted, _ := runStackedRung(t, local, 20, 0)
+	if pr.Stage != StageWaitingCI {
+		t.Fatalf("Stage = %s, want %s (stacked rung should rebase)", pr.Stage, StageWaitingCI)
+	}
+	if pr.RebaseAttempts != 1 {
+		t.Fatalf("RebaseAttempts = %d, want 1", pr.RebaseAttempts)
+	}
+	if prClosed || commentPosted {
+		t.Fatalf("PR must not be closed or escalated: closed=%v comment=%v", prClosed, commentPosted)
+	}
+	runFixtureGit(t, local, "fetch", "origin")
+	if count := strings.TrimSpace(runFixtureGit(t, local, "rev-list", "--count", "origin/main..origin/pilot/GH-20")); count != "1" {
+		t.Fatalf("expected single-commit branch after rung, got %s commits", count)
+	}
+}
+
+// TestController_HandleMergeConflict_StackedRungAttemptCapLabels covers
+// GH-7313: a stacked rebase that reaches MaxRebaseAttempts parks the PR and
+// labels the issue pilot-needs-human.
+func TestController_HandleMergeConflict_StackedRungAttemptCapLabels(t *testing.T) {
+	for name, issueNumber := range map[string]int{"with issue": 20, "without issue": 0} {
+		t.Run(name, func(t *testing.T) {
+			pr, prClosed, _, labelCalls := runStackedRung(t, newEpicFixture(t), issueNumber, 2)
+			if pr.Stage != StageFailed || !strings.HasPrefix(pr.Error, "stacked-rebase oscillation") {
+				t.Fatalf("Stage = %s, Error = %q, want %s at the stacked-rebase cap", pr.Stage, pr.Error, StageFailed)
+			}
+			if prClosed {
+				t.Error("PR must not be closed at the cap")
+			}
+			labelCalls.assertAttemptCapLabels(t, issueNumber)
+		})
+	}
+}
+
+// runStackedRung drives handleMergeConflict for PR 77 on pilot/GH-20 with
+// MaxRebaseAttempts 3, after rebaseAttempts earlier rebases.
+func runStackedRung(t *testing.T, local string, issueNumber, rebaseAttempts int) (pr *PRState, prClosed, commentPosted bool, labelCalls *issueLabelCalls) {
+	t.Helper()
 	ctx := context.Background()
 
-	var prClosed, commentPosted bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	labelCalls = &issueLabelCalls{}
+	server := httptest.NewServer(labelCalls.wrap(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/owner/repo/pulls/77/update-branch" && r.Method == http.MethodPut:
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -418,13 +456,14 @@ func TestController_HandleMergeConflict_StackedRungRebasesEpicBranch(t *testing.
 	c := NewController(cfg, ghClient, nil, "owner", "repo", WithProjectPath(local))
 	c.mu.Lock()
 	c.activePRs[77] = &PRState{
-		PRNumber:    77,
-		PRURL:       "https://github.com/owner/repo/pull/77",
-		IssueNumber: 20,
-		BranchName:  "pilot/GH-20",
-		HeadSHA:     "deadbeef",
-		Stage:       StageMerging,
-		CreatedAt:   time.Now(),
+		PRNumber:       77,
+		PRURL:          "https://github.com/owner/repo/pull/77",
+		IssueNumber:    issueNumber,
+		BranchName:     "pilot/GH-20",
+		HeadSHA:        "deadbeef",
+		Stage:          StageMerging,
+		RebaseAttempts: rebaseAttempts,
+		CreatedAt:      time.Now(),
 	}
 	c.mu.Unlock()
 
@@ -436,19 +475,7 @@ func TestController_HandleMergeConflict_StackedRungRebasesEpicBranch(t *testing.
 	if !ok {
 		t.Fatal("PR 77 not found in activePRs")
 	}
-	if pr.Stage != StageWaitingCI {
-		t.Fatalf("Stage = %s, want %s (stacked rung should rebase)", pr.Stage, StageWaitingCI)
-	}
-	if pr.RebaseAttempts != 1 {
-		t.Fatalf("RebaseAttempts = %d, want 1", pr.RebaseAttempts)
-	}
-	if prClosed || commentPosted {
-		t.Fatalf("PR must not be closed or escalated: closed=%v comment=%v", prClosed, commentPosted)
-	}
-	runFixtureGit(t, local, "fetch", "origin")
-	if count := strings.TrimSpace(runFixtureGit(t, local, "rev-list", "--count", "origin/main..origin/pilot/GH-20")); count != "1" {
-		t.Fatalf("expected single-commit branch after rung, got %s commits", count)
-	}
+	return pr, prClosed, commentPosted, labelCalls
 }
 
 func TestNormalizeSubject(t *testing.T) {
