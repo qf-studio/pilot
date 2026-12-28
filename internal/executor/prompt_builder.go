@@ -691,7 +691,7 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retr
 		sb.WriteString("## What You Previously Tried\n\n")
 		if retryCtx.AdoptedBaseline {
 			writeAttemptChanges(&sb, retryCtx.Previous, "The adopted commit's diff against its parent")
-			if removed := retryCtx.RemovedOnTop; removed.hasPaths() || removed.unread() {
+			if removed := retryCtx.RemovedOnTop; removed.hasPaths() || removed.hasDiff() || removed.unread() {
 				sb.WriteString("## Changes That The Reset Removed\n\n")
 				if removed.hasPaths() || removed.hasDiff() {
 					sb.WriteString("The reset removed changes on top of the adopted commit. They are no longer in the working tree.\n\n")

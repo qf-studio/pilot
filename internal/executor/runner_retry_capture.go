@@ -33,23 +33,26 @@ type attemptChanges struct {
 	// DiffTruncated is true when Diff hit the capture cap.
 	DiffTruncated bool
 	DiffUnread    bool
-	// Changed and Untracked are the lists of GitOperations.attemptPaths.
+	// Changed is the list of GitOperations.attemptChanged, Untracked the one of
+	// attemptUntracked. The names in both start at the top of the repository.
 	Changed         []changedPath
 	ChangedUnread   bool
 	Untracked       []string
 	UntrackedUnread bool
+	// Top is the top folder of the repository, for the names of Untracked.
+	Top string
 }
 
 func (c attemptChanges) hasDiff() bool  { return strings.TrimSpace(c.Diff) != "" }
 func (c attemptChanges) hasPaths() bool { return len(c.Changed)+len(c.Untracked) > 0 }
 func (c attemptChanges) unread() bool   { return c.DiffUnread || c.ChangedUnread || c.UntrackedUnread }
 
-// dropExisting takes the untracked files that are still in dir after the reset
+// dropExisting takes the untracked files that are still there after the reset
 // out of the list: git clean keeps the excluded ones, and its rule for a folder
 // such as build matches at each depth, which isExcluded does not.
-func (c *attemptChanges) dropExisting(dir string) {
+func (c *attemptChanges) dropExisting() {
 	c.Untracked = slices.DeleteFunc(c.Untracked, func(path string) bool {
-		_, err := os.Lstat(filepath.Join(dir, path))
+		_, err := os.Lstat(filepath.Join(c.Top, path))
 		return err == nil
 	})
 }
@@ -59,7 +62,10 @@ func (c *attemptChanges) dropExisting(dir string) {
 // results of the others are still used.
 //
 // Decision: the commands do not run on ctx, whose deadline the attempt can have
-// used up; they keep its values and have one limit of their own.
+// used up; they keep its values and have one limit of their own. The diff is the
+// last one, because it runs the clean filters: when one hangs until the limit,
+// the lists are there, and the reset is about to delete the untracked files
+// (GH-7298).
 func (r *Runner) captureAttempt(ctx context.Context, task *Task, git *GitOperations, commit string, againstParent bool, log *slog.Logger) attemptChanges {
 	partCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(r.retryCaptureTimeout, retryCaptureLimit))
 	defer cancel()
@@ -67,14 +73,18 @@ func (r *Runner) captureAttempt(ctx context.Context, task *Task, git *GitOperati
 	var c attemptChanges
 	var diffErr, changedErr, untrackedErr error
 	if againstParent {
+		c.Changed, changedErr = git.attemptChanged(partCtx, commit+"^", commit)
 		c.Diff, c.DiffTruncated, diffErr = git.DiffCommitAgainstParent(partCtx, commit)
-		c.Changed, c.Untracked, changedErr, untrackedErr = git.attemptPaths(partCtx, commit+"^", commit)
 	} else {
+		// Without the top, dropExisting cannot tell which files the reset kept.
+		if c.Top, untrackedErr = git.repositoryTop(partCtx); untrackedErr == nil {
+			c.Untracked, untrackedErr = git.attemptUntracked(partCtx)
+		}
+		c.Changed, changedErr = git.attemptChanged(partCtx, commit, "")
 		c.Diff, c.DiffTruncated, diffErr = git.DiffAgainstCommit(partCtx, commit)
-		c.Changed, c.Untracked, changedErr, untrackedErr = git.attemptPaths(partCtx, commit, "")
 	}
 	c.DiffUnread, c.ChangedUnread, c.UntrackedUnread = diffErr != nil, changedErr != nil, untrackedErr != nil
-	for _, err := range []error{diffErr, changedErr, untrackedErr} {
+	for _, err := range []error{untrackedErr, changedErr, diffErr} {
 		if err != nil {
 			log.Warn("Could not read a part of the attempt before the quality-gate retry reset",
 				slog.String("task_id", task.ID),
