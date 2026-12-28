@@ -2517,13 +2517,23 @@ func (g *GitOperations) repositoryTop(ctx context.Context) (string, error) {
 // attemptUntracked lists the files of the project folder that git does not
 // track, with names from the top of the repository (GH-7286). It lists no file
 // outside of that folder, because the git clean of ResetHardToCommit keeps such
-// a file (GH-7298). The excluded paths (isExcluded) are in the list and the paths
-// of isAgentStatePath are not, as in attemptChanged.
+// a file (GH-7298). The paths of isAgentStatePath are not in the list, as in
+// attemptChanged, and the content of a folder of defaultExcludeDirs is not, at
+// each depth: that git clean keeps it, and node_modules can be slow to list.
+//
+// Decision: the ignored files are in the list, because the reset first undoes an
+// edit of .gitignore and the git clean then removes the new files which that edit
+// made ignored (GH-7300). The ones that it keeps, such as a .env file, leave the
+// list in attemptChanges.dropExisting.
 //
 // It runs no clean filter, it adds nothing to the index (no git add -N), and it
 // does not read the content of a file, which can be a secret.
 func (g *GitOperations) attemptUntracked(ctx context.Context) ([]string, error) {
-	cmd := g.gitHardened(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--full-name")
+	args := []string{"ls-files", "--others", "-z", "--full-name"}
+	for _, dir := range defaultExcludeDirs {
+		args = append(args, "-x", dir)
+	}
+	cmd := g.gitHardened(ctx, args...)
 	out, err := runGitInGroup(cmd, cmd.Output)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the untracked files: %w", err)
@@ -2568,6 +2578,7 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 	// same content. Such a file differs neither between the index and the working
 	// tree nor between from and the index.
 	differs := map[string]bool{}
+	var both []string
 	if to == "" {
 		for _, args := range [][]string{
 			{"ls-files", "--modified", "-z", "--full-name", "--", ":(top)"},
@@ -2578,14 +2589,42 @@ func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]
 				return nil, err
 			}
 			for _, path := range paths {
+				if path != "" && differs[path] {
+					both = append(both, path)
+				}
 				differs[path] = true
+			}
+		}
+	}
+	// A path in both lists can hold the content and the mode of from again: the
+	// attempt committed a change and then undid it in the working tree only
+	// (GH-7300). git diff --numstat has no entry for such a path. It writes
+	// nothing, but it can run a clean filter. When it fails, each path stays in
+	// the list.
+	//
+	// Known limit: a restored binary file has the entry "- -" and stays in the
+	// list.
+	restored := map[string]bool{}
+	if len(both) > 0 {
+		entries, err := list("diff", "--numstat", "--no-renames", "--no-ext-diff", "-z", from, "--")
+		if err != nil {
+			slog.Warn("Could not compare the content of the changed paths", slog.Any("error", err))
+		} else {
+			for _, path := range both {
+				restored[path] = true
+			}
+			for _, entry := range entries {
+				// added TAB deleted TAB path
+				if parts := strings.SplitN(entry, "\t", 3); len(parts) == 3 {
+					delete(restored, parts[2])
+				}
 			}
 		}
 	}
 	var changed []changedPath
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, path := fields[i], fields[i+1]
-		if isAgentStatePath(path) || (to == "" && status == "M" && !differs[path]) {
+		if isAgentStatePath(path) || restored[path] || (to == "" && status == "M" && !differs[path]) {
 			continue
 		}
 		changed = append(changed, changedPath{Status: status, Path: path})
