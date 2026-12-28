@@ -175,6 +175,183 @@ func TestRunner_LocalModeRetry_KeepsUserFiles(t *testing.T) {
 	})
 }
 
+// mutation pin: the pre-push lint gate of runner.go without !task.LocalMode or without !task.keepWorkspace -> this test fails
+//
+// TestRunner_LocalMode_NoLintAmend (GH-7292): the lint fix amends the last
+// commit with all changes of the directory. A LocalMode task and a task with
+// keepWorkspace leave the last commit as it is; the lint gate still runs for
+// another task.
+func TestRunner_LocalMode_NoLintAmend(t *testing.T) {
+	const edited = "edited by the user\n"
+	tests := []struct {
+		name     string
+		task     Task
+		wantLint bool
+	}{
+		{"a LocalMode task", Task{LocalMode: true}, false},
+		{"a subtask with keepWorkspace", Task{keepWorkspace: true}, false},
+		{"another task", Task{}, true},
+	}
+	for _, tt := range tests {
+		for _, userEdit := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/user_edit=%t", tt.name, userEdit), func(t *testing.T) {
+				dir, _ := setupTestRepoWithRemote(t)
+				writeFileT(t, dir, "go.mod", "module example.com/lint\n\ngo 1.21\n")
+				runGit(t, dir, "add", "go.mod")
+				runGit(t, dir, "commit", "-m", "the last commit of the user")
+				headBefore := gitOutput(t, dir, "rev-parse", "HEAD")
+				if userEdit {
+					writeFileT(t, dir, "README.md", edited)
+				}
+				lintOut := mockLintFixWrites(t)
+				setRunAsStateForTest(t, nil, "")
+
+				backend := &recordingRetryBackend{run: func(context.Context, int, ExecuteOptions) (*BackendResult, error) {
+					return &BackendResult{Success: true, Output: "done"}, nil
+				}}
+				runner := NewRunnerWithBackend(backend)
+				runner.config = &BackendConfig{UseWorktree: boolPtr(false), PrePushLint: boolPtr(true)}
+				runner.SetSkipPreflightChecks(true)
+				runner.SetRecordingEnabled(false)
+
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				task := tt.task
+				task.ID, task.Title, task.Description = "GH-7292", "a local run", "Read the files"
+				task.ProjectPath, task.SkipQualityGates = dir, true
+				result, err := runner.Execute(ctx, &task)
+				if err != nil || result == nil || !result.Success {
+					t.Fatalf("result = %+v, error = %v, want success", result, err)
+				}
+
+				_, statErr := os.Stat(filepath.Join(lintOut, "fixed"))
+				if got := statErr == nil; got != tt.wantLint {
+					t.Errorf("the lint fix ran: %v, want %v", got, tt.wantLint)
+				}
+				headAfter := gitOutput(t, dir, "rev-parse", "HEAD")
+				if amended := headAfter != headBefore; amended != tt.wantLint {
+					t.Errorf("the last commit is amended: %v, want %v", amended, tt.wantLint)
+				}
+				if userEdit {
+					if got, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(got) != edited {
+						t.Errorf("the change of the user is lost: %q, %v", got, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// mutation pin: the epic condition of runner.go without !task.LocalMode -> this test fails
+//
+// TestRunner_LocalModeEpic_NoSubIssues (GH-7292): the epic block creates
+// sub-issues, branches and pull requests on GitHub. A LocalMode task with the
+// text of an epic does not go into it: it runs one time in the directory, and a
+// failed run keeps the edit of the user. A task with no LocalMode still goes
+// into it.
+func TestRunner_LocalModeEpic_NoSubIssues(t *testing.T) {
+	const edited = "edited by the user\n"
+	for _, local := range []bool{true, false} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
+			dir, _ := setupTestRepoWithRemote(t)
+			if local {
+				writeFileT(t, dir, "README.md", edited)
+			}
+
+			var runDir string
+			backend := &recordingRetryBackend{run: func(_ context.Context, _ int, opts ExecuteOptions) (*BackendResult, error) {
+				runDir = opts.ProjectPath
+				return nil, errors.New("synthetic backend failure")
+			}}
+			runner := NewRunnerWithBackend(backend)
+			runner.config = &BackendConfig{UseWorktree: boolPtr(false)}
+			runner.SetSkipPreflightChecks(true)
+			runner.SetRecordingEnabled(false)
+			planned := 0
+			runner.planEpicFn = func(context.Context, *Task, string) (*EpicPlan, error) {
+				planned++
+				if local {
+					t.Error("planEpicFn is called for a LocalMode task")
+				}
+				return nil, errors.New("synthetic planning failure")
+			}
+
+			task := &Task{
+				ID:          "GH-7292",
+				Title:       "[epic] a large run",
+				Description: "Change two packages",
+				ProjectPath: dir,
+				LocalMode:   local,
+			}
+			if !DetectComplexity(task).IsEpic() {
+				t.Fatal("the text of the task is not an epic")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			result, err := runner.Execute(ctx, task)
+			if err == nil && result != nil && result.Success {
+				t.Fatalf("result = %+v, want a failed run", result)
+			}
+
+			if !local {
+				if planned != 1 {
+					t.Errorf("planEpicFn calls = %d, want 1", planned)
+				}
+				return
+			}
+			if backend.callCount() != 1 || runDir != dir {
+				t.Errorf("backend calls = %d in %q, want 1 in %q", backend.callCount(), runDir, dir)
+			}
+			if got, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(got) != edited {
+				t.Errorf("the change of the user is lost: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// mutation pin: keepSubtasksOffGitHub without the no-decompose label -> this test fails
+//
+// TestRunner_LocalModeEpic_SubtasksNoSubIssues (GH-7292): a LocalMode task that
+// the decomposer splits in the process has subtasks with no LocalMode and with
+// the title of the parent in their text. They do not go into the epic block.
+func TestRunner_LocalModeEpic_SubtasksNoSubIssues(t *testing.T) {
+	dir, _ := setupTestRepoWithRemote(t)
+	backend := &recordingRetryBackend{run: func(context.Context, int, ExecuteOptions) (*BackendResult, error) {
+		return &BackendResult{Success: true, Output: "done"}, nil
+	}}
+	runner := NewRunnerWithBackend(backend)
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false)}
+	runner.SetSkipPreflightChecks(true)
+	runner.SetRecordingEnabled(false)
+	runner.EnableDecomposition(&DecomposeConfig{Enabled: true, MinComplexity: "complex", MaxSubtasks: 5})
+	runner.planEpicFn = func(_ context.Context, task *Task, _ string) (*EpicPlan, error) {
+		t.Errorf("planEpicFn is called for %s of a LocalMode task", task.ID)
+		return nil, errors.New("synthetic planning failure")
+	}
+
+	// `pilot task --local` sets the full text as the title and the description.
+	// Five of the phases start a line in the text of a subtask: an epic.
+	text := "Phase 1\nPhase 2\nPhase 3\nPhase 4\nPhase 5\nPhase 6\n- [ ] read the first file\n- [ ] read the second file\n"
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	result, err := runner.Execute(ctx, &Task{
+		ID:          "GH-7292",
+		Title:       text,
+		Description: text,
+		ProjectPath: dir,
+		LocalMode:   true,
+	})
+	if err != nil {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	prompts := strings.Join(backend.recordedPrompts(), "\n")
+	for _, want := range []string{"Subtask 1 of 2", "Subtask 2 of 2"} {
+		if !strings.Contains(prompts, want) {
+			t.Errorf("no prompt holds %q", want)
+		}
+	}
+}
+
 // TestBuildRetryPrompt_KeepWorkspaceSubtask: a subtask of a LocalMode task has
 // no LocalMode, so its previous attempt can be a commit and it is told so; the
 // only sentence on a commit is the one at the end of the prompt (GH-7285).

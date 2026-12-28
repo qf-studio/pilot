@@ -4340,6 +4340,20 @@ func (r *Runner) agentWorkspaceRefusal(task *Task, allowWorktree bool) string {
 	return ""
 }
 
+// keepSubtasksOffGitHub gives the no-decompose label to the subtasks of a
+// LocalMode task (GH-7292). A subtask has no LocalMode, and its description
+// holds the title of the parent, which for `pilot task --local` is the full
+// text: it is an epic when the parent is one, and without the label the epic
+// block of executeWithOptions would split it into GitHub sub-issues.
+func keepSubtasksOffGitHub(parent *Task, subtasks []*Task) {
+	if !parent.LocalMode {
+		return
+	}
+	for _, subtask := range subtasks {
+		subtask.Labels = append(subtask.Labels, NoDecomposeLabel)
+	}
+}
+
 // executeWithOptions is the internal implementation that allows controlling worktree creation.
 // When allowWorktree is false, it skips worktree creation even if configured.
 // This prevents recursive worktree creation in sub-issues and decomposed tasks.
@@ -4767,7 +4781,11 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 	)
 
 	// GH-405: Epic tasks trigger planning mode instead of execution
-	if complexity.IsEpic() && !hasNoDecompose {
+	// GH-7292: not for a LocalMode task. This block creates sub-issues, branches
+	// and pull requests on GitHub, and a local run has no git workflow; its
+	// children would work in the directory of the user with no protection. The
+	// task runs as one task in the directory.
+	if complexity.IsEpic() && !hasNoDecompose && !task.LocalMode {
 		r.log.Info("Epic task detected, running planning mode",
 			slog.String("task_id", task.ID),
 			slog.String("title", task.Title),
@@ -5120,6 +5138,7 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 					slog.Int("subtask_count", len(result.Subtasks)),
 					slog.String("reason", result.Reason),
 				)
+				keepSubtasksOffGitHub(task, result.Subtasks)
 				// GH-7294: no session ran yet, and the parent opens the pull request.
 				task.continuesFixPR = r.fixContinuesPR(ctx, task, newGitOperationsForWorkspace(executionPath, task.ProjectPath))
 				return r.executeDecomposedTask(ctx, task, result.Subtasks, executionPath)
@@ -6086,6 +6105,7 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 						log.Info("Decomposition fallback succeeded",
 							slog.String("task_id", task.ID),
 							slog.Int("subtask_count", len(decompResult.Subtasks)))
+						keepSubtasksOffGitHub(task, decompResult.Subtasks)
 						return r.executeDecomposedTask(ctx, task, decompResult.Subtasks, executionPath)
 					}
 				}
@@ -7404,7 +7424,11 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 		// Handle direct commit mode: push directly to main
 
 		// Pre-push lint gate (GH-1376)
-		if r.config != nil && r.config.PrePushLint != nil && *r.config.PrePushLint {
+		// GH-7292: not for a LocalMode task, which pushes nothing, and not for a
+		// task with keepWorkspace: the amend of the lint fix stages the whole
+		// directory (git add -A), so the changes of the user would go into the
+		// last commit.
+		if !task.LocalMode && !task.keepWorkspace && r.config != nil && r.config.PrePushLint != nil && *r.config.PrePushLint {
 			// GH-6676: no restore of the settings file here, the contract
 			// evidence session below still runs with the hook entries of the
 			// daemon; the amend of the lint fix takes the file out of the index

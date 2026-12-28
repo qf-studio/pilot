@@ -28,7 +28,8 @@ working tree. LocalMode disables Navigator auto-init, label gating, and
 the autopilot tail of the pipeline. When the directory has changes before
 the run, a local run does not undo anything there: the changes of the
 agent stay beside yours, also after a failure. In a directory with no
-changes, a failed run removes its own uncommitted changes.
+changes, a failed run removes its own uncommitted changes. A local run is
+never split into sub-issues, also when the task is large.
 
 Each step below has a stable anchor (`#1-intake` … `#15-post-merge-release`)
 so other pages can deep-link to a specific phase.
