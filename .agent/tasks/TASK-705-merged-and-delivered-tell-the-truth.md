@@ -1,6 +1,6 @@
 # TASK-705: "Merged" means merged, and the delivery rate counts the work that shipped
 
-**Status**: 📋 **PLANNED 12-28 (founder's word on both parts). Not dispatched.**
+**Status**: 🚀 **BOTH LEGS DISPATCHED 12-28 13:00Z (founder's word) → M1 [pilot#7304](https://github.com/qf-studio/pilot/issues/7304), D1 [pilot#7305](https://github.com/qf-studio/pilot/issues/7305) (`pilot` + `no-decompose`). D1 waits for M1. Founder's decision: the other steps of the merge scan stay asleep.**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
@@ -47,15 +47,15 @@ The word "merged" is in the history only after GitHub reports the merge. The del
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. The history says "merged" only after GitHub reports the merge, and it gets each merge that nobody tracked.
-- [ ] 2. The delivery rate counts each ticket whose work merged, also through another branch. (needs 1)
+- [ ] 1. The history says "merged" only after GitHub reports the merge, and it gets each merge that nobody tracked. (#7304)
+- [ ] 2. The delivery rate counts each ticket whose work merged, also through another branch. (#7305, needs 1)
 
 ### Phase 2: After the release
 - [ ] 3. The box shows no new false "merged" for one week, and the rate agrees with a count by hand. (operator, needs 2)
 
 ### Waits for you
-- [ ] The dispatch of the two tickets.
-- [ ] A decision on the sleeping part of the merge scan: wake it with its own plan, or remove it.
+- [x] The dispatch of the two tickets.
+- [x] The sleeping part of the merge scan stays as it is (12-28).
 
 ---
 
@@ -234,7 +234,8 @@ Merges from before the release that the scan no longer reads. A ticket that is r
 
 ## Refs
 
-- (filled by the dispatch script)
+- M1 → https://github.com/qf-studio/pilot/issues/7304
+- D1 → https://github.com/qf-studio/pilot/issues/7305
 
 - Research of 2026-12-28 in this session: the logged rate on the box, the events of the ledger, PR 7219 and PR 7297.
 

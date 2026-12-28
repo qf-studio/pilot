@@ -4365,18 +4365,23 @@
         ],
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7294",
-          "https://github.com/qf-studio/pilot/issues/7295"
+          "https://github.com/qf-studio/pilot/issues/7295",
+          "https://github.com/qf-studio/pilot/issues/7306"
         ]
       },
       "TASK-705": {
         "path": ".agent/tasks/TASK-705-merged-and-delivered-tell-the-truth.md",
         "title": "\"Merged\" means merged, and the delivery rate counts the work that shipped",
-        "status": "planned",
+        "status": "dispatched",
         "concepts": [
           "database",
           "api",
           "testing",
           "workflow"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7304",
+          "https://github.com/qf-studio/pilot/issues/7305"
         ]
       }
     },
