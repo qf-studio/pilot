@@ -242,83 +242,113 @@ func TestRunner_LocalMode_NoLintAmend(t *testing.T) {
 	}
 }
 
-// mutation pin: the subTask literal of epic.go without keepWorkspace -> this test fails
+// mutation pin: the epic condition of runner.go without !task.LocalMode -> this test fails
 //
-// TestRunner_LocalModeEpic_ChildKeepsUserFiles (GH-7292): with use_worktree:
-// false the child of a LocalMode epic runs in the directory of the user. When
-// it fails, it does not reset the changes that the user had there before the
-// run; in a directory with no changes it still removes its own.
-func TestRunner_LocalModeEpic_ChildKeepsUserFiles(t *testing.T) {
-	const (
-		lockFile  = "package-lock.json"
-		agentFile = "agent.txt"
-		edited    = "edited by the user\n"
-	)
-	for _, userEdit := range []bool{true, false} {
-		t.Run(fmt.Sprintf("user_edit=%t", userEdit), func(t *testing.T) {
+// TestRunner_LocalModeEpic_NoSubIssues (GH-7292): the epic block creates
+// sub-issues, branches and pull requests on GitHub. A LocalMode task with the
+// text of an epic does not go into it: it runs one time in the directory, and a
+// failed run keeps the edit of the user. A task with no LocalMode still goes
+// into it.
+func TestRunner_LocalModeEpic_NoSubIssues(t *testing.T) {
+	const edited = "edited by the user\n"
+	for _, local := range []bool{true, false} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
 			dir, _ := setupTestRepoWithRemote(t)
-			writeFileT(t, dir, lockFile, "{}\n")
-			runGit(t, dir, "add", lockFile)
-			runGit(t, dir, "commit", "-m", "add the lock file")
-			runGit(t, dir, "push", "origin", "HEAD:main")
-			want := "{}\n"
-			if userEdit {
-				want = edited
-				writeFileT(t, dir, lockFile, edited)
+			if local {
+				writeFileT(t, dir, "README.md", edited)
 			}
 
+			var runDir string
 			backend := &recordingRetryBackend{run: func(_ context.Context, _ int, opts ExecuteOptions) (*BackendResult, error) {
-				if err := os.WriteFile(filepath.Join(opts.ProjectPath, agentFile), []byte("written by the agent\n"), 0o644); err != nil {
-					return nil, err
-				}
+				runDir = opts.ProjectPath
 				return nil, errors.New("synthetic backend failure")
 			}}
 			runner := NewRunnerWithBackend(backend)
 			runner.config = &BackendConfig{UseWorktree: boolPtr(false)}
 			runner.SetSkipPreflightChecks(true)
 			runner.SetRecordingEnabled(false)
-			runner.dryRun = true
-
-			subtasks := []PlannedSubtask{
-				{Order: 1, Title: "feat(gateway): add websocket handler", Description: "Implement upgrade handler in internal/gateway/server.go"},
-				{Order: 2, Title: "feat(adapters): add telegram bot", Description: "Wire bot client in internal/adapters/telegram/bot.go"},
-			}
-			runner.planEpicFn = func(_ context.Context, task *Task, _ string) (*EpicPlan, error) {
-				return &EpicPlan{ParentTask: task, Subtasks: subtasks}, nil
-			}
-			runner.openSubIssueCheck = func(context.Context, string, string) (bool, error) { return true, nil }
-			runner.recoverSubIssuesFn = func(context.Context, string, string) ([]CreatedIssue, error) {
-				return []CreatedIssue{
-					{Number: 7301, Identifier: "7301", URL: "https://github.com/o/r/issues/7301", State: "open", Subtask: subtasks[0]},
-					{Number: 7302, Identifier: "7302", URL: "https://github.com/o/r/issues/7302", State: "open", Subtask: subtasks[1]},
-				}, nil
+			planned := 0
+			runner.planEpicFn = func(context.Context, *Task, string) (*EpicPlan, error) {
+				planned++
+				if local {
+					t.Error("planEpicFn is called for a LocalMode task")
+				}
+				return nil, errors.New("synthetic planning failure")
 			}
 
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			result, err := runner.Execute(ctx, &Task{
+			task := &Task{
 				ID:          "GH-7292",
-				Title:       "[epic] a local run with children",
+				Title:       "[epic] a large run",
 				Description: "Change two packages",
 				ProjectPath: dir,
-				LocalMode:   true,
-			})
+				LocalMode:   local,
+			}
+			if !DetectComplexity(task).IsEpic() {
+				t.Fatal("the text of the task is not an epic")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			result, err := runner.Execute(ctx, task)
 			if err == nil && result != nil && result.Success {
 				t.Fatalf("result = %+v, want a failed run", result)
 			}
-			if backend.callCount() == 0 {
-				t.Fatalf("no child ran (result %+v, error %v)", result, err)
+
+			if !local {
+				if planned != 1 {
+					t.Errorf("planEpicFn calls = %d, want 1", planned)
+				}
+				return
 			}
-			if branch := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "--abbrev-ref", "HEAD")); branch != "pilot/GH-7301" {
-				t.Fatalf("branch = %q, want the one of the first child", branch)
+			if backend.callCount() != 1 || runDir != dir {
+				t.Errorf("backend calls = %d in %q, want 1 in %q", backend.callCount(), runDir, dir)
 			}
-			if got, err := os.ReadFile(filepath.Join(dir, lockFile)); err != nil || string(got) != want {
-				t.Errorf("%s = %q, %v, want %q", lockFile, got, err, want)
-			}
-			if _, err := os.Stat(filepath.Join(dir, agentFile)); (err == nil) != userEdit {
-				t.Errorf("the file of the agent is there: %v, want %v", err == nil, userEdit)
+			if got, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(got) != edited {
+				t.Errorf("the change of the user is lost: %q, %v", got, err)
 			}
 		})
+	}
+}
+
+// mutation pin: keepSubtasksOffGitHub without the no-decompose label -> this test fails
+//
+// TestRunner_LocalModeEpic_SubtasksNoSubIssues (GH-7292): a LocalMode task that
+// the decomposer splits in the process has subtasks with no LocalMode and with
+// the title of the parent in their text. They do not go into the epic block.
+func TestRunner_LocalModeEpic_SubtasksNoSubIssues(t *testing.T) {
+	dir, _ := setupTestRepoWithRemote(t)
+	backend := &recordingRetryBackend{run: func(context.Context, int, ExecuteOptions) (*BackendResult, error) {
+		return &BackendResult{Success: true, Output: "done"}, nil
+	}}
+	runner := NewRunnerWithBackend(backend)
+	runner.config = &BackendConfig{UseWorktree: boolPtr(false)}
+	runner.SetSkipPreflightChecks(true)
+	runner.SetRecordingEnabled(false)
+	runner.EnableDecomposition(&DecomposeConfig{Enabled: true, MinComplexity: "complex", MaxSubtasks: 5})
+	runner.planEpicFn = func(_ context.Context, task *Task, _ string) (*EpicPlan, error) {
+		t.Errorf("planEpicFn is called for %s of a LocalMode task", task.ID)
+		return nil, errors.New("synthetic planning failure")
+	}
+
+	// `pilot task --local` sets the full text as the title and the description.
+	// Five of the phases start a line in the text of a subtask: an epic.
+	text := "Phase 1\nPhase 2\nPhase 3\nPhase 4\nPhase 5\nPhase 6\n- [ ] read the first file\n- [ ] read the second file\n"
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	result, err := runner.Execute(ctx, &Task{
+		ID:          "GH-7292",
+		Title:       text,
+		Description: text,
+		ProjectPath: dir,
+		LocalMode:   true,
+	})
+	if err != nil {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	prompts := strings.Join(backend.recordedPrompts(), "\n")
+	for _, want := range []string{"Subtask 1 of 2", "Subtask 2 of 2"} {
+		if !strings.Contains(prompts, want) {
+			t.Errorf("no prompt holds %q", want)
+		}
 	}
 }
 

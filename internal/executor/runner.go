@@ -876,9 +876,8 @@ type Task struct {
 	LocalMode bool
 	// keepWorkspace is true when the directory of a LocalMode task had changes
 	// before the run (GH-7285). They are the files of the user, so the run never
-	// resets the directory. The runner sets it (markKeepWorkspace); a subtask
-	// (decompose.go createSubtasks) and an epic child (epic.go
-	// executeSubIssuesTracked) inherit it.
+	// resets the directory. The runner sets it (markKeepWorkspace) and a subtask
+	// inherits it (decompose.go createSubtasks).
 	keepWorkspace bool
 	// State is the current issue state in the source adapter (GH-2867).
 	// Examples: "open", "closed", "merged"
@@ -4330,6 +4329,20 @@ func (r *Runner) agentWorkspaceRefusal(task *Task, allowWorktree bool) string {
 	return ""
 }
 
+// keepSubtasksOffGitHub gives the no-decompose label to the subtasks of a
+// LocalMode task (GH-7292). A subtask has no LocalMode, and its description
+// holds the title of the parent, which for `pilot task --local` is the full
+// text: it is an epic when the parent is one, and without the label the epic
+// block of executeWithOptions would split it into GitHub sub-issues.
+func keepSubtasksOffGitHub(parent *Task, subtasks []*Task) {
+	if !parent.LocalMode {
+		return
+	}
+	for _, subtask := range subtasks {
+		subtask.Labels = append(subtask.Labels, NoDecomposeLabel)
+	}
+}
+
 // executeWithOptions is the internal implementation that allows controlling worktree creation.
 // When allowWorktree is false, it skips worktree creation even if configured.
 // This prevents recursive worktree creation in sub-issues and decomposed tasks.
@@ -4757,7 +4770,11 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 	)
 
 	// GH-405: Epic tasks trigger planning mode instead of execution
-	if complexity.IsEpic() && !hasNoDecompose {
+	// GH-7292: not for a LocalMode task. This block creates sub-issues, branches
+	// and pull requests on GitHub, and a local run has no git workflow; its
+	// children would work in the directory of the user with no protection. The
+	// task runs as one task in the directory.
+	if complexity.IsEpic() && !hasNoDecompose && !task.LocalMode {
 		r.log.Info("Epic task detected, running planning mode",
 			slog.String("task_id", task.ID),
 			slog.String("title", task.Title),
@@ -5110,6 +5127,7 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 					slog.Int("subtask_count", len(result.Subtasks)),
 					slog.String("reason", result.Reason),
 				)
+				keepSubtasksOffGitHub(task, result.Subtasks)
 				return r.executeDecomposedTask(ctx, task, result.Subtasks, executionPath)
 			}
 			// GH-4271: an epic-classified (or otherwise at/above min_complexity)
@@ -6071,6 +6089,7 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 						log.Info("Decomposition fallback succeeded",
 							slog.String("task_id", task.ID),
 							slog.Int("subtask_count", len(decompResult.Subtasks)))
+						keepSubtasksOffGitHub(task, decompResult.Subtasks)
 						return r.executeDecomposedTask(ctx, task, decompResult.Subtasks, executionPath)
 					}
 				}
