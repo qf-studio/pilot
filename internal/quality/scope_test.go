@@ -406,10 +406,10 @@ func TestMakeTestChanged(t *testing.T) {
 		wantOut    string
 	}{
 		{"docs-only never runs go", []string{"PILOT_CHANGED_FULL=0", "PILOT_CHANGED_PACKAGES=", "PILOT_CHANGED_REASON=docs-only"}, "", "no Go changes"},
-		{"full runs everything", []string{"PILOT_CHANGED_FULL=1", "PILOT_CHANGED_PACKAGES=", "PILOT_CHANGED_REASON=go.mod"}, "test -short ./...", ""},
-		{"empty list that is not docs-only runs everything", []string{"PILOT_CHANGED_FULL=0", "PILOT_CHANGED_PACKAGES=", "PILOT_CHANGED_REASON=weird"}, "test -short ./...", ""},
-		{"no scope exported runs everything", nil, "test -short ./...", ""},
-		{"listed packages only", []string{"PILOT_CHANGED_FULL=0", "PILOT_CHANGED_PACKAGES=example.com/m/leaf example.com/m/dep", "PILOT_CHANGED_REASON=affected 2 of 10 packages"}, "test -short example.com/m/leaf example.com/m/dep", ""},
+		{"full runs everything", []string{"PILOT_CHANGED_FULL=1", "PILOT_CHANGED_PACKAGES=", "PILOT_CHANGED_REASON=go.mod"}, "test -short -timeout 25m ./...", ""},
+		{"empty list that is not docs-only runs everything", []string{"PILOT_CHANGED_FULL=0", "PILOT_CHANGED_PACKAGES=", "PILOT_CHANGED_REASON=weird"}, "test -short -timeout 25m ./...", ""},
+		{"no scope exported runs everything", nil, "test -short -timeout 25m ./...", ""},
+		{"listed packages only", []string{"PILOT_CHANGED_FULL=0", "PILOT_CHANGED_PACKAGES=example.com/m/leaf example.com/m/dep", "PILOT_CHANGED_REASON=affected 2 of 10 packages"}, "test -short -timeout 25m example.com/m/leaf example.com/m/dep", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
