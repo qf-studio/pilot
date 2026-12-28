@@ -834,6 +834,13 @@ type Task struct {
 	// fix branch silently rebuilt from main, discarding the original diff
 	// (pilot-console #275 incident).
 	FixFromSHA string
+	// continuesFixPR is true when the run started on the commits of the pull
+	// request FromPR: FixFromSHA was an ancestor of HEAD before the first session
+	// (GH-7294). The runner sets it before a session runs (fixContinuesPR), because
+	// the session can rebase the branch later, and again only when it cuts the
+	// branch again for a split. pullRequestTitle reads it. Never copied to a
+	// subtask.
+	continuesFixPR bool
 	// ContinueBranchSHA is the head a pre-PR hold pushed to origin/<Branch>
 	// (GH-6233). The dispatcher sets it, with Branch, when the re-armed issue's
 	// latest hold comment names a branch that still exists on the remote; the
@@ -4035,7 +4042,7 @@ func (r *Runner) pushAndCreatePRAfterTimeout(ctx context.Context, task *Task, gi
 	}
 
 	diffStats, _ := git.GetDiffStats(ctx, baseBranch)
-	normalizedTitle, titleErr := normalizeTitle(task.Title, task.Labels, diffStats)
+	normalizedTitle, titleErr := normalizeTitle(r.pullRequestTitle(ctx, task, git, log), task.Labels, diffStats)
 	if titleErr != nil {
 		r.holdPushedBranch(ctx, task, git, result, log,
 			fmt.Sprintf("timeout salvage: PR title normalization failed: %v", titleErr),
@@ -5113,6 +5120,8 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 					slog.Int("subtask_count", len(result.Subtasks)),
 					slog.String("reason", result.Reason),
 				)
+				// GH-7294: no session ran yet, and the parent opens the pull request.
+				task.continuesFixPR = r.fixContinuesPR(ctx, task, newGitOperationsForWorkspace(executionPath, task.ProjectPath))
 				return r.executeDecomposedTask(ctx, task, result.Subtasks, executionPath)
 			}
 			// GH-4271: an epic-classified (or otherwise at/above min_complexity)
@@ -5252,6 +5261,9 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 			log.Warn("Failed to capture pre-attempt commit SHA", slog.Any("error", shaErr))
 		}
 	}
+
+	// GH-7294: read at the same point, before a session can rebase the branch.
+	task.continuesFixPR = r.fixContinuesPR(ctx, task, git)
 
 	// GH-4594: on a terminal failure (no more quality-gate retries left, or
 	// any other failure path below), discard any uncommitted dirt the failed
@@ -7823,7 +7835,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 			// commit on main) is a conventional commit. Falls back to a
 			// label-derived prefix, then diff heuristic (GH-2735).
 			diffStats, _ := git.GetDiffStats(ctx, baseBranch)
-			normalizedTitle, titleErr := normalizeTitle(task.Title, task.Labels, diffStats)
+			normalizedTitle, titleErr := normalizeTitle(r.pullRequestTitle(ctx, task, git, log), task.Labels, diffStats)
 			if titleErr != nil {
 				result.Success = false
 				result.Error = fmt.Sprintf("%s: %v", titleRejectedErrorPrefix, titleErr)

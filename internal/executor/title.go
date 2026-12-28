@@ -35,6 +35,22 @@ func StripIssuePrefix(title string) string {
 	return issuePrefixRegex.ReplaceAllString(title, "")
 }
 
+// generatedRepairTitleRegex matches the titles that autopilot's generateTitle
+// (internal/autopilot/feedback_loop.go) gives to the repair tickets that go on
+// with the branch of a closed pull request.
+var generatedRepairTitleRegex = regexp.MustCompile(
+	`^(fix\(ci\): resolve CI failure from PR|fix\(review\): address review feedback on PR) #[0-9]+$`,
+)
+
+// IsGeneratedRepairTitle reports whether title is exactly a title that autopilot
+// generates for the repair of a CI failure before the merge or of a review that
+// asks for changes (GH-7294). The other generated titles (a failure after the
+// merge, a merge conflict, a deployment, the minors of a review) are not: those
+// runs do not go on with a branch.
+func IsGeneratedRepairTitle(title string) bool {
+	return generatedRepairTitleRegex.MatchString(title)
+}
+
 // ErrNonConventionalTitle is returned when a title does not match the
 // conventional commit format and could not be auto-corrected. Callers use
 // errors.Is to distinguish this from transport failures.
