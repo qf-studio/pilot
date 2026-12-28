@@ -1,6 +1,6 @@
 # TASK-703: A retry without a worktree — a local run keeps the files of the user, and the retry prompt tells what the reset removed
 
-**Status**: 🚀 **BOTH LEGS DISPATCHED 12-27 11:25Z (founder's word) → B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285), A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) (`pilot` + `no-decompose`); A1 waits for B1.**
+**Status**: 🚧 **12-28 11:59Z: B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285) is released in v2.348.3 (10:06Z). A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) is merged ([PR 7297](https://github.com/qf-studio/pilot/pull/7297), 10:53Z), not released. A2 [pilot#7298](https://github.com/qf-studio/pilot/issues/7298) is dispatched. [pilot#7292](https://github.com/qf-studio/pilot/issues/7292) is queued again since 11:54Z: the review before the pull request stopped its first run, because a copy of keepWorkspace to an epic child left two more places with no protection; the new rule (founder's word) is that a LocalMode task never goes into the epic path, which creates sub-issues and pull requests on GitHub. [pilot#7300](https://github.com/qf-studio/pilot/issues/7300), three small notes of the review of PR 7297, waits for A2. Open: the release and the answer on #6902.**
 **Created**: 2026-12-27
 **Assignee**: Pilot
 
@@ -52,11 +52,14 @@ A local run never removes a file or an edit of the user. In direct mode, a retry
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. A local run does not remove files or edits of the user. (#7285)
-- [ ] 2. In direct mode, the retry gets a true text about its last try, and a small failure gets a small repair. (#7286, needs 1)
+- [x] 1. A local run does not remove files or edits of the user. (#7285)
+- [x] 2. In direct mode, the retry gets a true text about its last try, and a small failure gets a small repair. (#7286, needs 1)
+- [ ] 4. The retry also learns the new files when the diff hangs, and each changed file in a project folder below the top. (#7298, needs 2)
+- [ ] 5. A very large local run stays one task in the directory and creates nothing on GitHub, and the lint before a push does not change the last commit of the user. (#7292, needs 1)
+- [ ] 6. Three small notes of the review of the retry prompt. (#7300, needs 4)
 
 ### Phase 2: After the release
-- [ ] 3. The reporter of #6902 gets the version, and the issue is closed. (operator, needs 2)
+- [ ] 3. The reporter of #6902 gets the version, and the issue is closed. (operator, needs 2, 4, 5)
 
 ### Waits for you
 - [x] The dispatch of the two tickets.
@@ -78,6 +81,7 @@ A local run never removes a file or an edit of the user. In direct mode, a retry
 | How a local run protects the files | refuse a dirty tree; save the changes with git stash and put them back; never reset in local mode; no reset when the directory had changes before the run | no reset when it had changes | A refusal breaks the benchmark containers, which start dirty. A stash can fail when it is put back and then hides the work. With no reset at all, a failed chat question leaves edits in a shared clone and blocks its next task |
 | New files in the retry prompt | their content through a temporary index; their names only | names | A temporary index runs clean filters and writes objects, and the content of an unknown file can be a secret |
 | Excluded paths (documents, lock files) | show in path order; leave out completely; leave out of the diff and name them | name them | The reset removes them too, so a silent omission is not true |
+| How a very large local run is protected (12-28) | copy keepWorkspace to each epic child; a local run never goes into the epic path | never into the epic path | The copy needs a check at each reset and each amend, and the review found two that were missing. The command says "local (no git workflow)", so a run that creates tickets is wrong in itself. The cost: no split, so such a run can reach its time limit |
 | The wording for a failed gate in direct mode | always a different solution; decide by the type of the gate; reuse what is sound | reuse what is sound | Pilot cannot tell a small failure from a wrong design; the agent reads the feedback and can |
 
 ---
@@ -255,10 +259,73 @@ The prompt of worktree mode. The reset itself: the work of a rejected attempt is
 
 - #6902 (report) · #7080 (first half) · Navigator TASK-703 in this repo
 
+### LEG A2 — repo: qf-studio/pilot — title: fix(executor): the retry prompt keeps the names of the new files when the diff hangs, and names each changed file when the project is a folder below the top of the repository
+
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*Runner\)[[:space:]]captureAttempt\(
+probe: present qf-studio/pilot func[[:space:]]\(g[[:space:]]\*GitOperations\)[[:space:]]attemptPaths\(
+probe: absent  qf-studio/pilot func[[:space:]]TestRunner_DirectRetryPrompt_ProjectBelowTheTop\(
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It is the follow-up of #7286.
+
+When a quality gate fails in a run without a worktree, captureAttempt in `internal/executor/runner_retry_capture.go` reads what the attempt changed, and then the clone is reset. The prompt of the retry shows the diff, the changed paths and the names of the new files that git did not track. The review of #7286 found two gaps:
+
+- captureAttempt runs the diff first and gives the lists the same context. When a clean filter hangs in the diff, the context is over, and git ls-files --others fails at once, although it runs no filter. The reset then deletes the new files, and the prompt cannot name them.
+- When the project path is a folder below the top of the repository, attemptPaths in `internal/executor/git.go` compares two kinds of names. git diff --name-status prints a path from the top (sub/f.go), and git ls-files --modified prints it from the project folder (f.go) and lists only that folder. So an edit with no commit is not in the list of changed paths. With an adopted commit and no other path, the section on the removed changes is then left out in `internal/executor/prompt_builder.go`, although the diff has the edit.
+
+## Scope
+
+1. captureAttempt reads in this order: the untracked files, the changed paths, the diff. Split attemptPaths into two methods, one for each list, so that each result has its own error. The one context with its limit of 10 seconds for each part stays, and also the field retryCaptureTimeout. For a commit against its parent there is no list of untracked files, as today.
+2. git ls-files --modified gets --full-name and the pathspec :(top), so that it lists the whole repository with names from the top.
+3. git ls-files --others gets --full-name and no pathspec: git clean in ResetHardToCommit also works only in the project folder and below it. A file outside of that folder stays on the disk and must not be named as removed.
+4. dropExisting gets the top folder of the repository and joins the names with it. Read the top with git rev-parse --show-toplevel, with gitHardened and runGitInGroup, in captureAttempt before the lists. Remove only the line end from its output, because a folder name can end with a space. When it cannot be read, the list of untracked files counts as not read, and the prompt says so.
+5. In buildRetryPrompt, the section on the changes that the reset removed is also there when that part has a diff and no path.
+
+### Who reads this state
+- The lists and the diff have one reader, the prompt of the retry. The reset, the commit of the retry edits and the recovery ref do not read them.
+- For a project at the top of the repository, each name and each text stays as it is.
+
+### What ends it
+- The commands of one part: git ends them, or the one context of 10 seconds of the part. The run waits for them, at most two parts for one retry, as today. At the limit the process group gets SIGTERM and after the wait delay SIGKILL. A command after the limit fails at once, and its result counts as not read.
+- The reset and the retry loop: no change.
+
+## Tests
+
+Put them into the test file of #7286 and use its helpers.
+
+- A new test TestRunner_DirectRetryPrompt_ProjectBelowTheTop. The project path is a folder below the top of the repository. The attempt edits one tracked file in it with no commit and adds one new file there. The prompt names both from the top of the repository, and the new file only once, as removed.
+- The same folder with an adopted commit and only an edit of a tracked file on top of it: the section on the removed changes is there and names the file.
+- The same folder, and a new file outside of it: the prompt does not name that file as removed, and it is still on the disk.
+- The same folder, and a new file in the folder build inside of it, which git clean keeps: the prompt does not name that file as removed, and it is still on the disk.
+- The clean filter that hangs (TestRunner_DirectRetryPrompt_HangingCleanFilter): the attempt also leaves a new file that git does not track. The prompt names it and still says that the diff could not be read.
+- buildRetryPrompt with an adopted commit and a removed part that has only a diff: the section is there.
+- The tests of #7286 pass with no change of a text that they check.
+
+If the runner does not accept a project path below the top in a test, call captureAttempt and buildRetryPrompt directly.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run RetryPrompt` passes; paste the output into the PR body.
+- [ ] Read the diff before the untracked files -> the test with the clean filter that hangs fails
+- [ ] Leave out --full-name of git ls-files --modified -> TestRunner_DirectRetryPrompt_ProjectBelowTheTop fails
+- [ ] Join the names with the project path in dropExisting -> the test with the file in the folder build fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The folders .agent and .claude, and the excluded folders such as build, of a project below the top: isAgentStatePath and isExcluded know them only at the top of the repository, in the commit and in the reset too. The text of the prompt in each other mode.
+
+## Refs
+
+- #7286 (the code) · #6902 (report) · Navigator TASK-703 in this repo
+
 ## Refs
 
 - B1 → https://github.com/qf-studio/pilot/issues/7285
 - A1 → https://github.com/qf-studio/pilot/issues/7286
+- A2 → https://github.com/qf-studio/pilot/issues/7298
 
 - [#6902](https://github.com/qf-studio/pilot/issues/6902) (report, open) · [PR 7080](https://github.com/qf-studio/pilot/pull/7080) (merged 12-27 10:08Z)
 

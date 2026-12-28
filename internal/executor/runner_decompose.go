@@ -81,6 +81,11 @@ func (r *Runner) executeDecomposedTask(ctx context.Context, parentTask *Task, su
 			return nil, fmt.Errorf("branch creation failed, aborting execution: %w", err)
 		}
 		r.reportProgress(parentTask.ID, "Branching", 5, fmt.Sprintf("Branch %s ready (from %s)", parentTask.Branch, baseRef))
+
+		// GH-7294: the branch was cut again, so the earlier answer is not valid. In
+		// worktree mode the answer of executeWithOptions stays: after a killed
+		// session (decompose_on_kill) the branch can be rebased.
+		parentTask.continuesFixPR = r.fixContinuesPR(ctx, parentTask, git)
 	} else if parentTask.Branch != "" && inWorktreeMode {
 		r.reportProgress(parentTask.ID, "Branching", 5, fmt.Sprintf("Branch %s already checked out in worktree", parentTask.Branch))
 	}
@@ -629,7 +634,7 @@ func (r *Runner) finalizeDecomposedParentPR(ctx context.Context, task *Task, git
 	// epic parent's, so it hits the same validatePRTitle rejection (git.go:178)
 	// deterministically. Route it through the same normalizeTitle machinery.
 	decomposedDiffStats, _ := git.GetDiffStats(ctx, baseBranch)
-	normalizedDecomposedTitle, titleErr := normalizeTitle(task.Title, task.Labels, decomposedDiffStats)
+	normalizedDecomposedTitle, titleErr := normalizeTitle(r.pullRequestTitle(ctx, task, git, log), task.Labels, decomposedDiffStats)
 	if titleErr != nil {
 		result.Success = false
 		result.Error = fmt.Sprintf("decomposed-parent PR creation failed: %v", titleErr)

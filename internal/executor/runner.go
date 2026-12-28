@@ -834,6 +834,13 @@ type Task struct {
 	// fix branch silently rebuilt from main, discarding the original diff
 	// (pilot-console #275 incident).
 	FixFromSHA string
+	// continuesFixPR is true when the run started on the commits of the pull
+	// request FromPR: FixFromSHA was an ancestor of HEAD before the first session
+	// (GH-7294). The runner sets it before a session runs (fixContinuesPR), because
+	// the session can rebase the branch later, and again only when it cuts the
+	// branch again for a split. pullRequestTitle reads it. Never copied to a
+	// subtask.
+	continuesFixPR bool
 	// ContinueBranchSHA is the head a pre-PR hold pushed to origin/<Branch>
 	// (GH-6233). The dispatcher sets it, with Branch, when the re-armed issue's
 	// latest hold comment names a branch that still exists on the remote; the
@@ -1458,6 +1465,10 @@ type Runner struct {
 	// retryCommitTimeout is the limit of the git commands that commit the edits
 	// of a quality-gate retry (GH-7245); finalizeGitTimeout when zero.
 	retryCommitTimeout time.Duration
+	// retryCaptureTimeout is the limit of the git commands of one part of the
+	// attempt that a direct-mode retry resets (GH-7286); retryCaptureLimit when
+	// zero.
+	retryCaptureTimeout time.Duration
 }
 
 // SetRepoAllowlist injects the allowlist used by the sub-issue creation
@@ -4031,7 +4042,7 @@ func (r *Runner) pushAndCreatePRAfterTimeout(ctx context.Context, task *Task, gi
 	}
 
 	diffStats, _ := git.GetDiffStats(ctx, baseBranch)
-	normalizedTitle, titleErr := normalizeTitle(task.Title, task.Labels, diffStats)
+	normalizedTitle, titleErr := normalizeTitle(r.pullRequestTitle(ctx, task, git, log), task.Labels, diffStats)
 	if titleErr != nil {
 		r.holdPushedBranch(ctx, task, git, result, log,
 			fmt.Sprintf("timeout salvage: PR title normalization failed: %v", titleErr),
@@ -5128,6 +5139,8 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 					slog.String("reason", result.Reason),
 				)
 				keepSubtasksOffGitHub(task, result.Subtasks)
+				// GH-7294: no session ran yet, and the parent opens the pull request.
+				task.continuesFixPR = r.fixContinuesPR(ctx, task, newGitOperationsForWorkspace(executionPath, task.ProjectPath))
 				return r.executeDecomposedTask(ctx, task, result.Subtasks, executionPath)
 			}
 			// GH-4271: an epic-classified (or otherwise at/above min_complexity)
@@ -5267,6 +5280,9 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 			log.Warn("Failed to capture pre-attempt commit SHA", slog.Any("error", shaErr))
 		}
 	}
+
+	// GH-7294: read at the same point, before a session can rebase the branch.
+	task.continuesFixPR = r.fixContinuesPR(ctx, task, git)
 
 	// GH-4594: on a terminal failure (no more quality-gate retries left, or
 	// any other failure path below), discard any uncommitted dirt the failed
@@ -6802,6 +6818,9 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 				// retry when git refused it (GH-7254), else "". The next pass then
 				// runs no gates: it starts one more retry with this text.
 				var refusedCommit string
+				// gateFeedback is the feedback of the last gate run that failed; a
+				// pass with refusedCommit runs no gates and keeps it (GH-7286).
+				var gateFeedback string
 
 				for retryAttempt := 0; retryAttempt <= maxAutoRetries; retryAttempt++ {
 					var checker QualityChecker
@@ -6903,6 +6922,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 
 					// Quality gates failed
 					if refusedCommit == "" {
+						gateFeedback = outcome.RetryFeedback
 						log.Warn("Quality gates failed",
 							slog.Bool("should_retry", outcome.ShouldRetry),
 							slog.Int("attempt", outcome.Attempt),
@@ -6994,41 +7014,26 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 							if adoptedBaseline {
 								resetTarget = adoption.sha
 							}
-							// Capture the rejected attempt's diff before the reset
-							// discards it, so the retry prompt can still show what
-							// was tried. Capture failure is non-fatal: the reset and
-							// retry proceed with an "unavailable" note in the prompt.
-							// Use a separate context so a slow diff cannot eat into the
-							// reset's timeout budget.
+							// Capture the rejected attempt's diff and paths before the
+							// reset discards them, so the retry prompt can still show
+							// what was tried. A capture failure is non-fatal: the reset
+							// and the retry proceed, and the prompt says what could not
+							// be read. Each part has a limit of its own, so a slow diff
+							// cannot eat into the reset's timeout budget.
 							//
-							// GH-5718: with an adopted commit the reset target is
-							// already at HEAD, so the reset is a no-op and a tree
-							// diff against it is empty. Show the adopted commit's
-							// diff against its parent instead, and keep the prompt
-							// wording that says the commit stays as the baseline.
+							// GH-5718: an adopted commit stays at HEAD, so show its
+							// change against its parent. GH-7286: what is on top of it,
+							// the work of an earlier retry or a file that the adoption
+							// left out, is removed by the reset and is a part of its own.
 							retryPromptCtx.WorkspaceReset = true
 							retryPromptCtx.AdoptedBaseline = adoptedBaseline
-							diffCtx, diffCancel := context.WithTimeout(context.Background(), 10*time.Second)
-							var prevDiff string
-							var prevDiffTruncated bool
-							var diffErr error
+							retryPromptCtx.RefusedCommit = refusedCommit
+							removed := &retryPromptCtx.Previous
 							if adoptedBaseline {
-								prevDiff, prevDiffTruncated, diffErr = git.DiffCommitAgainstParent(diffCtx, adoption.sha)
-							} else {
-								prevDiff, prevDiffTruncated, diffErr = git.DiffAgainstCommit(diffCtx, resetTarget)
+								retryPromptCtx.Previous = r.captureAttempt(ctx, task, git, adoption.sha, true, log)
+								removed = &retryPromptCtx.RemovedOnTop
 							}
-							diffCancel()
-							if diffErr != nil {
-								log.Warn("Failed to capture previous attempt diff before quality-gate retry reset",
-									slog.String("task_id", task.ID),
-									slog.Int("retry_attempt", retryAttempt+1),
-									slog.Bool("adopted_baseline", adoptedBaseline),
-									slog.Any("error", diffErr),
-								)
-							} else {
-								retryPromptCtx.PreviousDiff = prevDiff
-								retryPromptCtx.PreviousDiffTruncated = prevDiffTruncated
-							}
+							*removed = r.captureAttempt(ctx, task, git, resetTarget, false, log)
 							// GH-4876: use a fresh context for the reset instead of the
 							// (possibly exhausted) attempt ctx, matching the dirt-discard
 							// reset pattern — a parent deadline that has already run out
@@ -7058,6 +7063,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 								slog.Int("retry_attempt", retryAttempt+1),
 								slog.String("sha", resetTarget),
 							)
+							removed.dropExisting(git.ProjectPath())
 						}
 
 						// GH-7254: the HEAD this retry starts from, for pinRetryEdits.
@@ -7076,7 +7082,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						}
 
 						// Build retry prompt with feedback
-						retryPrompt := r.buildRetryPrompt(task, outcome.RetryFeedback, retryAttempt+1, retryPromptCtx)
+						retryPrompt := r.buildRetryPrompt(task, gateFeedback, retryAttempt+1, retryPromptCtx)
 						if refusedCommit != "" && preAttemptSHA == "" {
 							// GH-7254: the edits are still there. In direct mode the
 							// reset above removed them, so the retry starts over.
@@ -7853,7 +7859,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 			// commit on main) is a conventional commit. Falls back to a
 			// label-derived prefix, then diff heuristic (GH-2735).
 			diffStats, _ := git.GetDiffStats(ctx, baseBranch)
-			normalizedTitle, titleErr := normalizeTitle(task.Title, task.Labels, diffStats)
+			normalizedTitle, titleErr := normalizeTitle(r.pullRequestTitle(ctx, task, git, log), task.Labels, diffStats)
 			if titleErr != nil {
 				result.Success = false
 				result.Error = fmt.Sprintf("%s: %v", titleRejectedErrorPrefix, titleErr)

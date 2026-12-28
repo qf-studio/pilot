@@ -12537,6 +12537,44 @@ func TestHandleCIPassed_ScopeDriftEscalation(t *testing.T) {
 	}
 }
 
+// TestHandleCIPassed_RepairTitle_NoScopeDrift pins GH-7294: the pull request of a
+// repair ticket has the title of the first one, so the ticket of the branch
+// matches it and no approval is asked for.
+func TestHandleCIPassed_RepairTitle_NoScopeDrift(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		switch r.URL.Path {
+		case "/repos/owner/repo/pulls/7290/files":
+			_, _ = w.Write(mustJSON(t, []*github.PRFile{{Filename: "a.go", Status: "modified", Additions: 10}}))
+		case "/repos/owner/repo/issues/7285":
+			_, _ = w.Write(mustJSON(t, github.Issue{Number: 7285, Title: "fix(executor): a"}))
+		case "/repos/owner/repo/issues/7289":
+			_, _ = w.Write(mustJSON(t, github.Issue{Number: 7289, Title: "fix(ci): resolve CI failure from PR #7288"}))
+		default:
+			_, _ = w.Write([]byte("{}"))
+		}
+	}))
+	defer server.Close()
+
+	cfg := DefaultConfig()
+	cfg.Environment = EnvDev // RequireApproval = false
+	c := NewController(cfg, github.NewClientWithBaseURL(testutil.FakeGitHubToken, server.URL), nil, "owner", "repo")
+	prState := &PRState{
+		PRNumber:    7290,
+		IssueNumber: 7289,
+		BranchName:  "pilot/GH-7285",
+		PRTitle:     "GH-7289: fix(executor): a",
+		Stage:       StageCIPassed,
+	}
+
+	if err := c.handleCIPassed(context.Background(), prState); err != nil {
+		t.Fatalf("handleCIPassed: %v", err)
+	}
+	if prState.Stage != StageMerging || prState.EscalationReason != "" {
+		t.Errorf("Stage = %v, EscalationReason = %q, want StageMerging and no reason", prState.Stage, prState.EscalationReason)
+	}
+}
+
 // TestHandleCIPassed_SmallInScopePRMerges verifies that a small, in-scope PR with
 // RequireApproval=false proceeds to StageMerging (no false positives from the gates).
 func TestHandleCIPassed_SmallInScopePRMerges(t *testing.T) {

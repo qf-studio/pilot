@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2078,6 +2079,38 @@ func (g *GitOperations) FindOpenPRByBranch(ctx context.Context, branch string) (
 	return parseFirstPRURL(output), nil
 }
 
+// ghPRTitleWaitDelay bounds the wait for the output of the gh command of
+// GetPRTitle after its context ended.
+const ghPRTitleWaitDelay = 5 * time.Second
+
+// GetPRTitle returns the title of the pull request number (GH-7294). It reads
+// only standard output, so a notice of gh on standard error cannot become a
+// part of the title.
+func (g *GitOperations) GetPRTitle(ctx context.Context, number int) (string, error) {
+	dir, repoArgs, err := g.ghDirForDaemonRepo(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the title of PR #%d: %w", number, err)
+	}
+	cmd := withGhCredentials(ctx, exec.CommandContext(ctx, "gh", append([]string{"pr", "view", strconv.Itoa(number),
+		"--json", "title",
+	}, repoArgs...)...))
+	cmd.Dir = dir
+	cmd.WaitDelay = ghPRTitleWaitDelay
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("failed to read the title of PR #%d: %w: %s", number, err, strings.TrimSpace(stderr.String()))
+	}
+	var pr struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(output, &pr); err != nil {
+		return "", fmt.Errorf("failed to parse the title of PR #%d: %w", number, err)
+	}
+	return pr.Title, nil
+}
+
 // GetPRStateByURL returns GitHub's own state for the PR at prURL: "OPEN",
 // "MERGED" or "CLOSED" (GH-5991). Never derived from mergedAt, which can read
 // null on an already-merged squash-merge PR.
@@ -2408,40 +2441,135 @@ func (w *boundedDiffWriter) Write(p []byte) (int, error) {
 
 // DiffAgainstCommit returns a bounded unified diff of the current working tree
 // relative to ref. It includes changes committed since ref as well as
-// uncommitted tracked edits (untracked files are not included). The boolean
-// reports whether the output was truncated at maxPreviousAttemptDiffBytes.
+// uncommitted tracked edits (untracked files are not included) and leaves out
+// the paths of diffExcludePathspecs. The boolean reports whether the output was
+// truncated at maxPreviousAttemptDiffBytes.
 func (g *GitOperations) DiffAgainstCommit(ctx context.Context, ref string) (string, bool, error) {
 	if strings.TrimSpace(ref) == "" {
 		return "", false, fmt.Errorf("empty diff baseline")
 	}
-	return g.boundedDiff(ctx, "git diff "+ref, "diff", "--no-color", "--no-ext-diff", ref)
+	return g.boundedDiff(ctx, "git diff "+ref, ref)
 }
 
 // DiffCommitAgainstParent returns a bounded unified diff of commit against its
 // first parent. It is used for an adopted preserved commit (GH-5718), whose
 // work already sits at HEAD: the retry prompt shows that commit's own change
-// instead of comparing the tree against the commit (which would be empty). The
-// boolean reports whether the output was truncated at
-// maxPreviousAttemptDiffBytes.
+// instead of comparing the tree against the commit (which would be empty). It
+// leaves out the paths of diffExcludePathspecs. The boolean reports whether the
+// output was truncated at maxPreviousAttemptDiffBytes.
 func (g *GitOperations) DiffCommitAgainstParent(ctx context.Context, commit string) (string, bool, error) {
 	if strings.TrimSpace(commit) == "" {
 		return "", false, fmt.Errorf("empty diff commit")
 	}
-	return g.boundedDiff(ctx, "git diff "+commit+"^ "+commit, "diff", "--no-color", "--no-ext-diff", commit+"^", commit)
+	return g.boundedDiff(ctx, "git diff "+commit+"^ "+commit, commit+"^", commit)
 }
 
-// boundedDiff runs a diff-producing git command and keeps at most
-// maxPreviousAttemptDiffBytes of its stdout. label is used only in the error.
-func (g *GitOperations) boundedDiff(ctx context.Context, label string, args ...string) (string, bool, error) {
-	cmd := g.gitCmd(ctx, args...)
+// diffExcludePathspecs are the pathspecs of git for each path of the repository
+// for which isExcluded is false: the folders match only at the top, the globs
+// match the base name at each depth.
+func diffExcludePathspecs() []string {
+	specs := []string{":(top)"}
+	for _, dir := range defaultExcludeDirs {
+		specs = append(specs, ":(top,exclude,glob)"+dir+"**")
+	}
+	for _, glob := range defaultExcludeGlobs {
+		specs = append(specs, ":(top,exclude,glob)**/"+glob)
+	}
+	return specs
+}
+
+// boundedDiff runs git diff for revs, with no program of the git config for the
+// text of a file, and keeps at most maxPreviousAttemptDiffBytes of its stdout.
+// label is used only in the error. A clean filter of the repository can hang, so
+// it runs in a process group of its own (GH-7286).
+func (g *GitOperations) boundedDiff(ctx context.Context, label string, revs ...string) (string, bool, error) {
+	args := append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}, revs...)
+	args = append(append(args, "--"), diffExcludePathspecs()...)
+	cmd := g.gitHardened(ctx, args...)
 	writer := &boundedDiffWriter{remaining: maxPreviousAttemptDiffBytes}
 	var stderr strings.Builder
 	cmd.Stdout = writer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if _, err := runGitInGroup(cmd, func() ([]byte, error) { return nil, cmd.Run() }); err != nil {
 		return "", false, fmt.Errorf("%s failed: %w: %s", label, err, strings.TrimSpace(stderr.String()))
 	}
 	return writer.sb.String(), writer.truncated, nil
+}
+
+// changedPath is one path of an attempt with the status letter of git.
+type changedPath struct {
+	Status string
+	Path   string
+}
+
+// attemptPaths lists the paths that changed from the commit from to the commit
+// to, or to the working tree when to is "" (GH-7286). untracked are the files
+// of the working tree that git does not track, nil with a commit to. The excluded
+// paths (isExcluded) are in both lists, because a reset undoes them too; the
+// paths of isAgentStatePath are in neither, because Pilot writes there during a
+// run. Each list has its own error, and one that fails does not stop the other.
+//
+// It never writes the index: no git add -N for the new files, and no refresh of
+// the cached file times by git diff (diff.autoRefreshIndex). It does not read the
+// content of an untracked file, which can be a secret.
+func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (changed []changedPath, untracked []string, changedErr, untrackedErr error) {
+	// The untracked files first: that command runs no clean filter.
+	if to == "" {
+		cmd := g.gitHardened(ctx, "ls-files", "--others", "--exclude-standard", "-z")
+		out, err := runGitInGroup(cmd, cmd.Output)
+		if err != nil {
+			untrackedErr = fmt.Errorf("failed to list the untracked files: %w", err)
+		} else {
+			for _, path := range strings.Split(string(out), "\x00") {
+				if path != "" && !isAgentStatePath(path) {
+					untracked = append(untracked, path)
+				}
+			}
+		}
+	}
+
+	list := func(args ...string) ([]string, error) {
+		cmd := g.gitHardened(ctx, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
+		out, err := runGitInGroup(cmd, cmd.Output)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list the changed paths: %w", err)
+		}
+		return strings.Split(string(out), "\x00"), nil
+	}
+	args := []string{"diff", "--name-status", "--no-renames", "--no-ext-diff", "-z", from}
+	if to != "" {
+		args = append(args, to)
+	}
+	fields, err := list(append(args, "--")...)
+	if err != nil {
+		return nil, untracked, err, untrackedErr
+	}
+	// With no refresh, git diff gives M also for a file with a new time and the
+	// same content. Such a file differs neither between the index and the working
+	// tree nor between from and the index.
+	differs := map[string]bool{}
+	if to == "" {
+		for _, args := range [][]string{
+			{"ls-files", "--modified", "-z"},
+			{"diff", "--cached", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, "--"},
+		} {
+			paths, err := list(args...)
+			if err != nil {
+				return nil, untracked, err, untrackedErr
+			}
+			for _, path := range paths {
+				differs[path] = true
+			}
+		}
+	}
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, path := fields[i], fields[i+1]
+		if isAgentStatePath(path) || (to == "" && status == "M" && !differs[path]) {
+			continue
+		}
+		changed = append(changed, changedPath{Status: status, Path: path})
+	}
+	return changed, untracked, nil, untrackedErr
 }
 
 // GetDiff returns the diff between the base branch and HEAD.

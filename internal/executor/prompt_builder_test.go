@@ -1425,9 +1425,8 @@ func TestBuildRetryPrompt_ResetModeMatchesCleanWorkspace(t *testing.T) {
 	diff := "diff --git a/foo.go b/foo.go\n+func broken() {}\n"
 
 	prompt := runner.buildRetryPrompt(task, "unit tests failed", 2, retryPromptContext{
-		WorkspaceReset:        true,
-		PreviousDiff:          diff,
-		PreviousDiffTruncated: true,
+		WorkspaceReset: true,
+		Previous:       attemptChanges{Diff: diff, DiffTruncated: true},
 	})
 
 	for _, forbidden := range []string{
@@ -1466,6 +1465,7 @@ func TestBuildRetryPrompt_ResetModeWithoutDiff(t *testing.T) {
 
 	prompt := runner.buildRetryPrompt(task, "lint failed", 3, retryPromptContext{
 		WorkspaceReset: true,
+		Previous:       attemptChanges{DiffUnread: true},
 	})
 
 	for _, forbidden := range []string{
@@ -1479,7 +1479,7 @@ func TestBuildRetryPrompt_ResetModeWithoutDiff(t *testing.T) {
 	for _, want := range []string{
 		"lint failed",
 		"reset to the clean pre-attempt baseline",
-		"diff is unavailable",
+		"previous attempt's diff against the baseline could not be read",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("reset-mode retry prompt missing %q:\n%s", want, prompt)
@@ -1529,7 +1529,7 @@ func TestBuildRetryPrompt_ResetModeStripsInvisibleFromDiff(t *testing.T) {
 
 	prompt := runner.buildRetryPrompt(task, "tests failed", 2, retryPromptContext{
 		WorkspaceReset: true,
-		PreviousDiff:   "diff --git a/x.go b/x.go\n+// " + hidden + "\n",
+		Previous:       attemptChanges{Diff: "diff --git a/x.go b/x.go\n+// " + hidden + "\n"},
 	})
 
 	if promptHasInvisible(prompt) {
@@ -1553,10 +1553,9 @@ func TestBuildRetryPrompt_AdoptedBaselineShowsParentDiff(t *testing.T) {
 	diff := "diff --git a/adopted.go b/adopted.go\n+func adopted() {}\n"
 
 	prompt := runner.buildRetryPrompt(task, "unit tests failed", 2, retryPromptContext{
-		WorkspaceReset:        true,
-		AdoptedBaseline:       true,
-		PreviousDiff:          diff,
-		PreviousDiffTruncated: true,
+		WorkspaceReset:  true,
+		AdoptedBaseline: true,
+		Previous:        attemptChanges{Diff: diff, DiffTruncated: true},
 	})
 
 	for _, forbidden := range []string{
@@ -1603,6 +1602,7 @@ func TestBuildRetryPrompt_AdoptedBaselineWithoutDiff(t *testing.T) {
 	prompt := runner.buildRetryPrompt(task, "lint failed", 2, retryPromptContext{
 		WorkspaceReset:  true,
 		AdoptedBaseline: true,
+		Previous:        attemptChanges{DiffUnread: true},
 	})
 
 	for _, forbidden := range []string{
@@ -1618,7 +1618,7 @@ func TestBuildRetryPrompt_AdoptedBaselineWithoutDiff(t *testing.T) {
 	for _, want := range []string{
 		"lint failed",
 		"stays at HEAD as the baseline",
-		"diff against its parent is unavailable",
+		"diff against its parent could not be read",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("adopted-baseline retry prompt missing %q:\n%s", want, prompt)
