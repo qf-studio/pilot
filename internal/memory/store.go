@@ -1386,6 +1386,14 @@ const (
 	// TASK-693), its heartbeat for the orphan-running sweep and the
 	// start of its run story. Detail names the project path.
 	StageBootstrapStarted Stage = "bootstrap_started"
+
+	// StageMergedElsewhere records that a pull request that is not of a Pilot
+	// branch merged and closed the ticket (GH-7305): a person did the work.
+	// Written by RecordMergeFromOtherBranch and read by GetWindowedStats. It
+	// is not StageMerged, so the merge counters and the run story don't see
+	// it, and it is not in terminalEventStages: it says nothing about how the
+	// run itself ended.
+	StageMergedElsewhere Stage = "merged_elsewhere"
 )
 
 // Event represents a single stage-transition record for an execution.
@@ -3722,6 +3730,63 @@ func (s *Store) CompleteHeldExecutionAfterMerge(taskID, projectPath, prURL strin
 	return changed, err
 }
 
+// RecordMergeFromOtherBranch writes one StageMergedElsewhere event with prURL
+// on the LATEST execution row for taskID (same selection and projectPath rule
+// as ReconcileFailedExecutionAfterMerge). GH-7305: a person merged the work of
+// the ticket from a branch that is not of Pilot, so the ticket is delivered,
+// but the run is not: no column of executions changes, and a held row stays
+// held (GH-6989). It writes nothing when there is no row, when the latest row
+// is queued, pending or running, when that row already has the event, or when
+// prURL is empty. A completed row does not stop it: the pull request of Pilot
+// can still close later with no merge, which sets the row to failed. Returns
+// whether an event was written, so the caller can log once.
+func (s *Store) RecordMergeFromOtherBranch(taskID, projectPath, prURL string) (bool, error) {
+	if prURL == "" {
+		return false, nil
+	}
+	var written bool
+	err := s.withRetry("RecordMergeFromOtherBranch", func() error {
+		written = false
+		tx, err := s.db.BeginTx(context.Background(), nil)
+		if err != nil {
+			return fmt.Errorf("begin tx: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		var id, status string
+		var recorded bool
+		err = tx.QueryRow(`
+			SELECT id, status, EXISTS (
+				SELECT 1 FROM execution_events ee
+				WHERE ee.execution_id = executions.id AND ee.stage = ?
+			)
+			FROM executions
+			WHERE task_id = ? AND (? = '' OR project_path = ?)
+			ORDER BY created_at DESC, rowid DESC
+			LIMIT 1
+		`, string(StageMergedElsewhere), taskID, projectPath, projectPath).Scan(&id, &status, &recorded)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if recorded || status == "queued" || status == "pending" || status == "running" {
+			return nil
+		}
+
+		if err := recordExecutionEventOn(tx, id, StageMergedElsewhere, "merged by a pull request from another branch: "+prURL); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	})
+	return written, err
+}
+
 // orDefault returns s unless it's empty, in which case it returns def — used
 // to build a human-readable execution_events detail string for the no-PR-URL
 // branch without a multi-line if/else at each call site.
@@ -3849,6 +3914,12 @@ func healAndBackfillRows(db *sql.DB, whereClause string, whereArgs []interface{}
 	return tx.Commit()
 }
 
+// archaeologyHealDetail starts the detail of each event that
+// HealFrozenHistoryLadders writes. Before GH-7304 that heal also wrote guessed
+// 'merged' events with this text, so shippedRowClause does not read them as
+// proof of a merge.
+const archaeologyHealDetail = "historical archaeology heal"
+
 // HealFrozenHistoryLadders is GH-4368's one-shot dashboard-hydration heal. It
 // scans the whole executions table once for every row already sitting at
 // status='completed' with no pull request URL (NULL or empty) whose
@@ -3915,7 +3986,7 @@ func (s *Store) HealFrozenHistoryLadders() (int, error) {
 		}
 
 		for _, id := range candidates {
-			if err := recordExecutionEventOn(tx, id, StageCompleted, "historical archaeology heal (GH-4368): no PR URL on record"); err != nil {
+			if err := recordExecutionEventOn(tx, id, StageCompleted, archaeologyHealDetail+" (GH-4368): no PR URL on record"); err != nil {
 				return err
 			}
 			healed++
@@ -5396,15 +5467,17 @@ func (s *Store) GetLifetimeTaskCounts(projectPath string) (*LifetimeTaskCounts, 
 // whose only window activity is a neutral terminal status (no_op, infra,
 // skipped, declined, stalled, rate_limited) counts nowhere (not attempted,
 // not delivered), since none of those outcomes represent a real attempt at
-// shipping. TotalCostUSD sums estimated_cost_usd across ALL executions in
+// shipping. GH-7305: an issue whose work merged is attempted and delivered
+// whatever the status of its row — also a held or superseded one, and one that
+// a pull request from another branch closed (see shippedRowClause). TotalCostUSD sums estimated_cost_usd across ALL executions in
 // the window regardless of status — a failed retry that burned tokens is
 // real spend and must not be dropped from the cost total.
 type WindowedStats struct {
 	WindowDays int
 
 	TotalCostUSD     float64 // SUM(estimated_cost_usd), all executions in window (canary-excluded)
-	IssuesAttempted  int     // distinct issues with >= 1 completed-or-failed execution in window
-	IssuesDelivered  int     // distinct issues with >= 1 completed execution in window
+	IssuesAttempted  int     // distinct issues with >= 1 completed, failed or shipped execution in window
+	IssuesDelivered  int     // distinct issues with >= 1 shipped execution in window
 	CostPerDelivered float64 // TotalCostUSD / IssuesDelivered, 0 when IssuesDelivered == 0
 
 	AttemptCompleted   int     // executions with status = 'completed' in window
@@ -5426,6 +5499,24 @@ type WindowedStats struct {
 	AttemptNeedsHuman  int // status = 'needs_human' (GH-6148): a hold is neither an attempt success nor a failure
 }
 
+// shippedRowClause selects the executions rows whose work shipped (GH-7305):
+// the row is completed, or a pull request from another branch merged and
+// closed the ticket, or the ledger has a real merged event. The merged events
+// of the old archaeology heal were guesses and don't count.
+const shippedRowClause = `(
+	status = 'completed'
+	OR EXISTS (
+		SELECT 1 FROM execution_events ee
+		WHERE ee.execution_id = executions.id AND (
+			ee.stage = '` + string(StageMergedElsewhere) + `'
+			OR (
+				ee.stage = '` + string(StageMerged) + `'
+				AND COALESCE(ee.detail, '') NOT LIKE '` + archaeologyHealDetail + `%'
+			)
+		)
+	)
+)`
+
 // GetWindowedStats returns cost/success stats for executions with
 // created_at >= since. If projectPath is non-empty, only executions for
 // that project are counted. See WindowedStats for the exact population and
@@ -5440,8 +5531,8 @@ func (s *Store) GetWindowedStats(projectPath string, since time.Time) (WindowedS
 	const cols = `
 		SELECT
 			COALESCE(SUM(estimated_cost_usd), 0),
-			COUNT(DISTINCT CASE WHEN status IN ('completed', 'failed') THEN task_id || '|' || project_path END),
-			COUNT(DISTINCT CASE WHEN status = 'completed' THEN task_id || '|' || project_path END),
+			COUNT(DISTINCT CASE WHEN status = 'failed' OR ` + shippedRowClause + ` THEN task_id || '|' || project_path END),
+			COUNT(DISTINCT CASE WHEN ` + shippedRowClause + ` THEN task_id || '|' || project_path END),
 			COUNT(*),
 			COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0),

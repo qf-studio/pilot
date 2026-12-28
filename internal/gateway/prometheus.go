@@ -539,11 +539,11 @@ func (e *PrometheusExporter) WritePrometheus(w io.Writer) error {
 	writeType(w, "pilot_window_cost_usd", "gauge")
 	writeGaugeLabeled(w, "pilot_window_cost_usd", snap.WindowCostUSD, "window", windowLabel)
 
-	writeHelp(w, "pilot_window_cost_per_delivered_usd", "Rolling-window cost per delivered issue (window cost / distinct issues with a completed execution in the window); 0 when no issues delivered")
+	writeHelp(w, "pilot_window_cost_per_delivered_usd", "Rolling-window cost per delivered issue (window cost / distinct issues delivered in the window). An issue is delivered when its work merged or its execution completed, also when the row is held or superseded or a pull request from another branch closed it; 0 when no issues delivered")
 	writeType(w, "pilot_window_cost_per_delivered_usd", "gauge")
 	writeGaugeLabeled(w, "pilot_window_cost_per_delivered_usd", snap.WindowCostPerDeliveredUSD, "window", windowLabel)
 
-	writeHelp(w, "pilot_window_delivery_rate", "Rolling-window delivery rate (0-1): distinct issues delivered / distinct issues attempted in the window, canary-excluded; 0 when no issues attempted")
+	writeHelp(w, "pilot_window_delivery_rate", "Rolling-window delivery rate (0-1): distinct issues delivered / distinct issues attempted in the window, canary-excluded. An issue is delivered when its work merged or its execution completed, also when the row is held or superseded or a pull request from another branch closed it; 0 when no issues attempted")
 	writeType(w, "pilot_window_delivery_rate", "gauge")
 	writeGaugeLabeled(w, "pilot_window_delivery_rate", snap.WindowDeliveryRate, "window", windowLabel)
 
