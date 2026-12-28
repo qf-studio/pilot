@@ -1,6 +1,9 @@
 package memory
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // TestHealFrozenHistoryLadders is the GH-4368 regression: rows healed by the
 // pre-GH-4292 code path (or any other path that flips status to 'completed'
@@ -19,12 +22,12 @@ func TestHealFrozenHistoryLadders(t *testing.T) {
 		wantStage     Stage
 	}{
 		{
-			name:          "frozen ladder with pr_url heals to merged",
+			// GH-7304: the row does not tell if the pull request merged.
+			name:          "frozen ladder with pr_url gets no event",
 			initialStatus: "completed",
 			prURL:         "https://github.com/qf-studio/pilot/pull/4278",
 			seedEvent:     stagePtr(StageRunning),
-			wantHealed:    true,
-			wantStage:     StageMerged,
+			wantHealed:    false,
 		},
 		{
 			name:          "frozen ladder without pr_url heals to completed",
@@ -35,12 +38,19 @@ func TestHealFrozenHistoryLadders(t *testing.T) {
 			wantStage:     StageCompleted,
 		},
 		{
-			name:          "completed row with zero events also heals",
+			name:          "completed row with pr_url and zero events gets no event",
 			initialStatus: "completed",
 			prURL:         "https://github.com/qf-studio/pilot/pull/4284",
 			seedEvent:     nil,
+			wantHealed:    false,
+		},
+		{
+			name:          "completed row without pr_url and zero events also heals",
+			initialStatus: "completed",
+			prURL:         "",
+			seedEvent:     nil,
 			wantHealed:    true,
-			wantStage:     StageMerged,
+			wantStage:     StageCompleted,
 		},
 		{
 			name:          "already-terminal ledger is left alone",
@@ -92,6 +102,15 @@ func TestHealFrozenHistoryLadders(t *testing.T) {
 				t.Fatalf("ListExecutionEvents: %v", err)
 			}
 
+			if !tt.wantHealed {
+				var seeded int
+				if tt.seedEvent != nil {
+					seeded = 1
+				}
+				if len(events) != seeded {
+					t.Fatalf("expected only the %d seeded events, got %+v", seeded, events)
+				}
+			}
 			if tt.wantHealed {
 				var matches int
 				for _, e := range events {
@@ -129,6 +148,91 @@ func TestHealFrozenHistoryLadders(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHealFrozenHistoryLadders_LeavesAPullRequestAlone is the GH-7304
+// regression: a run is 'completed' while its pull request is still open, so
+// the heal must not guess a merge — and must leave the row a candidate for the
+// self-heal that autopilot calls when GitHub reports the real merge.
+func TestHealFrozenHistoryLadders_LeavesAPullRequestAlone(t *testing.T) {
+	const prURL = "https://github.com/qf-studio/pilot/pull/7301"
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if err := store.SaveExecution(&Execution{ID: "exec-1", TaskID: "LIN-QF-1", ProjectPath: "/proj", Status: "completed", PRUrl: prURL}); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+	if err := store.InsertExecutionEvent("exec-1", StagePRCreated, prURL); err != nil {
+		t.Fatalf("seed InsertExecutionEvent: %v", err)
+	}
+
+	heal := func() {
+		t.Helper()
+		if healed, err := store.HealFrozenHistoryLadders(); err != nil || healed != 0 {
+			t.Fatalf("HealFrozenHistoryLadders = %d, %v, want 0, nil", healed, err)
+		}
+	}
+	selfHeal := func() {
+		t.Helper()
+		if err := store.SelfHealExecutionByPRURL(prURL); err != nil {
+			t.Fatalf("SelfHealExecutionByPRURL: %v", err)
+		}
+	}
+	wantStages := func(when string, want ...Stage) {
+		t.Helper()
+		if got := eventStages(t, store, "exec-1"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: stages = %v, want %v", when, got, want)
+		}
+	}
+
+	heal()
+	wantStages("after the heal", StagePRCreated)
+	selfHeal()
+	wantStages("after the real merge", StagePRCreated, StageMerged)
+	heal()
+	selfHeal()
+	wantStages("after the second heal and self-heal", StagePRCreated, StageMerged)
+}
+
+// TestHealFrozenHistoryLadders_NullPRURL: a NULL pr_url is "no URL" like the
+// empty text, and does not break the heal of the whole table. GH-7304.
+func TestHealFrozenHistoryLadders_NullPRURL(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if err := store.SaveExecution(&Execution{ID: "exec-1", TaskID: "GH-7304", ProjectPath: "/proj", Status: "completed"}); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+	if _, err := store.db.Exec(`UPDATE executions SET pr_url = NULL WHERE id = 'exec-1'`); err != nil {
+		t.Fatalf("set pr_url to NULL: %v", err)
+	}
+
+	if healed, err := store.HealFrozenHistoryLadders(); err != nil || healed != 1 {
+		t.Fatalf("HealFrozenHistoryLadders = %d, %v, want 1, nil", healed, err)
+	}
+	if got, want := eventStages(t, store, "exec-1"), []Stage{StageCompleted}; !reflect.DeepEqual(got, want) {
+		t.Errorf("stages = %v, want %v", got, want)
+	}
+}
+
+func eventStages(t *testing.T, store *Store, executionID string) []Stage {
+	t.Helper()
+	events, err := store.ListExecutionEvents(executionID)
+	if err != nil {
+		t.Fatalf("ListExecutionEvents: %v", err)
+	}
+	var stages []Stage
+	for _, e := range events {
+		stages = append(stages, e.Stage)
+	}
+	return stages
 }
 
 func stagePtr(s Stage) *Stage { return &s }

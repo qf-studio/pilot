@@ -6636,6 +6636,7 @@ type mockEvalStore struct {
 
 	// TASK-399/GH-4209: orphan-running sweep + pr_url fallback test hooks.
 	prURLHealed        []string                   // SelfHealExecutionByPRURL calls
+	prURLHealErr       map[string]error           // SelfHealExecutionByPRURL errors keyed by PR URL (GH-7304)
 	orphanedRunning    []*memory.Execution        // FindOrphanedRunningExecutions candidate pool
 	lastExcludeTaskIDs []string                   // last exclude set FindOrphanedRunningExecutions was called with
 	resolvedOrphans    []resolveOrphanCall        // ResolveOrphanedRunningExecution calls
@@ -6739,7 +6740,7 @@ func (m *mockEvalStore) TerminateNonTerminalExecutionAsSuperseded(taskID, projec
 // SelfHealExecutionByPRURL records the call for assertions. TASK-399/GH-4209.
 func (m *mockEvalStore) SelfHealExecutionByPRURL(prURL string) error {
 	m.prURLHealed = append(m.prURLHealed, prURL)
-	return nil
+	return m.prURLHealErr[prURL]
 }
 
 // FindOrphanedRunningExecutions filters the configured orphanedRunning pool by

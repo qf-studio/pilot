@@ -74,8 +74,11 @@ func TestHeldRowAfterMerge_Scan(t *testing.T) {
 				}
 				return
 			}
-			if len(evalMock.heldCompleted) != 1 {
-				t.Fatalf("CompleteHeldExecutionAfterMerge calls = %+v, want exactly one", evalMock.heldCompleted)
+			// GH-7304: recordMergesInLedger calls it once, and the loop of the
+			// scan calls it once more, because this double sends `merged`
+			// (the real list does not).
+			if len(evalMock.heldCompleted) != 2 || evalMock.heldCompleted[0] != evalMock.heldCompleted[1] {
+				t.Fatalf("CompleteHeldExecutionAfterMerge calls = %+v, want exactly two equal ones", evalMock.heldCompleted)
 			}
 			got := evalMock.heldCompleted[0]
 			if got.TaskID != tt.wantTask || got.PRURL != prURL || got.ProjectPath != "/proj/pilot" {

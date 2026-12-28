@@ -931,7 +931,7 @@ func unmarshalLabels(s string) []string {
 // executionDetailColumns is the full column set for a single Execution row,
 // shared by GetExecution and GetLatestExecutionByTaskID.
 const executionDetailColumns = `
-	id, task_id, project_path, status, output, error, duration_ms, pr_url, commit_sha, created_at, started_at, completed_at,
+	id, task_id, project_path, status, output, error, duration_ms, COALESCE(pr_url, ''), commit_sha, created_at, started_at, completed_at,
 	COALESCE(tokens_input, 0), COALESCE(tokens_output, 0), COALESCE(tokens_total, 0),
 	COALESCE(tokens_cache_read, 0), COALESCE(tokens_cache_write, 0),
 	COALESCE(estimated_cost_usd, 0), COALESCE(files_changed, 0), COALESCE(lines_added, 0),
@@ -3846,8 +3846,9 @@ func healAndBackfillRows(db *sql.DB, whereClause string, whereArgs []interface{}
 
 // HealFrozenHistoryLadders is GH-4368's one-shot dashboard-hydration heal. It
 // scans the whole executions table once for every row already sitting at
-// status='completed' whose execution_events ledger has no terminal entry —
-// the same target as GH-4277's per-task backfill inside
+// status='completed' with no pull request URL (NULL or empty) whose
+// execution_events ledger has no terminal entry — a subset of the target of
+// GH-4277's per-task backfill inside
 // SelfHealExecutionAfterMerge/SelfHealExecutionByPRURL, except those two are
 // keyed to one task_id or pr_url at a time and only ever get called for PRs
 // still inside autopilot's bounded merged_pr_scan_window catch-up sweep. A row
@@ -3855,9 +3856,14 @@ func healAndBackfillRows(db *sql.DB, whereClause string, whereArgs []interface{}
 // event was recorded) long before that window opened is otherwise
 // permanently unreachable, so its HISTORY row stays frozen forever.
 //
-// Each candidate is stamped using its OWN already-known pr_url column
-// (StageMerged) or, when none is set, StageCompleted — deliberately never
-// StageFailed. Every candidate here is already a genuine 'completed' success;
+// GH-7304: a row WITH a pull request URL gets no event here. A run is
+// 'completed' as soon as its pull request is open, so the row says nothing
+// about a merge, and a guessed 'merged' event would also hide the row from
+// the self-heal that records the real one. Only autopilot, which reads
+// GitHub, writes 'merged' for such a row (Controller.recordMergesInLedger).
+//
+// Each candidate is stamped StageCompleted — deliberately never StageFailed.
+// Every candidate here is already a genuine 'completed' success;
 // healAndBackfillRows' StageFailed-when-no-prURL branch exists for a
 // different case (a non-success row with no merge evidence), and reusing it
 // here would mislabel a real success red in buildStageInfo's reducer even
@@ -3878,8 +3884,8 @@ func (s *Store) HealFrozenHistoryLadders() (int, error) {
 		defer func() { _ = tx.Rollback() }()
 
 		rows, err := tx.Query(`
-			SELECT id, pr_url FROM executions
-			WHERE status = 'completed' AND NOT EXISTS (
+			SELECT id FROM executions
+			WHERE status = 'completed' AND (pr_url IS NULL OR pr_url = '') AND NOT EXISTS (
 				SELECT 1 FROM execution_events ee
 				WHERE ee.execution_id = executions.id AND ee.stage IN (` + terminalEventStages + `)
 			)
@@ -3887,15 +3893,14 @@ func (s *Store) HealFrozenHistoryLadders() (int, error) {
 		if err != nil {
 			return err
 		}
-		type candidate struct{ id, prURL string }
-		var candidates []candidate
+		var candidates []string
 		for rows.Next() {
-			var c candidate
-			if err := rows.Scan(&c.id, &c.prURL); err != nil {
+			var id string
+			if err := rows.Scan(&id); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			candidates = append(candidates, c)
+			candidates = append(candidates, id)
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -3904,12 +3909,8 @@ func (s *Store) HealFrozenHistoryLadders() (int, error) {
 			return err
 		}
 
-		for _, c := range candidates {
-			stage, detail := StageCompleted, "historical archaeology heal (GH-4368): no PR URL on record"
-			if c.prURL != "" {
-				stage, detail = StageMerged, "historical archaeology heal (GH-4368): merged "+c.prURL
-			}
-			if err := recordExecutionEventOn(tx, c.id, stage, detail); err != nil {
+		for _, id := range candidates {
+			if err := recordExecutionEventOn(tx, id, StageCompleted, "historical archaeology heal (GH-4368): no PR URL on record"); err != nil {
 				return err
 			}
 			healed++

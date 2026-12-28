@@ -1388,11 +1388,11 @@ func effectiveOrphanRunningWindow() time.Duration {
 // younger than the window is left alone: a run that has just begun, a run with
 // a recent heartbeat, and a run with only old events but a fresh start
 // (GH-7103) all count as in flight. Each surviving candidate resolves to
-// 'completed' when its pr_url or branch matches a PR in mergedPRs, else
-// 'failed'. mergedPRs is the same already-fetched PR list
+// 'completed' when its pr_url or branch matches a merged PR in closedPRs, else
+// 'failed'. closedPRs is the same already-fetched PR list
 // ScanRecentlyMergedPRsWithWindow built for this tick — this sweep makes no
 // GitHub calls of its own (mem-048). TASK-399/GH-4209.
-func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequest) {
+func (c *Controller) sweepOrphanedRunningExecutions(closedPRs []*github.PullRequest) {
 	if c.evalStore == nil {
 		return
 	}
@@ -1445,7 +1445,7 @@ func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequ
 			continue
 		}
 
-		prURL := matchMergedPR(exec, mergedPRs)
+		prURL := matchMergedPR(exec, closedPRs)
 		if err := c.evalStore.ResolveOrphanedRunningExecution(exec.ID, prURL); err != nil {
 			c.log.Warn("orphan-running sweep: failed to resolve row",
 				"execution_id", exec.ID, "task_id", exec.TaskID, "error", err)
@@ -1462,13 +1462,19 @@ func (c *Controller) sweepOrphanedRunningExecutions(mergedPRs []*github.PullRequ
 }
 
 // matchMergedPR reports the merged PR URL matching exec's own pr_url column or
-// its task branch, or "" if no PR in mergedPRs matches either. TASK-399/GH-4209.
-func matchMergedPR(exec *memory.Execution, mergedPRs []*github.PullRequest) string {
+// its task branch, or "" if no merged PR in closedPRs matches either.
+// TASK-399/GH-4209. GH-7304: closedPRs also holds PRs that closed with no
+// merge; only MergedAt tells them apart, because the GitHub list-PRs endpoint
+// doesn't send the `merged` boolean.
+func matchMergedPR(exec *memory.Execution, closedPRs []*github.PullRequest) string {
 	branch := exec.TaskBranch
 	if branch == "" {
 		branch = fmt.Sprintf("pilot/%s", exec.TaskID)
 	}
-	for _, pr := range mergedPRs {
+	for _, pr := range closedPRs {
+		if pr.MergedAt == "" {
+			continue
+		}
 		if exec.PRUrl != "" && pr.HTMLURL == exec.PRUrl {
 			return pr.HTMLURL
 		}
@@ -1477,6 +1483,38 @@ func matchMergedPR(exec *memory.Execution, mergedPRs []*github.PullRequest) stri
 		}
 	}
 	return ""
+}
+
+// recordMergesInLedger writes the merge of each Pilot PR in closedPRs that
+// merged into the default branch at or after cutoff to the execution ledger:
+// SelfHealExecutionByPRURL for the row that carries the PR URL, and
+// completeHeldExecutionAfterMerge for a held row of the task branch. GH-7304:
+// it tests MergedAt and never pr.Merged, because the GitHub list-PRs endpoint
+// doesn't send the `merged` boolean. It makes no GitHub call, and a second
+// scan of the same merge finds no candidate row and writes nothing. No-op when
+// the eval store is unset.
+func (c *Controller) recordMergesInLedger(closedPRs []*github.PullRequest, cutoff time.Time) {
+	if c.evalStore == nil {
+		return
+	}
+	for _, pr := range closedPRs {
+		if !strings.HasPrefix(pr.Head.Ref, "pilot/") || pr.MergedAt == "" {
+			continue
+		}
+		mergedAt, err := time.Parse(time.RFC3339, pr.MergedAt)
+		if err != nil {
+			c.log.Warn("merge ledger: failed to parse MergedAt", "pr", pr.Number, "merged_at", pr.MergedAt, "error", err)
+			continue
+		}
+		if mergedAt.Before(cutoff) || pr.Base.Ref != c.resolveMainBranchName() {
+			continue
+		}
+		if err := c.evalStore.SelfHealExecutionByPRURL(pr.HTMLURL); err != nil {
+			c.log.Warn("merge ledger: failed to record merge by PR URL", "pr", pr.Number, "pr_url", pr.HTMLURL, "error", err)
+		}
+		issueNum, _ := parsePilotGHBranch(pr.Head.Ref)
+		c.completeHeldExecutionAfterMerge(issueNum, pr.Head.Ref, pr.HTMLURL)
+	}
 }
 
 // resolveParentIssue returns the parent issue number for a sub-issue by parsing
@@ -10849,6 +10887,7 @@ func (c *Controller) ScanRecentlyMergedPRsWithWindow(ctx context.Context, scanWi
 	c.sweepOrphanedRunningExecutions(prs)
 
 	cutoff := time.Now().Add(-scanWindow)
+	c.recordMergesInLedger(prs, cutoff)
 	triggered := 0
 
 	for _, pr := range prs {
@@ -10869,7 +10908,11 @@ func (c *Controller) ScanRecentlyMergedPRsWithWindow(ctx context.Context, scanWi
 			continue
 		}
 
-		// Must be merged (not just closed)
+		// Must be merged (not just closed). GH-7304: the GitHub list-PRs
+		// endpoint doesn't send `merged`, so in production this skips every PR
+		// and the steps below (merge metrics, board, alerts, releases) never
+		// run; recordMergesInLedger above writes the ledger. Do not change this
+		// to MergedAt on its own: that would start all of those steps at once.
 		if !pr.Merged {
 			continue
 		}
