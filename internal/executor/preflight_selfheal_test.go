@@ -20,6 +20,7 @@ type selfHealCase struct {
 	pushed        bool   // push the branch's HEAD to the remote
 	unpushedExtra bool   // add a local commit after the push
 	ledger        []memory.Execution
+	keepWorkspace bool // a subtask of a local run in a directory with changes
 	wantHealed    bool
 	wantErrSubs   []string
 }
@@ -93,7 +94,7 @@ func runSelfHealCase(t *testing.T, c selfHealCase) {
 		}
 	})
 
-	task := &Task{ID: "GH-5901", ExecutionID: own.ID, ProjectPath: dir}
+	task := &Task{ID: "GH-5901", ExecutionID: own.ID, ProjectPath: dir, keepWorkspace: c.keepWorkspace}
 	// "mock" is an unknown backend, so the CLI-availability check is skipped.
 	err := runner.runPreflight(context.Background(), task, dir, PreflightOptions{BackendType: "mock"})
 
@@ -187,6 +188,13 @@ var selfHealCases = map[string]selfHealCase{
 		pushed:      true,
 		ledger:      []memory.Execution{{ID: "exec-queued", TaskID: "GH-9998", Status: "queued"}},
 		wantErrSubs: []string{"no other run active=false"},
+	},
+	"keep-workspace": {
+		name:          "the changes of the user are not healed away on a pushed pilot/ branch",
+		branch:        "pilot/GH-7285",
+		pushed:        true,
+		keepWorkspace: true,
+		wantErrSubs:   []string{"uncommitted change(s)", "had changes before the local run"},
 	},
 }
 

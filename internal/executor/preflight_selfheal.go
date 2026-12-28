@@ -116,7 +116,15 @@ func (g *GitOperations) headOnRemote(ctx context.Context, branch string) bool {
 // the tree to HEAD and returns healed=true (the caller re-runs the check once).
 // Otherwise the tree is untouched and the returned error is the original
 // pre-flight error extended with the three condition results.
+//
+// A task with keepWorkspace never heals (GH-7285): the dirt holds changes of
+// the user, also on a pushed pilot/ branch. A subtask of a LocalMode task gets
+// here, because it has no LocalMode and thus runs git_clean.
 func (r *Runner) preflightGitCleanSelfHeal(ctx context.Context, task *Task, executionPath string, preflightErr error) (bool, error) {
+	if task.keepWorkspace {
+		return false, fmt.Errorf("%w; self-heal skipped: the directory had changes before the local run", preflightErr)
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, preflightSelfHealTimeout)
 	defer cancel()
 

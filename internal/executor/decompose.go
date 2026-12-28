@@ -519,6 +519,9 @@ func (d *TaskDecomposer) createSubtasks(parent *Task, parts []string, partType s
 			IsCanary: parent.IsCanary,
 			// GH-6021: subtask cost is recorded under the parent's billing mode.
 			billingMode: parent.billingMode,
+			// GH-7285: the subtask works in the directory of the parent, with the
+			// changes that the user had there. It has no LocalMode of its own.
+			keepWorkspace: parent.keepWorkspace,
 		}
 
 		// Last subtask creates the PR

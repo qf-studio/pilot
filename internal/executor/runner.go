@@ -874,6 +874,11 @@ type Task struct {
 	// When true, BuildPrompt skips Navigator detection and uses a focused
 	// problem-solving prompt suitable for local execution.
 	LocalMode bool
+	// keepWorkspace is true when the directory of a LocalMode task had changes
+	// before the run (GH-7285). They are the files of the user, so the run never
+	// resets the directory. The runner sets it (markKeepWorkspace) and a subtask
+	// inherits it (decompose.go createSubtasks).
+	keepWorkspace bool
 	// State is the current issue state in the source adapter (GH-2867).
 	// Examples: "open", "closed", "merged"
 	State string
@@ -4679,6 +4684,11 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 		}
 	}
 
+	// GH-7285: a LocalMode task skips git_clean, so the changes of the user can
+	// be in the directory. Read before the decomposition: a subtask has no
+	// LocalMode and gets the answer from its parent.
+	r.markKeepWorkspace(ctx, task, executionPath)
+
 	// Auto-init Navigator if configured and missing
 	// Use executionPath to check/init in worktree if worktree isolation is active
 	// Skip for LocalMode — bench/sandbox tasks don't use Navigator (GH-2108)
@@ -5226,8 +5236,12 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 	// already gets an isolated, freshly-created copy per execution, so no reset
 	// baseline is needed there (preAttemptSHA stays empty and the retry loop's
 	// reset is a no-op).
+	// GH-7285: it stays empty for a task with keepWorkspace too. The directory
+	// had changes of the user before the run, and a reset (git reset --hard, git
+	// clean -fd) cannot tell them from those of the run, so neither the deferred
+	// function below nor the retry loop resets that directory.
 	var preAttemptSHA string
-	if !useWorktree {
+	if !useWorktree && !task.keepWorkspace {
 		if sha, shaErr := git.GetCurrentCommitSHA(ctx); shaErr == nil {
 			preAttemptSHA = sha
 		} else {
@@ -6947,7 +6961,8 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 						// clean state instead of stacking its edits onto the previous
 						// (rejected) attempt's leftovers. preAttemptSHA is only set for
 						// direct-mode (non-worktree) execution — worktree mode is already
-						// isolated and this is a no-op there.
+						// isolated and this is a no-op there, and so is a task with
+						// keepWorkspace, whose directory holds changes of the user.
 						retryPromptCtx := retryPromptContext{}
 						if preAttemptSHA != "" {
 							// GH-5718: an adopted preserved commit is the retry baseline.
