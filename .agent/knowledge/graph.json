@@ -4367,6 +4367,17 @@
           "https://github.com/qf-studio/pilot/issues/7294",
           "https://github.com/qf-studio/pilot/issues/7295"
         ]
+      },
+      "TASK-705": {
+        "path": ".agent/tasks/TASK-705-merged-and-delivered-tell-the-truth.md",
+        "title": "\"Merged\" means merged, and the delivery rate counts the work that shipped",
+        "status": "planned",
+        "concepts": [
+          "database",
+          "api",
+          "testing",
+          "workflow"
+        ]
       }
     },
     "memories": {
@@ -11268,6 +11279,20 @@
         ],
         "created": "2026-12-28",
         "last_validated": "2026-12-28"
+      },
+      "mem-378": {
+        "type": "pitfall",
+        "summary": "The pull request list of GitHub (GET /pulls?state=closed) sends merged_at and never the field merged; only the read of one pull request sends merged. ScanRecentlyMergedPRsWithWindow tests pr.Merged on the list, so the merge scan did nothing in production since 2026-02: 17,199 scans in 14 days on the box with no result, while its tests passed because their doubles send merged:true. The repair of held tickets through the scan (TASK-678) never ran for the same reason.",
+        "path": "memories/pitfalls/mem-378.md",
+        "confidence": 0.95,
+        "concepts": [
+          "autopilot",
+          "github",
+          "testing",
+          "merge"
+        ],
+        "created": "2026-12-28",
+        "last_validated": "2026-12-28"
       }
     }
   },
@@ -17236,6 +17261,11 @@
       "from": "mem-377",
       "to": "TASK-703",
       "type": "learned-from"
+    },
+    {
+      "from": "mem-378",
+      "to": "TASK-705",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -20447,9 +20477,9 @@
   },
   "last_updated": "2026-12-28T10:29:44.950422+00:00",
   "stats": {
-    "total_nodes": 941,
-    "total_edges": 1193,
-    "memory_count": 514
+    "total_nodes": 943,
+    "total_edges": 1194,
+    "memory_count": 515
   },
   "metadata": {
     "last_updated": null
