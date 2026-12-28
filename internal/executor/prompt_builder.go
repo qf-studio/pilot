@@ -609,26 +609,32 @@ type retryPromptContext struct {
 	WorkspaceReset bool
 	// AdoptedBaseline is true when the rejected attempt's work was preserved
 	// and adopted as a commit (GH-5718). That commit stays at HEAD as the
-	// retry baseline, so the reset is a no-op and the prompt must not claim
-	// the work was discarded. PreviousDiff then holds the adopted commit's
-	// diff against its parent.
+	// retry baseline, so the prompt must not claim the work was discarded.
+	// Previous then holds the adopted commit's change against its parent.
 	AdoptedBaseline bool
-	// PreviousDiff is the bounded unified diff of the rejected attempt
-	// relative to the reset baseline, captured before the reset (or of the
-	// adopted commit against its parent when AdoptedBaseline is true).
-	PreviousDiff string
-	// PreviousDiffTruncated is true when PreviousDiff hit the capture cap.
-	PreviousDiffTruncated bool
+	// Previous is the change of the rejected attempt relative to the reset
+	// baseline, captured before the reset (or of the adopted commit against its
+	// parent when AdoptedBaseline is true).
+	Previous attemptChanges
+	// RemovedOnTop is what the reset removed on top of the adopted commit
+	// (GH-7286). It stays empty when AdoptedBaseline is false.
+	RemovedOnTop attemptChanges
+	// RefusedCommit is the output of git when it refused the commit of the
+	// previous attempt, else "". The feedback of the gates is then from the
+	// attempt before that one (GH-7286).
+	RefusedCommit string
 }
 
 // buildRetryPrompt constructs a prompt for Claude Code to fix quality gate failures.
 // In non-reset (worktree) mode it includes git diff context and explicit
 // strategy-switch instruction to avoid repeating the same failed approach
 // (GH-bench: ALGORITHM_VARIANCE fix). In reset mode (direct mode, GH-4594) the
-// previous attempt is gone from the tree, so the prompt points at the captured
-// attempt diff and tells the agent to start from the clean baseline. When the
-// attempt was adopted as a preserved commit (GH-5718), the prompt says that
-// commit stays at HEAD as the baseline and shows its diff against its parent.
+// previous attempt is gone from the tree, so the prompt shows the captured diff
+// and paths of the attempt and asks for a repair: the sound parts again, and a
+// different solution only when the feedback shows that the approach is wrong
+// (GH-7286). When the attempt was adopted as a preserved commit (GH-5718), the
+// prompt says that commit stays at HEAD as the baseline, shows its diff against
+// its parent, and shows what the reset removed on top of it.
 // For a task with keepWorkspace (GH-7285) the previous attempt is still in the
 // tree, mixed with the changes of the user, so the prompt asks for a correction
 // with edits and forbids the git commands that discard changes.
@@ -639,13 +645,28 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retr
 	fmt.Fprintf(&sb, "## Quality Gate Retry (Attempt %d)\n\n", attempt)
 	if task.keepWorkspace {
 		sb.WriteString("The quality gates failed after the previous attempt.\n\n")
-	} else {
+	} else if !retryCtx.WorkspaceReset {
 		sb.WriteString("Your PREVIOUS approach FAILED. Do NOT retry the same strategy.\n\n")
+	} else if retryCtx.RefusedCommit != "" {
+		sb.WriteString("The quality gates failed, and then git refused the commit of the previous attempt, which was to correct that.\n\n")
+	} else {
+		sb.WriteString("The quality gates failed on the previous attempt.\n\n")
 	}
 
 	sb.WriteString("## What Failed\n\n")
-	sb.WriteString(feedback)
+	sb.WriteString(promptSafe(feedback))
 	sb.WriteString("\n\n")
+
+	if retryCtx.WorkspaceReset && retryCtx.RefusedCommit != "" {
+		sb.WriteString("This gate feedback is from the attempt before the previous one. The gates did not test the changes that the reset removed.\n")
+		if retryCtx.AdoptedBaseline {
+			sb.WriteString("The gates did test the adopted commit.\n")
+		}
+		sb.WriteString("\n## Output Of Git\n\n")
+		sb.WriteString("Git refused the commit of the previous attempt:\n\n")
+		sb.WriteString(promptSafe(retryCtx.RefusedCommit))
+		sb.WriteString("\n\n")
+	}
 
 	if task.keepWorkspace {
 		sb.WriteString("## Workspace State\n\n")
@@ -659,39 +680,28 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retr
 		sb.WriteString("## Workspace State\n\n")
 		if retryCtx.AdoptedBaseline {
 			sb.WriteString("The previous attempt's work was preserved as an adopted commit and stays at HEAD as the baseline for this retry.\n")
-			sb.WriteString("The workspace was not rolled back past that commit; keep it and build on top of it.\n\n")
-
-			sb.WriteString("## What You Previously Tried\n\n")
-			if strings.TrimSpace(retryCtx.PreviousDiff) == "" {
-				sb.WriteString("The adopted commit's diff against its parent is unavailable, but the adopted commit stays as the baseline at HEAD.\n\n")
-			} else {
-				sb.WriteString("The adopted commit's diff against its parent:\n\n")
-				sb.WriteString("```diff\n")
-				sb.WriteString(strings.TrimRight(retryCtx.PreviousDiff, "\n"))
-				sb.WriteString("\n```\n")
-				if retryCtx.PreviousDiffTruncated {
-					sb.WriteString("\n(The adopted commit's diff above was truncated.)\n")
-				}
-				sb.WriteString("\n")
-			}
+			sb.WriteString("The workspace was not rolled back past that commit; keep it and build on top of it.\n")
 		} else {
 			sb.WriteString("The workspace was reset to the clean pre-attempt baseline before this retry.\n")
 			sb.WriteString("The previous attempt's changes were discarded and are no longer in the working tree.\n")
-			sb.WriteString("Start from the clean baseline; nothing from the previous attempt remains to be deleted.\n\n")
+			sb.WriteString("Start from the clean baseline.\n")
+		}
+		sb.WriteString("The reset also undid any changes below .agent and .claude to files that git tracks. The lists and the diff do not show them.\n\n")
 
-			sb.WriteString("## What You Previously Tried\n\n")
-			if strings.TrimSpace(retryCtx.PreviousDiff) == "" {
-				sb.WriteString("The previous attempt's diff is unavailable (no tracked changes were captured before the reset).\n\n")
-			} else {
-				sb.WriteString("The previous attempt's diff against the baseline was captured before the reset:\n\n")
-				sb.WriteString("```diff\n")
-				sb.WriteString(strings.TrimRight(retryCtx.PreviousDiff, "\n"))
-				sb.WriteString("\n```\n")
-				if retryCtx.PreviousDiffTruncated {
-					sb.WriteString("\n(The previous diff above was truncated.)\n")
+		sb.WriteString("## What You Previously Tried\n\n")
+		if retryCtx.AdoptedBaseline {
+			writeAttemptChanges(&sb, retryCtx.Previous, "The adopted commit's diff against its parent")
+			if removed := retryCtx.RemovedOnTop; removed.hasPaths() || removed.unread() {
+				sb.WriteString("## Changes That The Reset Removed\n\n")
+				if removed.hasPaths() || removed.hasDiff() {
+					sb.WriteString("The reset removed changes on top of the adopted commit. They are no longer in the working tree.\n\n")
+				} else {
+					sb.WriteString("The reset can have removed changes on top of the adopted commit.\n\n")
 				}
-				sb.WriteString("\n")
+				writeAttemptChanges(&sb, removed, "The diff of the removed changes against the adopted commit")
 			}
+		} else {
+			writeAttemptChanges(&sb, retryCtx.Previous, "The previous attempt's diff against the baseline")
 		}
 	} else {
 		sb.WriteString("## What You Previously Tried\n\n")
@@ -712,17 +722,32 @@ func (r *Runner) buildRetryPrompt(task *Task, feedback string, attempt int, retr
 		sb.WriteString("5. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
 		sb.WriteString("6. If tests pass, STOP.\n\n")
 	} else if retryCtx.WorkspaceReset {
+		var steps []string
 		if retryCtx.AdoptedBaseline {
-			sb.WriteString("1. Review the adopted commit's diff above (the adopted commit stays at HEAD as the baseline)\n")
-			sb.WriteString("2. Build on top of the adopted commit and implement a fix that addresses the gate feedback above\n")
-			sb.WriteString("3. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
-			sb.WriteString("4. If tests pass, STOP.\n\n")
+			if retryCtx.Previous.hasDiff() {
+				steps = append(steps, "Review the adopted commit's diff above (the adopted commit stays at HEAD as the baseline)")
+			} else {
+				steps = append(steps, "Review the adopted commit with `git show HEAD` (it stays at HEAD as the baseline)")
+			}
+			steps = append(steps, "Build on top of the adopted commit and implement a fix that addresses the gate feedback above")
 		} else {
-			sb.WriteString("1. Review the previous attempt's diff above (those changes are no longer in the tree)\n")
-			sb.WriteString("2. Start from the clean baseline and implement a DIFFERENT solution that addresses the gate feedback above\n")
-			sb.WriteString("3. Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).\n")
-			sb.WriteString("4. If tests pass, STOP.\n\n")
+			if retryCtx.Previous.hasDiff() {
+				steps = append(steps, "Review the previous attempt's diff above (those changes are no longer in the tree)")
+			}
+			steps = append(steps,
+				"Use the parts of the previous attempt that were sound again, and correct what the gate feedback above names",
+				"Choose a different solution only when the feedback shows that the approach itself is wrong")
 		}
+		if retryCtx.RefusedCommit != "" {
+			steps = append(steps, "Correct also what the output of git above names")
+		}
+		steps = append(steps,
+			"Verify using whatever check the workspace provides (test runner or validation script discovered in RECON).",
+			"If tests pass, STOP.")
+		for i, step := range steps {
+			fmt.Fprintf(&sb, "%d. %s\n", i+1, step)
+		}
+		sb.WriteString("\n")
 	} else {
 		sb.WriteString("1. Run `git diff HEAD~1` to see what you tried before\n")
 		sb.WriteString("2. DELETE your previous approach entirely\n")
@@ -754,7 +779,7 @@ func (r *Runner) buildCommitRefusedPrompt(task *Task, gitError string, attempt i
 	sb.WriteString("Git refused the commit of this fix.\n\n")
 
 	sb.WriteString("## Output Of Git\n\n")
-	sb.WriteString(gitError)
+	sb.WriteString(promptSafe(gitError))
 	sb.WriteString("\n\n")
 
 	sb.WriteString("## Original Task\n\n")
