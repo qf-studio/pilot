@@ -1,6 +1,6 @@
 # TASK-704: A repair pull request keeps the title of the change, and an approval card always shows the decision
 
-**Status**: 📝 **Planned 12-28: two legs, not dispatched.**
+**Status**: 🚀 **BOTH LEGS DISPATCHED 12-28 10:29Z (founder's word) → T1 [pilot#7294](https://github.com/qf-studio/pilot/issues/7294), S1 [pilot#7295](https://github.com/qf-studio/pilot/issues/7295) (`pilot` + `no-decompose`).**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
@@ -20,6 +20,8 @@ A repair of a pull request is merged under the title of the change that it repai
 ## Known Pitfalls & Patterns
 
 - **LEARNING** (95%, mem-375): a ticket names each reader of the state that it changes. Both legs do.
+- **DECISION** (90%, approvals-off-stage-auto-merge): the size, scope and test-evidence gates stay the checks by a person. Leg T1 gives the gate the right title and does not weaken the gate.
+- **PITFALL** (95%, slack-approval-socket-mode-unroutable and box-slack-socket-mode-config-false-but-socket-mode-starts): the clicks of the box come over Socket Mode, which gives no response URL. Leg S1 answers a click with PostEphemeralToUser.
 - **PITFALL** (from the research of 12-28): RegisteredViaFixIssue is not stored, and IssueNumber of the PR state is different after a restart. So the gate must not depend on them; leg T1 changes the title and not the gate.
 
 ---
@@ -35,14 +37,14 @@ A repair of a pull request is merged under the title of the change that it repai
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. A repair pull request keeps the title of the change that it repairs.
-- [ ] 2. An approval card shows each decision, also after a restart.
+- [ ] 1. A repair pull request keeps the title of the change that it repairs. (#7294)
+- [ ] 2. An approval card shows each decision, also after a restart. (#7295)
 
 ### Phase 2: After the release
 - [ ] 3. One real approval on the founder box shows the decision on its card. (operator, needs 2)
 
 ### Waits for you
-- [ ] The dispatch of the two tickets.
+- [x] The dispatch of the two tickets.
 
 ---
 
@@ -216,7 +218,8 @@ The GitHub review handler and the console handler: they have no card. A reminder
 
 ## Refs
 
-(filled by the dispatch script)
+- T1 → https://github.com/qf-studio/pilot/issues/7294
+- S1 → https://github.com/qf-studio/pilot/issues/7295
 
 - [PR 7288](https://github.com/qf-studio/pilot/pull/7288) (closed) · [PR 7290](https://github.com/qf-studio/pilot/pull/7290) (merged 12-28 09:34Z)
 

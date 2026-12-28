@@ -1,6 +1,6 @@
 # TASK-703: A retry without a worktree — a local run keeps the files of the user, and the retry prompt tells what the reset removed
 
-**Status**: 🚀 **BOTH LEGS DISPATCHED 12-27 11:25Z (founder's word) → B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285), A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) (`pilot` + `no-decompose`); A1 waits for B1.**
+**Status**: 🚧 **12-28 10:29Z: B1 [pilot#7285](https://github.com/qf-studio/pilot/issues/7285) is merged (PR 7288 closed for a CI rule on test code, then [PR 7290](https://github.com/qf-studio/pilot/pull/7290), 09:34Z) and released by hand in v2.348.3 (10:06Z, founder's word). A1 [pilot#7286](https://github.com/qf-studio/pilot/issues/7286) is in work. The review after the merge found two rarer cases, [pilot#7292](https://github.com/qf-studio/pilot/issues/7292): the lint before a push amends the last commit of the user in a local run, and a part of a split epic does not inherit the protection.**
 **Created**: 2026-12-27
 **Assignee**: Pilot
 
@@ -52,7 +52,7 @@ A local run never removes a file or an edit of the user. In direct mode, a retry
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. A local run does not remove files or edits of the user. (#7285)
+- [x] 1. A local run does not remove files or edits of the user. (#7285)
 - [ ] 2. In direct mode, the retry gets a true text about its last try, and a small failure gets a small repair. (#7286, needs 1)
 
 ### Phase 2: After the release

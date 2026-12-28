@@ -4335,7 +4335,8 @@
         "status": "dispatched",
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7285",
-          "https://github.com/qf-studio/pilot/issues/7286"
+          "https://github.com/qf-studio/pilot/issues/7286",
+          "https://github.com/qf-studio/pilot/issues/7292"
         ],
         "concepts": [
           "markers",
@@ -4345,6 +4346,24 @@
           "context",
           "api",
           "deployment"
+        ]
+      },
+      "TASK-704": {
+        "path": ".agent/tasks/TASK-704-repair-titles-and-approval-cards.md",
+        "title": "A repair pull request keeps the title of the change, and an approval card always shows the decision",
+        "status": "dispatched",
+        "concepts": [
+          "database",
+          "api",
+          "knowledge",
+          "context",
+          "testing",
+          "deployment",
+          "workflow"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7294",
+          "https://github.com/qf-studio/pilot/issues/7295"
         ]
       }
     },
@@ -11220,6 +11239,20 @@
         ],
         "created": "2026-12-27",
         "last_validated": "2026-12-27"
+      },
+      "mem-376": {
+        "type": "pitfall",
+        "summary": "A background watch that waits only for the merge or a failure label runs in silence while the pull request waits for a person. On 12-27 PR 7290 stood in awaiting_approval for 20 hours after green CI, the watch ended after 3 hours, and the daily release left without the fix. Read the autopilot stage (pilot-board or pilot_autopilot) in each watch and report awaiting_approval at once; an open request has no reminder and is rejected after 24 hours.",
+        "path": "memories/pitfalls/mem-376.md",
+        "confidence": 0.95,
+        "concepts": [
+          "workflow",
+          "autopilot",
+          "approval",
+          "release"
+        ],
+        "created": "2026-12-28",
+        "last_validated": "2026-12-28"
       }
     }
   },
@@ -17138,6 +17171,51 @@
       "from": "TASK-703",
       "to": "deployment",
       "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "database",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "api",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-704",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "mem-376",
+      "to": "TASK-703",
+      "type": "learned-from"
+    },
+    {
+      "from": "mem-376",
+      "to": "TASK-704",
+      "type": "learned-from"
     }
   ],
   "concept_index": {
@@ -17364,7 +17442,8 @@
       "TASK-700",
       "TASK-702",
       "mem-374",
-      "TASK-703"
+      "TASK-703",
+      "TASK-704"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17376,7 +17455,8 @@
       "pr-numbers-collide-across-repos-approval-must-key-on-owner-repo",
       "approver-identity-is-per-channel-approvers-by-channel",
       "box-slack-socket-mode-config-false-but-socket-mode-starts",
-      "approval-cards-are-in-slack-a-tap-on-the-wrong-card-approves-another-pr"
+      "approval-cards-are-in-slack-a-tap-on-the-wrong-card-approves-another-pr",
+      "mem-376"
     ],
     "architecture": [
       "mem-148",
@@ -17562,7 +17642,8 @@
       "mem-333",
       "mem-340",
       "mem-366",
-      "mem-374"
+      "mem-374",
+      "mem-376"
     ],
     "aws": [
       "absolute-state-paths-bypass-cutover-shim",
@@ -17864,7 +17945,8 @@
       "TASK-700",
       "TASK-701",
       "TASK-702",
-      "TASK-703"
+      "TASK-703",
+      "TASK-704"
     ],
     "conversational-bot": [
       "mem-036",
@@ -17978,7 +18060,8 @@
       "TASK-682",
       "TASK-683",
       "TASK-687",
-      "TASK-700"
+      "TASK-700",
+      "TASK-704"
     ],
     "decomposition": [
       "decomposer-narrative-bullets-as-subtask-boundaries",
@@ -18239,7 +18322,8 @@
       "TASK-700",
       "TASK-701",
       "TASK-702",
-      "TASK-703"
+      "TASK-703",
+      "TASK-704"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -18823,7 +18907,8 @@
       "TASK-697",
       "TASK-699",
       "TASK-700",
-      "TASK-703"
+      "TASK-703",
+      "TASK-704"
     ],
     "labels": [
       "mem-100",
@@ -19078,7 +19163,8 @@
       "mem-281",
       "mem-335",
       "mem-366",
-      "mem-371"
+      "mem-371",
+      "mem-376"
     ],
     "repo-onboarding-x": [
       "config-env-expansion-eats-dollar-vars-in-commands",
@@ -19492,7 +19578,8 @@
       "TASK-702",
       "mem-373",
       "mem-375",
-      "TASK-703"
+      "TASK-703",
+      "TASK-704"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19680,7 +19767,9 @@
       "TASK-699",
       "mem-374",
       "mem-375",
-      "TASK-703"
+      "TASK-703",
+      "TASK-704",
+      "mem-376"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -20333,11 +20422,11 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-27T10:19:42.311043+00:00",
+  "last_updated": "2026-12-28T10:29:44.950422+00:00",
   "stats": {
-    "total_nodes": 938,
-    "total_edges": 1183,
-    "memory_count": 512
+    "total_nodes": 940,
+    "total_edges": 1192,
+    "memory_count": 513
   },
   "metadata": {
     "last_updated": null
