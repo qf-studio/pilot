@@ -81,13 +81,14 @@ func (r *Runner) executeDecomposedTask(ctx context.Context, parentTask *Task, su
 			return nil, fmt.Errorf("branch creation failed, aborting execution: %w", err)
 		}
 		r.reportProgress(parentTask.ID, "Branching", 5, fmt.Sprintf("Branch %s ready (from %s)", parentTask.Branch, baseRef))
+
+		// GH-7294: the branch was cut again, so the earlier answer is not valid. In
+		// worktree mode the answer of executeWithOptions stays: after a killed
+		// session (decompose_on_kill) the branch can be rebased.
+		parentTask.continuesFixPR = r.fixContinuesPR(ctx, parentTask, git)
 	} else if parentTask.Branch != "" && inWorktreeMode {
 		r.reportProgress(parentTask.ID, "Branching", 5, fmt.Sprintf("Branch %s already checked out in worktree", parentTask.Branch))
 	}
-
-	// GH-7294: the branch is ready and no subtask ran yet. The parent opens the
-	// pull request, so the answer stays on it.
-	parentTask.continuesFixPR = r.fixContinuesPR(ctx, parentTask, git)
 
 	// Aggregate result
 	aggregateResult := &ExecutionResult{

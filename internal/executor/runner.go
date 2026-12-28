@@ -836,8 +836,9 @@ type Task struct {
 	FixFromSHA string
 	// continuesFixPR is true when the run started on the commits of the pull
 	// request FromPR: FixFromSHA was an ancestor of HEAD before the first session
-	// (GH-7294). The runner sets it once (fixContinuesPR), because the session can
-	// rebase the branch later, and pullRequestTitle reads it. Never copied to a
+	// (GH-7294). The runner sets it before a session runs (fixContinuesPR), because
+	// the session can rebase the branch later, and again only when it cuts the
+	// branch again for a split. pullRequestTitle reads it. Never copied to a
 	// subtask.
 	continuesFixPR bool
 	// ContinueBranchSHA is the head a pre-PR hold pushed to origin/<Branch>
@@ -5119,6 +5120,8 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 					slog.Int("subtask_count", len(result.Subtasks)),
 					slog.String("reason", result.Reason),
 				)
+				// GH-7294: no session ran yet, and the parent opens the pull request.
+				task.continuesFixPR = r.fixContinuesPR(ctx, task, newGitOperationsForWorkspace(executionPath, task.ProjectPath))
 				return r.executeDecomposedTask(ctx, task, result.Subtasks, executionPath)
 			}
 			// GH-4271: an epic-classified (or otherwise at/above min_complexity)

@@ -338,6 +338,7 @@ func TestRunner_RepairTitle_SplitTask(t *testing.T) {
 				runGit(t, dir, "worktree", "add", path, repairBranch)
 			}
 			parent := repairTask(dir, sha)
+			parent.continuesFixPR = true // the answer of executeWithOptions
 			subtasks := NewTaskDecomposer(DefaultDecomposeConfig()).createSubtasks(parent, []string{"one", "two"}, "task")
 			runner := newSilentRunnerTask359()
 			runner.executeFunc = func(_ context.Context, sub *Task) (*ExecutionResult, error) {
@@ -357,6 +358,55 @@ func TestRunner_RepairTitle_SplitTask(t *testing.T) {
 				t.Fatalf("executeDecomposedTask() = %+v, %v, want a pull request", result, err)
 			}
 			gh.wantTitle(t, tt.wantTitle)
+		})
+	}
+}
+
+// TestRunner_RepairTitle_SplitInWorktree: the answer of a split task is from
+// before the first session, also when the split comes after a killed session
+// that rebased the branch (decompose_on_kill).
+//
+// mutation pin: fixContinuesPR in executeDecomposedTask also in worktree mode -> the case with the kill fails
+// mutation pin: no fixContinuesPR before the split in executeWithOptions -> the case with no session fails
+func TestRunner_RepairTitle_SplitInWorktree(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("killed=%v", killed), func(t *testing.T) {
+			gh := setUpRepairGh(t, ghTitle(repairFirstTitle))
+			dir, sha := repairRepo(t)
+			commitFiles(t, dir, "chore: main moves on", "main.go", "package main\n")
+			runGit(t, dir, "push", "origin", "main")
+
+			backend := &ctxRespectingBackend{run: func(_ context.Context, _ int, opts ExecuteOptions) (*BackendResult, error) {
+				runGit(t, opts.ProjectPath, "fetch", "origin", "main")
+				runGit(t, opts.ProjectPath, "rebase", "origin/main")
+				return nil, &ClaudeCodeError{Type: ErrorTypeTimeout, Message: "killed"}
+			}}
+			runner := newGH4964Runner(backend)
+			runner.config.UseWorktree = boolPtr(true)
+			runner.retrier = NewRetrier(&RetryConfig{DecomposeOnKill: true})
+			cfg := DefaultDecomposeConfig()
+			cfg.Enabled = true
+			cfg.MinComplexity = "medium"
+			cfg.MinDescriptionWords = 1
+			if killed {
+				cfg.MinDescriptionWords = 10000 // no split before the session
+			}
+			runner.decomposer = NewTaskDecomposer(cfg)
+			runner.executeFunc = func(_ context.Context, sub *Task) (*ExecutionResult, error) {
+				commitFiles(t, sub.ProjectPath, "fix: "+sub.ID, sub.ID+".go", "package sub\n")
+				return &ExecutionResult{TaskID: sub.ID, Success: true, CommitSHA: strings.TrimSpace(gitOutput(t, sub.ProjectPath, "rev-parse", "HEAD"))}, nil
+			}
+			task := repairTask(dir, sha)
+			task.Description = "Do these steps:\n\n- [ ] Repair the parser of the config file\n- [ ] Repair the writer of the config file\n- [ ] Repair the reader of the state file\n"
+
+			result, err := runner.Execute(context.Background(), task)
+			if err != nil || !result.Success {
+				t.Fatalf("Execute() = %+v, %v, want a pull request", result, err)
+			}
+			if ran := backend.callCount() > 0; ran != killed {
+				t.Fatalf("a session ran = %v, want %v", ran, killed)
+			}
+			gh.wantTitle(t, repairNewTitle)
 		})
 	}
 }
