@@ -2532,24 +2532,36 @@ func (g *GitOperations) repositoryTop(ctx context.Context) (string, error) {
 // Decision: the ignored files are in the list, because the reset first undoes an
 // edit of .gitignore and the git clean then removes the new files which that edit
 // made ignored (GH-7300). The ones that it keeps, such as a .env file, leave the
-// list in attemptChanges.dropExisting.
+// list in attemptChanges.dropExisting. A folder that is ignored as a whole, such
+// as .venv or target, is one name with a slash at its end, because git does not
+// have to read its content for that (GH-7319).
+//
+// Known limit: when the reset keeps a part of such a folder, for example a lock
+// file, the folder leaves the list, and so do the files that the reset removed
+// from it.
 //
 // It runs no clean filter, it adds nothing to the index (no git add -N), and it
 // does not read the content of a file, which can be a secret.
 func (g *GitOperations) attemptUntracked(ctx context.Context) ([]string, error) {
-	args := []string{"ls-files", "--others", "-z", "--full-name"}
+	args := []string{"ls-files", "--others", "-z", "--full-name", "--exclude-standard"}
 	for _, dir := range defaultExcludeDirs {
 		args = append(args, "-x", dir)
 	}
-	cmd := g.gitHardened(ctx, args...)
-	out, err := runGitInGroup(cmd, cmd.Output)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list the untracked files: %w", err)
-	}
 	var untracked []string
-	for _, path := range strings.Split(string(out), "\x00") {
-		if path != "" && !isAgentStatePath(path) {
-			untracked = append(untracked, path)
+	for _, ignored := range [][]string{nil, {"--ignored", "--directory"}} {
+		cmd := g.gitHardened(ctx, slices.Concat(args, ignored)...)
+		out, err := runGitInGroup(cmd, cmd.Output)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list the untracked files: %w", err)
+		}
+		paths := strings.Split(string(out), "\x00")
+		for i, path := range paths {
+			// git also names a folder that is not ignored but holds only ignored
+			// files, just before its content.
+			parent := strings.HasSuffix(path, "/") && i+1 < len(paths) && strings.HasPrefix(paths[i+1], path)
+			if path != "" && !parent && !isAgentStatePath(path) {
+				untracked = append(untracked, path)
+			}
 		}
 	}
 	return untracked, nil
