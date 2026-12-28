@@ -7012,6 +7012,7 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 			}
 			prState.Stage = StageFailed
 			prState.Error = errMsg
+			c.flagNeedsHuman(ctx, prState)
 			c.metrics.RecordPRFailed()
 			c.metrics.RecordIssueProcessed("failed")
 			return nil
@@ -8968,6 +8969,7 @@ func (c *Controller) handleMergeConflict(ctx context.Context, prState *PRState) 
 			}
 			prState.Stage = StageFailed
 			prState.Error = errMsg
+			c.flagNeedsHuman(ctx, prState)
 			c.metrics.RecordPRFailed()
 			c.metrics.RecordIssueProcessed("failed")
 			return nil
@@ -9074,6 +9076,7 @@ func (c *Controller) attemptStackedRebase(ctx context.Context, prState *PRState)
 		}
 		prState.Stage = StageFailed
 		prState.Error = errMsg
+		c.flagNeedsHuman(ctx, prState)
 		c.metrics.RecordPRFailed()
 		c.metrics.RecordIssueProcessed("failed")
 		return true
@@ -9162,6 +9165,7 @@ func (c *Controller) attemptMechanicalConflictResolution(ctx context.Context, pr
 		}
 		prState.Stage = StageFailed
 		prState.Error = errMsg
+		c.flagNeedsHuman(ctx, prState)
 		c.metrics.RecordPRFailed()
 		c.metrics.RecordIssueProcessed("failed")
 		return true, nil
@@ -9637,6 +9641,20 @@ func (c *Controller) escalateAndHold(ctx context.Context, prState *PRState, reas
 	c.log.Warn("escalateAndHold: PR held for human review, branch intact", "pr", prState.PRNumber, "issue", prState.IssueNumber, "reason", reason, "labels", labels)
 }
 
+// flagNeedsHuman labels the linked issue of a PR that stopped at its merge or
+// rebase attempt cap, with the same label delta as escalateAndHold.
+//
+// GH-7313: these stops never go through escalateAndHold, and since
+// reAdoptHeldRebasePR sheds the hold labels, a cap hit after a re-adoption
+// would leave a parked PR with no label at all. Decision: no
+// needs-manual-rebase here — a new head does not revive a PR parked at a cap,
+// so the label would ask for a push that changes nothing.
+func (c *Controller) flagNeedsHuman(ctx context.Context, prState *PRState) {
+	if prState.IssueNumber > 0 {
+		c.mutateIssueLabels(ctx, prState.IssueNumber, []string{labelNeedsHuman}, []string{github.LabelRetryReady})
+	}
+}
+
 // maxReadoptAttempts caps how many times reAdoptHeldRebasePR (GH-4610) may
 // revive a single PR from a needs-manual-rebase hold. Without a cap, a
 // branch that keeps re-conflicting after every push would ping-pong
@@ -9665,7 +9683,9 @@ const maxReadoptAttempts = 2
 // head. MergeAttempts/RebaseAttempts are preserved (not reset) so their own
 // caps still apply if the PR conflicts again; the external-merge scan
 // (checkExternalMergeOrClose) remains the fallback for PRs an operator
-// merges by hand instead of pushing a fix.
+// merges by hand instead of pushing a fix. GH-7313: the hold labels leave the
+// linked issue here, not only at the merge, when the PR is on the issue's own
+// branch.
 func (c *Controller) reAdoptHeldRebasePR(ctx context.Context, prState *PRState, ghPR *github.PullRequest) {
 	if ghPR == nil || prState.Stage != StageFailed || !prState.RebaseHoldActive {
 		return
@@ -9689,6 +9709,14 @@ func (c *Controller) reAdoptHeldRebasePR(ctx context.Context, prState *PRState, 
 	prState.Stage = StageWaitingCI
 	prState.CIWaitStartedAt = time.Now()
 	prState.Error = ""
+
+	// GH-7313: a repair issue's PR can sit on another issue's branch. The #6020
+	// open-PR gate (cmd/pilot/handlers.go) looks only for pilot/GH-<issue>, so
+	// without pilot-needs-human nothing would stop a second run of that issue —
+	// there the labels stay until the merge.
+	if branchIssue, ok := parsePilotGHBranch(prState.BranchName); ok && branchIssue == prState.IssueNumber {
+		c.releaseHoldLabels(ctx, prState, labelNeedsManualRebase, "reAdoptHeldRebasePR")
+	}
 
 	c.log.Info("reAdoptHeldRebasePR: branch updated on held PR, re-entering pipeline",
 		"pr", prState.PRNumber, "issue", prState.IssueNumber,

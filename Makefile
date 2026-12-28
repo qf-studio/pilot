@@ -184,15 +184,17 @@ test-short:
 # and PILOT_CHANGED_REASON. Full suite on any blind spot (FULL=1, or an empty list
 # that is not docs-only); "no Go changes" for docs-only; otherwise only the listed
 # packages. No -race here: CI keeps the full `go test -v -race ./...` as the merge gate.
+# -timeout 25m as in test-short: internal/executor alone needs about 15 minutes on a
+# loaded box, more than the default 10m of go test (GH-7313).
 test-changed:
 	@if [ "$$PILOT_CHANGED_FULL" != "1" ] && [ "$$PILOT_CHANGED_REASON" = "docs-only" ]; then \
 		echo "no Go changes"; \
 	elif [ "$$PILOT_CHANGED_FULL" = "1" ] || [ -z "$$PILOT_CHANGED_PACKAGES" ]; then \
 		echo "test-changed: full suite ($${PILOT_CHANGED_REASON:-no scope exported})"; \
-		go test -short ./...; \
+		go test -short -timeout 25m ./...; \
 	else \
 		echo "test-changed: $$PILOT_CHANGED_PACKAGES"; \
-		go test -short $$PILOT_CHANGED_PACKAGES; \
+		go test -short -timeout 25m $$PILOT_CHANGED_PACKAGES; \
 	fi
 
 # Run integration tests (build tag separated from unit tests)

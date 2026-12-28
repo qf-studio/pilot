@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,18 +22,74 @@ import (
 // conflict -> rebase-success -> CI -> conflict indefinitely. RebaseAttempts caps
 // that oscillation.
 
+// issueLabelCalls records the label calls on issues of owner/repo as
+// "<issue>/<label>" and passes every other request on.
+type issueLabelCalls struct {
+	mu      sync.Mutex
+	added   []string
+	removed []string
+}
+
+func (l *issueLabelCalls) wrap(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		issue, label, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/repos/owner/repo/issues/"), "/labels")
+		if !ok || (r.Method != http.MethodPost && r.Method != http.MethodDelete) {
+			next(w, r)
+			return
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if r.Method == http.MethodDelete {
+			l.removed = append(l.removed, issue+label)
+		} else {
+			var body map[string][]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, name := range body["labels"] {
+				l.added = append(l.added, issue+"/"+name)
+			}
+		}
+		_, _ = w.Write([]byte("[]"))
+	}
+}
+
+// assertAttemptCapLabels checks the GH-7313 label delta of a PR parked at an
+// attempt cap: +pilot-needs-human -pilot-retry-ready, one time each, and no
+// label call at all without an issue number.
+func (l *issueLabelCalls) assertAttemptCapLabels(t *testing.T, issueNumber int) {
+	t.Helper()
+	var wantAdded, wantRemoved []string
+	if issueNumber > 0 {
+		wantAdded = []string{strconv.Itoa(issueNumber) + "/" + labelNeedsHuman}
+		wantRemoved = []string{strconv.Itoa(issueNumber) + "/" + github.LabelRetryReady}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Equal(l.added, wantAdded) {
+		t.Errorf("labels added = %v, want %v", l.added, wantAdded)
+	}
+	if !slices.Equal(l.removed, wantRemoved) {
+		t.Errorf("labels removed = %v, want %v", l.removed, wantRemoved)
+	}
+}
+
 // TestController_HandleMergeConflict_RebaseAttemptCapEscalates verifies that the
 // 3rd successful auto-rebase for the same PR escalates to StageFailed with a
-// comment instead of rebasing again.
+// comment and pilot-needs-human (GH-7313) instead of rebasing again.
 func TestController_HandleMergeConflict_RebaseAttemptCapEscalates(t *testing.T) {
+	t.Run("with issue", func(t *testing.T) { testRebaseAttemptCapEscalates(t, 30) })
+	t.Run("without issue", func(t *testing.T) { testRebaseAttemptCapEscalates(t, 0) })
+}
+
+func testRebaseAttemptCapEscalates(t *testing.T, issueNumber int) {
 	var (
+		labelCalls              issueLabelCalls
 		updateBranchCalled      bool
 		escalationCommentBody   string
 		escalationCommentPosted bool
 	)
 
 	mergeable := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(labelCalls.wrap(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/owner/repo/pulls/77/merge" && r.Method == http.MethodPut:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -76,7 +136,7 @@ func TestController_HandleMergeConflict_RebaseAttemptCapEscalates(t *testing.T) 
 	c.activePRs[77] = &PRState{
 		PRNumber:       77,
 		PRURL:          "https://github.com/owner/repo/pull/77",
-		IssueNumber:    30,
+		IssueNumber:    issueNumber,
 		BranchName:     "pilot/GH-30",
 		HeadSHA:        "sha77",
 		Stage:          StageMerging,
@@ -105,12 +165,13 @@ func TestController_HandleMergeConflict_RebaseAttemptCapEscalates(t *testing.T) 
 	if pr.RebaseAttempts != 3 {
 		t.Errorf("RebaseAttempts = %d, want 3", pr.RebaseAttempts)
 	}
-	if !escalationCommentPosted {
-		t.Error("escalation comment should have been posted on the PR")
+	if wantComment := issueNumber > 0; escalationCommentPosted != wantComment {
+		t.Errorf("escalation comment posted on the PR = %v, want %v", escalationCommentPosted, wantComment)
 	}
-	if escalationCommentBody == "" {
+	if escalationCommentPosted && escalationCommentBody == "" {
 		t.Error("escalation comment body should not be empty")
 	}
+	labelCalls.assertAttemptCapLabels(t, issueNumber)
 }
 
 // TestController_HandleMergeConflict_BelowRebaseCapStaysWaitingCI verifies that a
