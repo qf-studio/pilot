@@ -2083,16 +2083,23 @@ func (g *GitOperations) FindOpenPRByBranch(ctx context.Context, branch string) (
 // GetPRTitle after its context ended.
 const ghPRTitleWaitDelay = 5 * time.Second
 
-// GetPRTitle returns the title of the pull request number (GH-7294). It reads
-// only standard output, so a notice of gh on standard error cannot become a
-// part of the title.
-func (g *GitOperations) GetPRTitle(ctx context.Context, number int) (string, error) {
+// GetPRTitle returns the title of the pull request number (GH-7294) and GitHub's
+// own state for it: "OPEN", "MERGED" or "CLOSED". It reads only standard output,
+// so a notice of gh on standard error cannot become a part of the title.
+//
+// repo ("owner/repo") is the repository of the pull request (GH-7306): with only
+// a number, gh can choose the remote upstream of a clone. The repository of the
+// daemon (ghDirForDaemonRepo) goes first; when both are empty, gh chooses.
+func (g *GitOperations) GetPRTitle(ctx context.Context, number int, repo string) (title, state string, err error) {
 	dir, repoArgs, err := g.ghDirForDaemonRepo(ctx)
 	if err != nil {
-		return "", fmt.Errorf("failed to read the title of PR #%d: %w", number, err)
+		return "", "", fmt.Errorf("failed to read the title of PR #%d: %w", number, err)
+	}
+	if len(repoArgs) == 0 && repo != "" {
+		repoArgs = []string{"--repo", repo}
 	}
 	cmd := withGhCredentials(ctx, exec.CommandContext(ctx, "gh", append([]string{"pr", "view", strconv.Itoa(number),
-		"--json", "title",
+		"--json", "title,state",
 	}, repoArgs...)...))
 	cmd.Dir = dir
 	cmd.WaitDelay = ghPRTitleWaitDelay
@@ -2100,15 +2107,16 @@ func (g *GitOperations) GetPRTitle(ctx context.Context, number int) (string, err
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("failed to read the title of PR #%d: %w: %s", number, err, strings.TrimSpace(stderr.String()))
+		return "", "", fmt.Errorf("failed to read the title of PR #%d: %w: %s", number, err, strings.TrimSpace(stderr.String()))
 	}
 	var pr struct {
 		Title string `json:"title"`
+		State string `json:"state"`
 	}
 	if err := json.Unmarshal(output, &pr); err != nil {
-		return "", fmt.Errorf("failed to parse the title of PR #%d: %w", number, err)
+		return "", "", fmt.Errorf("failed to parse the title of PR #%d: %w", number, err)
 	}
-	return pr.Title, nil
+	return pr.Title, pr.State, nil
 }
 
 // GetPRStateByURL returns GitHub's own state for the PR at prURL: "OPEN",

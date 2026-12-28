@@ -224,8 +224,12 @@ func TestPushRefused_ForgivenessHelper(t *testing.T) {
 	if pushFailureForgiven(ctx, f.git, "pilot/GH-9", refused) {
 		t.Error("a refusal was forgiven because the branch exists on the remote")
 	}
+	if pushFailureForgiven(ctx, f.git, "pilot/GH-9", os.ErrClosed) {
+		t.Error("forgiven although the remote holds only an older head (GH-7306)")
+	}
+	f.run("reset", "--hard", "origin/pilot/GH-9")
 	if !pushFailureForgiven(ctx, f.git, "pilot/GH-9", os.ErrClosed) {
-		t.Error("an ordinary push error on a branch that exists on the remote must still be forgiven (GH-1389)")
+		t.Error("an ordinary push error with the commit on the remote must still be forgiven (GH-1389)")
 	}
 	if pushFailureForgiven(ctx, f.git, "pilot/no-such-branch", os.ErrClosed) {
 		t.Error("forgiven although the branch is not on the remote")

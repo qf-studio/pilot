@@ -838,8 +838,8 @@ type Task struct {
 	// request FromPR: FixFromSHA was an ancestor of HEAD before the first session
 	// (GH-7294). The runner sets it before a session runs (fixContinuesPR), because
 	// the session can rebase the branch later, and again only when it cuts the
-	// branch again for a split. pullRequestTitle reads it. Never copied to a
-	// subtask.
+	// branch again for a split. pullRequestTitle and leasePushFixContinuation read
+	// it. Never copied to a subtask.
 	continuesFixPR bool
 	// ContinueBranchSHA is the head a pre-PR hold pushed to origin/<Branch>
 	// (GH-6233). The dispatcher sets it, with Branch, when the re-armed issue's
@@ -2730,7 +2730,7 @@ func (r *Runner) finalizeEpicBranchPR(ctx context.Context, task *Task, git *GitO
 	// failure, not an advisory warning (was warn+continue pre-TASK-359 — Shape A).
 	if err := git.Push(ctx, task.Branch, task.ID); err != nil {
 		// GH-1389: a worktree push may report a chdir error even though the data
-		// reached the remote. Treat the branch existing on the remote as success.
+		// reached the remote. Treat the remote branch at the local HEAD as success.
 		if IsPushRefused(err) {
 			// GH-6272: the gate refused the commits; an older head on the remote
 			// does not make this push a success.
@@ -3700,7 +3700,8 @@ func (r *Runner) pushTaskBranch(ctx context.Context, task *Task, git *GitOperati
 // An autopilot-fix continuation (FromPR > 0 and FixFromSHA != "") rebases the
 // branch, so it can never fast-forward: when the rejection is non-fast-forward
 // and origin still sits on the footer SHA, it is pushed once more with a lease
-// on that SHA. If origin is anywhere else the push is not forced.
+// on that SHA. If origin is anywhere else, or the run did not start on the
+// footer SHA (GH-7306), the push is not forced.
 //
 // GH-5762: a run that auto-preserved its dirty worktree pushed that wip commit
 // itself (task.pushedWIPSHA); if later steps rewrote the branch, origin's head
@@ -3955,12 +3956,22 @@ func (r *Runner) commentInheritedHeadReplaced(ctx context.Context, task *Task, r
 // leasePushFixContinuation is the single forced push an autopilot-fix
 // continuation gets after a non-fast-forward rejection (GH-5729). It only
 // fires when origin's branch is still at the footer SHA task.FixFromSHA.
+//
+// GH-7306: and only when the run started on that commit (task.continuesFixPR).
+// A branch that was cut again from the base branch does not hold the first
+// change, so the lease push would erase it from the remote. That is
+// deterministic: the error has nonFastForwardTaskBranchMarker, so the dispatcher
+// does not run the same session again.
 func (r *Runner) leasePushFixContinuation(ctx context.Context, git *GitOperations, task *Task, log *slog.Logger, pushes *int, pushErr error, localHead, remoteHead string, remoteOK bool) error {
+	remote := remoteHead
+	if !remoteOK {
+		remote = "unknown"
+	}
+	if !task.continuesFixPR {
+		return fmt.Errorf("push rejected, %s %s: the branch does not start from footer SHA %s (remote head %s, local HEAD %s), so a forced push would erase the commits of the first pull request\n%w",
+			nonFastForwardTaskBranchMarker, task.Branch, task.FixFromSHA, remote, localHead, pushErr)
+	}
 	if !remoteOK || remoteHead != task.FixFromSHA {
-		remote := remoteHead
-		if !remoteOK {
-			remote = "unknown"
-		}
 		// The SHA line goes first: PushFailureReason surfaces the first line
 		// that mentions "rejected", and this is the one that names the SHAs.
 		return fmt.Errorf("push rejected, refusing to force-push %s: remote head %s is neither local HEAD %s nor footer SHA %s\n%w",
@@ -3995,7 +4006,10 @@ func (r *Runner) pushAndCreatePRAfterTimeout(ctx context.Context, task *Task, gi
 		}
 	}
 
-	if err := git.Push(ctx, task.Branch, task.ID); err != nil {
+	// GH-7306: the push of the direct path. A repair whose session rebased the
+	// branch needs the lease, and a remote branch with an older head is a failure.
+	var pushes int
+	if err := r.pushBranchCounting(ctx, git, task, log, &pushes); err != nil {
 		if IsPushRefused(err) {
 			r.failPushRefused(ctx, task, git, result, log, err)
 			return
@@ -4009,16 +4023,17 @@ func (r *Runner) pushAndCreatePRAfterTimeout(ctx context.Context, task *Task, gi
 			r.reportProgress(task.ID, "PR Failed", 100, result.Error)
 			return
 		}
-		if !pushFailureForgiven(ctx, git, task.Branch, err) {
-			// GH-5720: no raw Push error here — it is git's multi-line stderr and
-			// holdPushedBranch re-pushes and appends the single one-line reason.
-			r.holdPushedBranch(ctx, task, git, result, log,
-				"timeout salvage: branch push failed",
-				executionPath, preserveWorktree)
-			return
-		}
-		log.Warn("timeout salvage: push reported error but branch exists on remote, continuing",
-			slog.String("task_id", task.ID), slog.Any("error", err))
+		log.Warn("timeout salvage: branch push failed",
+			slog.String("task_id", task.ID),
+			slog.String("branch", task.Branch),
+			slog.Int("pushes", pushes),
+			slog.Any("error", err))
+		// GH-5720: no raw Push error here — it is git's multi-line stderr and
+		// holdPushedBranch re-pushes and appends the single one-line reason.
+		r.holdPushedBranch(ctx, task, git, result, log,
+			"timeout salvage: branch push failed",
+			executionPath, preserveWorktree)
+		return
 	}
 
 	if sha, shaErr := git.GetCurrentCommitSHA(ctx); shaErr == nil && sha != "" {
