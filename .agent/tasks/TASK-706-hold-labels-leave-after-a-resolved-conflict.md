@@ -1,6 +1,6 @@
 # TASK-706: A ticket stops asking for a person as soon as its merge conflict is resolved
 
-**Status**: 🚀 **R1 DISPATCHED 12-28 15:13Z (founder's word) → [pilot#7313](https://github.com/qf-studio/pilot/issues/7313) (`pilot` + `no-decompose`).**
+**Status**: 🚧 **12-28 16:45Z: R1 (#7313) has [PR 7316](https://github.com/qf-studio/pilot/pull/7316), reviewed with no defect found, CI in progress. It is held on purpose for the approval test of TASK-704. It also gives `make test-changed` a limit of 25 minutes in place of the default 10: the first test gate of three runs of today took about 23 minutes, a later one about 11, and #7300 and #7306 had no time left for the fix round of their review. No log line proves the limit.** Before: 🚀 **R1 DISPATCHED 12-28 15:13Z (founder's word) → [pilot#7313](https://github.com/qf-studio/pilot/issues/7313) (`pilot` + `no-decompose`).**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
