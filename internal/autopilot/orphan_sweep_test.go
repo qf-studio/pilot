@@ -197,7 +197,7 @@ func TestSweepOrphanedRunningExecutions_MergedPRHealsToCompleted(t *testing.T) {
 	c.SetEvalStore(evalMock)
 
 	mergedPRs := []*github.PullRequest{
-		{Number: 42, Head: github.PRRef{Ref: "pilot/GH-4189"}, HTMLURL: "https://github.com/owner/repo/pull/42", Merged: true},
+		{Number: 42, Head: github.PRRef{Ref: "pilot/GH-4189"}, HTMLURL: "https://github.com/owner/repo/pull/42", MergedAt: "2026-07-01T00:00:00Z"},
 	}
 
 	c.sweepOrphanedRunningExecutions(mergedPRs)
@@ -228,13 +228,61 @@ func TestSweepOrphanedRunningExecutions_MatchesByStoredPRURL(t *testing.T) {
 
 	mergedPRs := []*github.PullRequest{
 		// Deliberately non-matching branch — only pr_url should drive the match.
-		{Number: 77, Head: github.PRRef{Ref: "fix/renamed-branch"}, HTMLURL: "https://github.com/owner/repo/pull/77", Merged: true},
+		{Number: 77, Head: github.PRRef{Ref: "fix/renamed-branch"}, HTMLURL: "https://github.com/owner/repo/pull/77", MergedAt: "2026-07-01T00:00:00Z"},
 	}
 
 	c.sweepOrphanedRunningExecutions(mergedPRs)
 
 	if len(evalMock.resolvedOrphans) != 1 || evalMock.resolvedOrphans[0].PRURL != "https://github.com/owner/repo/pull/77" {
 		t.Fatalf("expected exec-by-url healed via its own stored pr_url, got %+v", evalMock.resolvedOrphans)
+	}
+}
+
+// TestSweepOrphanedRunningExecutions_ClosedWithoutMerge is the GH-7304
+// regression: the list of the scan holds every closed PR, so a PR that closed
+// with no merge must not complete an orphaned row, by branch or by pr_url. A
+// merged PR of the same branch later in the list still does.
+func TestSweepOrphanedRunningExecutions_ClosedWithoutMerge(t *testing.T) {
+	closed := &github.PullRequest{Number: 50, State: "closed", Head: github.PRRef{Ref: "pilot/GH-7304"}, HTMLURL: "https://github.com/owner/repo/pull/50"}
+	merged := &github.PullRequest{Number: 51, State: "closed", Head: github.PRRef{Ref: "pilot/GH-7304"}, HTMLURL: "https://github.com/owner/repo/pull/51", MergedAt: "2026-12-28T10:53:06Z"}
+
+	tests := []struct {
+		name      string
+		exec      *memory.Execution
+		closedPRs []*github.PullRequest
+		wantPRURL string // "" resolves the row to failed
+	}{
+		{
+			name:      "the only PR of the branch closed with no merge",
+			exec:      &memory.Execution{ID: "exec-1", TaskID: "GH-7304", TaskBranch: "pilot/GH-7304"},
+			closedPRs: []*github.PullRequest{closed},
+		},
+		{
+			name:      "the PR of the stored pr_url closed with no merge",
+			exec:      &memory.Execution{ID: "exec-1", TaskID: "LIN-1", PRUrl: closed.HTMLURL},
+			closedPRs: []*github.PullRequest{closed},
+		},
+		{
+			name:      "a closed PR does not hide the merged one behind it",
+			exec:      &memory.Execution{ID: "exec-1", TaskID: "GH-7304", TaskBranch: "pilot/GH-7304"},
+			closedPRs: []*github.PullRequest{closed, merged},
+			wantPRURL: merged.HTMLURL,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewController(DefaultConfig(), nil, nil, "owner", "repo")
+			evalMock := &mockEvalStore{orphanedRunning: []*memory.Execution{tt.exec}}
+			c.SetEvalStore(evalMock)
+
+			c.sweepOrphanedRunningExecutions(tt.closedPRs)
+
+			want := resolveOrphanCall{ID: "exec-1", PRURL: tt.wantPRURL}
+			if len(evalMock.resolvedOrphans) != 1 || evalMock.resolvedOrphans[0] != want {
+				t.Fatalf("resolve calls = %+v, want exactly %+v", evalMock.resolvedOrphans, want)
+			}
+		})
 	}
 }
 
@@ -248,7 +296,7 @@ func TestSweepOrphanedRunning_LeavesAYoungRowWithNoEvent(t *testing.T) {
 	window := effectiveOrphanRunningWindow()
 	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
 	agoPtr := func(d time.Duration) *time.Time { t := ago(d); return &t }
-	mergedPR := &github.PullRequest{Number: 9, Head: github.PRRef{Ref: "pilot/GH-7097"}, HTMLURL: "https://github.com/owner/repo/pull/9", Merged: true}
+	mergedPR := &github.PullRequest{Number: 9, Head: github.PRRef{Ref: "pilot/GH-7097"}, HTMLURL: "https://github.com/owner/repo/pull/9", MergedAt: "2026-07-01T00:00:00Z"}
 
 	tests := []struct {
 		name         string

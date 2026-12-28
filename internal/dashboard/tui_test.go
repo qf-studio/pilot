@@ -544,7 +544,7 @@ func TestHydrateFromStore_FreshLedgerNoBanner(t *testing.T) {
 // event was ever recorded. hydrateFromStore's one-shot archaeology heal must
 // backfill the missing terminal event before the HISTORY panel reads the
 // event timeline, so the row's label reflects reality instead of staying
-// frozen forever.
+// frozen forever. GH-7304: only for a row with no pull request URL.
 func TestHydrateFromStore_HealsFrozenLadderRow(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "pilot-dash-heal-*")
 	if err != nil {
@@ -560,7 +560,7 @@ func TestHydrateFromStore_HealsFrozenLadderRow(t *testing.T) {
 
 	if err := store.SaveExecution(&memory.Execution{
 		ID: "exec-frozen", TaskID: "GH-4278", ProjectPath: "/test",
-		Status: "completed", PRUrl: "https://github.com/qf-studio/pilot/pull/4278",
+		Status: "completed",
 	}); err != nil {
 		t.Fatalf("SaveExecution: %v", err)
 	}
@@ -576,8 +576,40 @@ func TestHydrateFromStore_HealsFrozenLadderRow(t *testing.T) {
 		t.Fatalf("expected 1 completed task, got %d", len(m.completedTasks))
 	}
 	got := m.completedTasks[0].Stage
-	if !got.Known || got.Label != "merged" {
-		t.Errorf("frozen row after hydration heal: got %+v, want Known=true Label=%q", got, "merged")
+	if !got.Known || got.Label != "completed" {
+		t.Errorf("frozen row after hydration heal: got %+v, want Known=true Label=%q", got, "completed")
+	}
+}
+
+// TestHydrateFromStore_OpenPullRequestIsNotMerged is the GH-7304 regression:
+// a run is 'completed' while its pull request is still open, so a TUI that
+// starts in that time shows the last real step and not "merged".
+func TestHydrateFromStore_OpenPullRequestIsNotMerged(t *testing.T) {
+	const prURL = "https://github.com/qf-studio/pilot/pull/7301"
+
+	store, err := memory.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if err := store.SaveExecution(&memory.Execution{
+		ID: "exec-open-pr", TaskID: "GH-7301", ProjectPath: "/test",
+		Status: "completed", PRUrl: prURL,
+	}); err != nil {
+		t.Fatalf("SaveExecution: %v", err)
+	}
+	if err := store.InsertExecutionEvent("exec-open-pr", memory.StagePRCreated, prURL); err != nil {
+		t.Fatalf("seed InsertExecutionEvent: %v", err)
+	}
+
+	m := NewModelWithStore("test", store)
+
+	if len(m.completedTasks) != 1 {
+		t.Fatalf("expected 1 completed task, got %d", len(m.completedTasks))
+	}
+	if got := m.completedTasks[0].Stage; !got.Known || got.Label != "pr_created" {
+		t.Errorf("completed row with an open pull request: got %+v, want Known=true Label=%q", got, "pr_created")
 	}
 }
 
