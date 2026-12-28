@@ -2502,34 +2502,54 @@ type changedPath struct {
 	Path   string
 }
 
-// attemptPaths lists the paths that changed from the commit from to the commit
-// to, or to the working tree when to is "" (GH-7286). untracked are the files
-// of the working tree that git does not track, nil with a commit to. The excluded
-// paths (isExcluded) are in both lists, because a reset undoes them too; the
-// paths of isAgentStatePath are in neither, because Pilot writes there during a
-// run. Each list has its own error, and one that fails does not stop the other.
+// repositoryTop is the top folder of the repository, which can be above the
+// project path. Only the line end is not a part of the name: the name of a
+// folder can end with a space.
+func (g *GitOperations) repositoryTop(ctx context.Context) (string, error) {
+	cmd := g.gitHardened(ctx, "rev-parse", "--show-toplevel")
+	out, err := runGitInGroup(cmd, cmd.Output)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the top folder of the repository: %w", err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+// attemptUntracked lists the files of the project folder that git does not
+// track, with names from the top of the repository (GH-7286). It lists no file
+// outside of that folder, because the git clean of ResetHardToCommit keeps such
+// a file (GH-7298). The excluded paths (isExcluded) are in the list and the paths
+// of isAgentStatePath are not, as in attemptChanged.
 //
-// It never writes the index: no git add -N for the new files, and no refresh of
-// the cached file times by git diff (diff.autoRefreshIndex). It does not read the
-// content of an untracked file, which can be a secret.
-func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (changed []changedPath, untracked []string, changedErr, untrackedErr error) {
-	// The untracked files first: that command runs no clean filter.
-	if to == "" {
-		cmd := g.gitHardened(ctx, "ls-files", "--others", "--exclude-standard", "-z")
-		out, err := runGitInGroup(cmd, cmd.Output)
-		if err != nil {
-			untrackedErr = fmt.Errorf("failed to list the untracked files: %w", err)
-		} else {
-			for _, path := range strings.Split(string(out), "\x00") {
-				if path != "" && !isAgentStatePath(path) {
-					untracked = append(untracked, path)
-				}
-			}
+// It runs no clean filter, it adds nothing to the index (no git add -N), and it
+// does not read the content of a file, which can be a secret.
+func (g *GitOperations) attemptUntracked(ctx context.Context) ([]string, error) {
+	cmd := g.gitHardened(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--full-name")
+	out, err := runGitInGroup(cmd, cmd.Output)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the untracked files: %w", err)
+	}
+	var untracked []string
+	for _, path := range strings.Split(string(out), "\x00") {
+		if path != "" && !isAgentStatePath(path) {
+			untracked = append(untracked, path)
 		}
 	}
+	return untracked, nil
+}
 
+// attemptChanged lists the paths that changed from the commit from to the commit
+// to, or to the working tree when to is "" (GH-7286). It lists the whole
+// repository with names from its top, also for a project folder below the top.
+// The excluded paths (isExcluded) are in the list, because a reset undoes them
+// too; the paths of isAgentStatePath are not, because Pilot writes there during a
+// run.
+//
+// It never writes the index: git diff does not refresh the cached file times
+// (diff.autoRefreshIndex).
+func (g *GitOperations) attemptChanged(ctx context.Context, from, to string) ([]changedPath, error) {
 	list := func(args ...string) ([]string, error) {
-		cmd := g.gitHardened(ctx, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
+		// diff.relative=true would give the names from the project folder.
+		cmd := g.gitHardened(ctx, append([]string{"-c", "diff.autoRefreshIndex=false", "-c", "diff.relative=false"}, args...)...)
 		out, err := runGitInGroup(cmd, cmd.Output)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list the changed paths: %w", err)
@@ -2542,7 +2562,7 @@ func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (chan
 	}
 	fields, err := list(append(args, "--")...)
 	if err != nil {
-		return nil, untracked, err, untrackedErr
+		return nil, err
 	}
 	// With no refresh, git diff gives M also for a file with a new time and the
 	// same content. Such a file differs neither between the index and the working
@@ -2550,18 +2570,19 @@ func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (chan
 	differs := map[string]bool{}
 	if to == "" {
 		for _, args := range [][]string{
-			{"ls-files", "--modified", "-z"},
+			{"ls-files", "--modified", "-z", "--full-name", "--", ":(top)"},
 			{"diff", "--cached", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, "--"},
 		} {
 			paths, err := list(args...)
 			if err != nil {
-				return nil, untracked, err, untrackedErr
+				return nil, err
 			}
 			for _, path := range paths {
 				differs[path] = true
 			}
 		}
 	}
+	var changed []changedPath
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, path := fields[i], fields[i+1]
 		if isAgentStatePath(path) || (to == "" && status == "M" && !differs[path]) {
@@ -2569,7 +2590,7 @@ func (g *GitOperations) attemptPaths(ctx context.Context, from, to string) (chan
 		}
 		changed = append(changed, changedPath{Status: status, Path: path})
 	}
-	return changed, untracked, nil, untrackedErr
+	return changed, nil
 }
 
 // GetDiff returns the diff between the base branch and HEAD.

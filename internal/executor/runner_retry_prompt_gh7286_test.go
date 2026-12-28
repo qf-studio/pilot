@@ -214,9 +214,11 @@ func TestRunner_DirectRetryPrompt_Paths(t *testing.T) {
 }
 
 // TestRunner_DirectRetryPrompt_HangingCleanFilter: a clean filter that hangs
-// with a child costs one limit of the capture, and the retry goes on.
+// with a child costs one limit of the capture, and the retry goes on. The prompt
+// still names the new file that the reset removed (GH-7298).
 //
 // mutation pin: a plain Run in boundedDiff -> this test fails
+// mutation pin: the diff before the untracked files in captureAttempt -> this test fails
 func TestRunner_DirectRetryPrompt_HangingCleanFilter(t *testing.T) {
 	if !procgroup.Supported {
 		t.Skip("no process groups on this system")
@@ -233,7 +235,10 @@ func TestRunner_DirectRetryPrompt_HangingCleanFilter(t *testing.T) {
 	var untilRetry time.Duration
 	prompts := directRetry{
 		sessions: []func(){
-			func() { commitFiles(t, dir, "feat: attempt", "feature.go", "package feature\n") },
+			func() {
+				commitFiles(t, dir, "feat: attempt", "feature.go", "package feature\n")
+				writeTestFile(t, filepath.Join(dir, "notes.txt"), "new\n")
+			},
 			func() {
 				untilRetry = time.Since(failed)
 				if _, err := os.Stat(filepath.Join(dir, ".git", "index.lock")); !os.IsNotExist(err) {
@@ -251,7 +256,9 @@ func TestRunner_DirectRetryPrompt_HangingCleanFilter(t *testing.T) {
 		captureTimeout: limit,
 	}.run(t, dir)
 
-	wantPrompt(t, prompts[1], []string{"diff against the baseline could not be read"}, []string{gh7286NoChange, "diff above"})
+	wantPrompt(t, prompts[1],
+		[]string{"diff against the baseline could not be read", gh7286NewFiles, `- "notes.txt"`},
+		[]string{gh7286NoChange, "diff above", "The list of"})
 	if untilRetry < limit || untilRetry > limit+procgroup.DefaultWaitDelay {
 		t.Errorf("the retry started %s after the failed gates, want soon after the limit of %s", untilRetry, limit)
 	}
@@ -262,6 +269,106 @@ func TestRunner_DirectRetryPrompt_HangingCleanFilter(t *testing.T) {
 	if procgroup.Alive(pid) {
 		t.Errorf("the child %d of the filter still runs", pid)
 	}
+}
+
+// TestRunner_DirectRetryPrompt_ProjectBelowTheTop pins GH-7298: when the project
+// path is a folder below the top of the repository, the prompt names each change
+// that the reset removed from the top, and no new file that the reset keeps.
+//
+// mutation pin: no --full-name of git ls-files --modified -> this test fails
+// mutation pin: the project path in dropExisting -> the case with the folder build fails
+func TestRunner_DirectRetryPrompt_ProjectBelowTheTop(t *testing.T) {
+	const edited, added = "sub/f.go", "sub/new.go"
+	tests := []struct {
+		name string
+		// config is a key and a value of the git config.
+		config []string
+		// files are the paths that the attempt writes with no commit.
+		files []string
+		// kept are the ones of files that the reset leaves on the disk.
+		kept            []string
+		want, forbidden []string
+	}{
+		{
+			name:  "an edit and a new file",
+			files: []string{edited, added},
+			want:  []string{`- M "sub/f.go"`, "+package changed", gh7286NewFiles, `- "sub/new.go"`},
+		},
+		{
+			name:   "an edit and a new file with diff.relative",
+			config: []string{"diff.relative", "true"},
+			files:  []string{edited, added},
+			want:   []string{`- M "sub/f.go"`, gh7286NewFiles, `- "sub/new.go"`},
+		},
+		{
+			name:  "an edit outside of the project folder",
+			files: []string{"top.go"},
+			want:  []string{`- M "top.go"`},
+		},
+		{
+			name:      "a new file outside of the project folder",
+			files:     []string{"outside.go", added},
+			kept:      []string{"outside.go"},
+			want:      []string{gh7286NewFiles, `- "sub/new.go"`},
+			forbidden: []string{"outside.go"},
+		},
+		{
+			name:      "a new file in the folder build",
+			files:     []string{"sub/build/out.go", added},
+			kept:      []string{"sub/build/out.go"},
+			want:      []string{gh7286NewFiles, `- "sub/new.go"`},
+			forbidden: []string{"build/out.go"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := retryRepo(t, edited, "package sub\n", "top.go", "package top\n")
+			if len(tt.config) > 0 {
+				runGit(t, dir, append([]string{"config"}, tt.config...)...)
+			}
+			prompts := directRetry{
+				sessions: []func(){
+					func() { commitFiles(t, dir, "feat: attempt", "sub/feature.go", "package feature\n") },
+					func() {
+						for _, path := range tt.files {
+							content, err := os.ReadFile(filepath.Join(dir, path))
+							if left := err == nil && string(content) == "package changed\n"; left != slices.Contains(tt.kept, path) {
+								t.Errorf("%s is left after the reset: %v, want %v", path, left, !left)
+							}
+						}
+						commitFiles(t, dir, "fix: retry", "sub/retry.go", "package x\n")
+					},
+				},
+				failures: 1,
+				beforeGateFails: func() {
+					for _, path := range tt.files {
+						writeTestFile(t, filepath.Join(dir, path), "package changed\n")
+					}
+				},
+			}.run(t, filepath.Join(dir, "sub"))
+			wantPrompt(t, prompts[1], tt.want, tt.forbidden)
+			if n := strings.Count(prompts[1], added); slices.Contains(tt.files, added) && n != 1 {
+				t.Errorf("the prompt names %s %d times, want once:\n%s", added, n, prompts[1])
+			}
+		})
+	}
+
+	// The runner makes no adopted commit below the top: Commit stages its paths
+	// from the project folder.
+	t.Run("only an edit on top of an adopted commit", func(t *testing.T) {
+		dir := retryRepo(t, edited, "package sub\n")
+		commitFiles(t, dir, "wip: adopted", "sub/adopted.go", "package sub\n")
+		adopted := strings.TrimSpace(headSHA(t, dir))
+		writeTestFile(t, filepath.Join(dir, edited), "package changed\n")
+
+		runner, task, git := NewRunner(), &Task{ID: "GH-7298", Description: "task"}, NewGitOperations(filepath.Join(dir, "sub"))
+		retryCtx := retryPromptContext{WorkspaceReset: true, AdoptedBaseline: true}
+		retryCtx.Previous = runner.captureAttempt(context.Background(), task, git, adopted, true, slog.Default())
+		retryCtx.RemovedOnTop = runner.captureAttempt(context.Background(), task, git, adopted, false, slog.Default())
+		wantPrompt(t, runner.buildRetryPrompt(task, "gate failed", 1, retryCtx),
+			[]string{`- A "sub/adopted.go"`, gh7286OnTop, "The reset removed changes on top of the adopted commit.", `- M "sub/f.go"`, "+package changed"},
+			[]string{gh7286NewFiles, "could not be read"})
+	})
 }
 
 // TestRunner_DirectRetryPrompt_UnreadList: a list that could not be read is not
@@ -390,11 +497,40 @@ func TestRetryCapture_LineBreakInAName(t *testing.T) {
 	}
 }
 
-// TestRetryCapture_PathsNeverWriteTheIndex: attemptPaths leaves the index as it
-// is, and a file with a new time and the same content is not a changed path.
+// TestRetryCapture_TopOfTheRepository: the name of the top folder can end with a
+// space, and when git cannot read that folder, the untracked files are unread.
+func TestRetryCapture_TopOfTheRepository(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "top ")
+	if err := os.Rename(retryRepo(t, "sub/f.go", "package sub\n"), dir); err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(headSHA(t, dir))
+	writeTestFile(t, filepath.Join(dir, "sub", "new.go"), "package sub\n")
+	capture := func() attemptChanges {
+		git := NewGitOperations(filepath.Join(dir, "sub"))
+		return NewRunner().captureAttempt(context.Background(), &Task{ID: "GH-7298"}, git, base, false, slog.Default())
+	}
+
+	c := capture()
+	if c.unread() || !slices.Equal(c.Untracked, []string{"sub/new.go"}) {
+		t.Errorf("capture = %+v, want the new file sub/new.go", c)
+	}
+	if c.dropExisting(); len(c.Untracked) != 0 {
+		t.Errorf("untracked = %q after dropExisting, want none: the file is on the disk", c.Untracked)
+	}
+
+	failGitCommand(t, `*"rev-parse --show-toplevel"*`)
+	if c := capture(); !c.UntrackedUnread || c.ChangedUnread || c.DiffUnread || len(c.Untracked) != 0 {
+		t.Errorf("capture = %+v, want only the untracked files as unread", c)
+	}
+}
+
+// TestRetryCapture_PathsNeverWriteTheIndex: attemptUntracked and attemptChanged
+// leave the index as it is, and a file with a new time and the same content is
+// not a changed path.
 //
-// mutation pin: no diff.autoRefreshIndex=false in attemptPaths -> this test fails
-// mutation pin: no check of differs in attemptPaths -> this test fails
+// mutation pin: no diff.autoRefreshIndex=false in attemptChanged -> this test fails
+// mutation pin: no check of differs in attemptChanged -> this test fails
 func TestRetryCapture_PathsNeverWriteTheIndex(t *testing.T) {
 	dir := retryRepo(t, "touched.go", "package x\n", "package-lock.json", "{}\n", "touched.bin", "a\x00b",
 		"edited.go", "package x\n", "mode.sh", "true\n", "gone.go", "package x\n")
@@ -417,16 +553,18 @@ func TestRetryCapture_PathsNeverWriteTheIndex(t *testing.T) {
 
 	index := filepath.Join(dir, ".git", "index")
 	before := readTestFile(t, index)
-	changed, untracked, changedErr, untrackedErr := NewGitOperations(dir).attemptPaths(context.Background(), base, "")
+	git := NewGitOperations(dir)
+	untracked, untrackedErr := git.attemptUntracked(context.Background())
+	changed, changedErr := git.attemptChanged(context.Background(), base, "")
 	if changedErr != nil || untrackedErr != nil {
-		t.Fatalf("attemptPaths() errors = %v, %v", changedErr, untrackedErr)
+		t.Fatalf("errors = %v, %v", changedErr, untrackedErr)
 	}
 	if readTestFile(t, index) != before {
-		t.Error("attemptPaths() wrote the index")
+		t.Error("the lists wrote the index")
 	}
 	want := []changedPath{{"A", "committed.go"}, {"M", "edited.go"}, {"D", "gone.go"}, {"M", "mode.sh"}, {"A", "staged.go"}}
 	if !slices.Equal(changed, want) || len(untracked) != 0 {
-		t.Errorf("attemptPaths() = %v, %v, want %v and no untracked file", changed, untracked, want)
+		t.Errorf("changed = %v, untracked = %v, want %v and no untracked file", changed, untracked, want)
 	}
 }
 
@@ -517,6 +655,15 @@ func TestBuildRetryPrompt_ResetTexts(t *testing.T) {
 				"The list of the new files that git did not track could not be read.",
 			},
 			forbidden: []string{"discarded", gh7286NoChange},
+		},
+		{
+			name: "only a diff on top of the adopted commit",
+			retryCtx: retryPromptContext{
+				WorkspaceReset: true, AdoptedBaseline: true, Previous: attemptChanges{Diff: "+x\n", Changed: changed},
+				RemovedOnTop: attemptChanges{Diff: "+y\n"},
+			},
+			want:      []string{gh7286OnTop, "The reset removed changes on top of the adopted commit.", "```diff\n+y\n```"},
+			forbidden: []string{"discarded", "could not be read"},
 		},
 		{
 			name: "a refused commit on top of the adopted commit",

@@ -7043,7 +7043,7 @@ Only use DECLINED if implementation is truly impossible or undefined. Do not dec
 								slog.Int("retry_attempt", retryAttempt+1),
 								slog.String("sha", resetTarget),
 							)
-							removed.dropExisting(git.ProjectPath())
+							removed.dropExisting()
 						}
 
 						// GH-7254: the HEAD this retry starts from, for pinRetryEdits.
