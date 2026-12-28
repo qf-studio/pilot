@@ -208,7 +208,12 @@ func resolveHistoryStatus(execStatus string, events []*memory.Event) HistoryStat
 // (e.g. a stray pr_created/failed event recorded after released, GH-4023)
 // never pulls the displayed rung backward. The Failed flag is attached to
 // whichever event defined that max rung, not to the last event in the stream.
+//
+// GH-7305: a merged_elsewhere event is about the ticket, not about this run (a
+// person merged the work from another branch), so it is dropped before
+// anything reads the stream: a row with only that event stays unknown.
 func buildStageInfo(events []*memory.Event, executionFailed bool) StageInfo {
+	events = withoutMergedElsewhere(events)
 	if len(events) == 0 {
 		return StageInfo{}
 	}
@@ -264,4 +269,16 @@ func buildStageInfo(events []*memory.Event, executionFailed bool) StageInfo {
 		Failed:  failed || executionFailed,
 		Known:   true,
 	}
+}
+
+// withoutMergedElsewhere returns events with no merged_elsewhere event. The
+// input is not changed.
+func withoutMergedElsewhere(events []*memory.Event) []*memory.Event {
+	kept := make([]*memory.Event, 0, len(events))
+	for _, e := range events {
+		if e.Stage != memory.StageMergedElsewhere {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }

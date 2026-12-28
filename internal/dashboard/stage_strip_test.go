@@ -640,3 +640,28 @@ func TestResolveHistoryStatus_SupersededNotRenderedAsFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestStageInfo_IgnoresMergedElsewhere (GH-7305): a merge from a branch that is
+// not of Pilot does not change the label or the meter of the row.
+func TestStageInfo_IgnoresMergedElsewhere(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+		events []*memory.Event
+	}{
+		{name: "needs_human", status: "needs_human", events: []*memory.Event{evt(memory.StageSpecValidated), evt(memory.StageRunning), evt(memory.StageCommit)}},
+		{name: "failed", status: "failed", events: []*memory.Event{evt(memory.StageRunning), evt(memory.StageFailed)}},
+		{name: "failed at ci", status: "failed", events: []*memory.Event{evt(memory.StagePRCreated), evt(memory.StageCIFailed)}},
+		{name: "completed with a clean last event", status: "completed", events: []*memory.Event{evt(memory.StageRunning), evt(memory.StageCompleted)}},
+		{name: "failed with no other event", status: "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := stageInfoForExecution(tt.events, tt.status)
+			with := append(append([]*memory.Event{}, tt.events...), evt(memory.StageMergedElsewhere))
+			if got := stageInfoForExecution(with, tt.status); got != want {
+				t.Errorf("with merged_elsewhere = %+v, want %+v", got, want)
+			}
+		})
+	}
+}

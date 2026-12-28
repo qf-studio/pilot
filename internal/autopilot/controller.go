@@ -340,6 +340,11 @@ type EvalStore interface {
 	// reports whether a row changed. GH-6989: called only when the merged PR's
 	// head branch is the task branch itself.
 	CompleteHeldExecutionAfterMerge(taskID, projectPath, prURL string) (bool, error)
+	// RecordMergeFromOtherBranch writes one merged_elsewhere event on the
+	// latest row of taskID/projectPath and reports whether it wrote one. It
+	// changes no row. GH-7305: called for a merged PR that is not of a Pilot
+	// branch and closes the ticket.
+	RecordMergeFromOtherBranch(taskID, projectPath, prURL string) (bool, error)
 }
 
 // ControllerOption is a functional option for Controller configuration.
@@ -1205,6 +1210,27 @@ var parentIssueRe = regexp.MustCompile(`(?i)Parent:\s*GH-(\d+)`)
 // for PRs merged on a non-standard branch name.
 var closesIssueRe = regexp.MustCompile(`(?i)\bCloses\s+#(\d+)\b`)
 
+// closingKeywordRe matches each closing keyword GitHub knows before "#N" in a
+// PR body, in any case and with an optional colon ("Closes #1", "fixes: #2").
+// GH-7305: only for PRs that are not of a Pilot branch.
+var closingKeywordRe = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b`)
+
+// closedIssueNumbers returns each issue number that body closes with a closing
+// keyword, in the order of the text and each number one time. GH-7305.
+func closedIssueNumbers(body string) []int {
+	var nums []int
+	seen := make(map[int]bool)
+	for _, m := range closingKeywordRe.FindAllStringSubmatch(body, -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n == 0 || seen[n] {
+			continue
+		}
+		seen[n] = true
+		nums = append(nums, n)
+	}
+	return nums
+}
+
 // resolveIssueNumFromPR resolves the GitHub issue number a merged PR ships,
 // trying (in order): the "pilot/GH-N" branch-name convention, the PR body's
 // "Closes #N" auto-close marker, and the PR body's "Parent: GH-N" epic marker.
@@ -1485,10 +1511,12 @@ func matchMergedPR(exec *memory.Execution, closedPRs []*github.PullRequest) stri
 	return ""
 }
 
-// recordMergesInLedger writes the merge of each Pilot PR in closedPRs that
-// merged into the default branch at or after cutoff to the execution ledger:
-// SelfHealExecutionByPRURL for the row that carries the PR URL, and
-// completeHeldExecutionAfterMerge for a held row of the task branch. GH-7304:
+// recordMergesInLedger writes the merge of each PR in closedPRs that merged
+// into the default branch at or after cutoff to the execution ledger. For a PR
+// of a Pilot branch: SelfHealExecutionByPRURL for the row that carries the PR
+// URL, and completeHeldExecutionAfterMerge for a held row of the task branch.
+// For a PR of any other branch (GH-7305): recordMergeFromOtherBranch for each
+// ticket that its body closes, which completes no row. GH-7304:
 // it tests MergedAt and never pr.Merged, because the GitHub list-PRs endpoint
 // doesn't send the `merged` boolean. It makes no GitHub call, and a second
 // scan of the same merge finds no candidate row and writes nothing. No-op when
@@ -1498,7 +1526,7 @@ func (c *Controller) recordMergesInLedger(closedPRs []*github.PullRequest, cutof
 		return
 	}
 	for _, pr := range closedPRs {
-		if !strings.HasPrefix(pr.Head.Ref, "pilot/") || pr.MergedAt == "" {
+		if pr.MergedAt == "" {
 			continue
 		}
 		mergedAt, err := time.Parse(time.RFC3339, pr.MergedAt)
@@ -1509,11 +1537,33 @@ func (c *Controller) recordMergesInLedger(closedPRs []*github.PullRequest, cutof
 		if mergedAt.Before(cutoff) || pr.Base.Ref != c.resolveMainBranchName() {
 			continue
 		}
+		if !strings.HasPrefix(pr.Head.Ref, "pilot/") {
+			for _, issueNum := range closedIssueNumbers(pr.Body) {
+				c.recordMergeFromOtherBranch(issueNum, pr)
+			}
+			continue
+		}
 		if err := c.evalStore.SelfHealExecutionByPRURL(pr.HTMLURL); err != nil {
 			c.log.Warn("merge ledger: failed to record merge by PR URL", "pr", pr.Number, "pr_url", pr.HTMLURL, "error", err)
 		}
 		issueNum, _ := parsePilotGHBranch(pr.Head.Ref)
 		c.completeHeldExecutionAfterMerge(issueNum, pr.Head.Ref, pr.HTMLURL)
+	}
+}
+
+// recordMergeFromOtherBranch records in the ledger that pr, which is not of a
+// Pilot branch, merged and closed issueNum. GH-7305: the delivery rate then
+// counts the ticket; the row, the merge metrics and the board stay as they are
+// (GH-3928, GH-6989).
+func (c *Controller) recordMergeFromOtherBranch(issueNum int, pr *github.PullRequest) {
+	taskID := fmt.Sprintf("GH-%d", issueNum)
+	written, err := c.evalStore.RecordMergeFromOtherBranch(taskID, c.projectPath, pr.HTMLURL)
+	if err != nil {
+		c.log.Warn("merge ledger: failed to record merge from another branch", "task_id", taskID, "pr", pr.Number, "pr_url", pr.HTMLURL, "error", err)
+		return
+	}
+	if written {
+		c.log.Info("merge ledger: ticket delivered by a pull request from another branch", "task_id", taskID, "branch", pr.Head.Ref, "pr_url", pr.HTMLURL)
 	}
 }
 
