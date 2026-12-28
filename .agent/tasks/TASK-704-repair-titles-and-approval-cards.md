@@ -1,6 +1,6 @@
 # TASK-704: A repair pull request keeps the title of the change, and an approval card always shows the decision
 
-**Status**: 🚀 **BOTH LEGS DISPATCHED 12-28 10:29Z (founder's word) → T1 [pilot#7294](https://github.com/qf-studio/pilot/issues/7294), S1 [pilot#7295](https://github.com/qf-studio/pilot/issues/7295) (`pilot` + `no-decompose`).**
+**Status**: 🚀 **12-28 13:10Z: T1 is merged (PR 7301, 12:27Z). Its review found three gaps → T2 [pilot#7306](https://github.com/qf-studio/pilot/issues/7306) dispatched (founder's choice). S1 (#7295) is in work.** Before: **BOTH LEGS DISPATCHED 12-28 10:29Z (founder's word) → T1 [pilot#7294](https://github.com/qf-studio/pilot/issues/7294), S1 [pilot#7295](https://github.com/qf-studio/pilot/issues/7295) (`pilot` + `no-decompose`).**
 **Created**: 2026-12-28
 **Assignee**: Pilot
 
@@ -37,8 +37,9 @@ A repair of a pull request is merged under the title of the change that it repai
 ## Route
 
 ### Phase 1: The repairs
-- [ ] 1. A repair pull request keeps the title of the change that it repairs. (#7294)
+- [x] 1. A repair pull request keeps the title of the change that it repairs. (#7294)
 - [ ] 2. An approval card shows each decision, also after a restart. (#7295)
+- [ ] 4. A repair that could not be pushed never becomes a pull request without the repair, and a repair takes no title from a merged or foreign pull request. (#7306, needs 1)
 
 ### Phase 2: After the release
 - [ ] 3. One real approval on the founder box shows the decision on its card. (operator, needs 2)
@@ -216,10 +217,76 @@ The GitHub review handler and the console handler: they have no card. A reminder
 
 - #7290 (the case) · Navigator TASK-704 in this repo
 
+### LEG T2 — repo: qf-studio/pilot — title: fix(executor): a failed push counts as done only when the remote branch holds the commit of the run — and a repair takes a title only from an open or closed pull request of its own repository
+
+probe: present qf-studio/pilot func[[:space:]]pushFailureForgiven\(
+probe: present qf-studio/pilot func[[:space:]]\(r[[:space:]]\*Runner\)[[:space:]]pullRequestTitle\(
+probe: absent  qf-studio/pilot func[[:space:]]TestPushFailureForgiven_NeedsTheCommitOfTheRun\(
+
+Depends on: #7294
+
+## Context
+
+This issue is for this repository (qf-studio/pilot); the code is in the working tree. It is the follow-up of #7294, which gives a repair pull request the title of the first pull request. The review of #7294 found three gaps:
+
+- pushFailureForgiven in `internal/executor/secret_gate.go` accepts a failed push when the branch only exists on the remote (RemoteBranchExists). A repair whose session rebased the branch cannot fast-forward. The timeout salvage (pushAndCreatePRAfterTimeout in `internal/executor/runner.go`) and finalizeDecomposedParentPR in `internal/executor/runner_decompose.go` push with no lease, accept the refused push, and open a pull request that does not hold the repair. #5729 repaired this for the direct path only: pushBranchWithRetry compares the head of the remote and has a lease on task.FixFromSHA. Before #7294 the title of the repair made the scope gate hold such a pull request by accident. Now it can merge.
+- pullRequestTitle in `internal/executor/repair_title.go` also takes the title of a first pull request that is already merged. The release notes then name the change two times, and a feat raises the version two times.
+- GetPRTitle in `internal/executor/git.go` gives gh only a number. In a clone with the remotes origin and upstream, gh can choose the repository upstream and read a different pull request.
+
+## Scope
+
+1. In pushFailureForgiven, with no daemon repository, the head of the branch on the remote (RemoteBranchHead) must be equal to the local HEAD (LocalHead). A remote that cannot be read, or a local HEAD that cannot be read, is not accepted. The rules for a gate stop, for a failed hand-over and for an agent workspace stay. Its four callers get the new rule with no change of their own code.
+2. pushAndCreatePRAfterTimeout and finalizeDecomposedParentPR push with pushBranchCounting (the body of pushBranchWithRetry) in place of git.Push and their own loop. It already has the retries, the lease on task.FixFromSHA, the lease on an auto-preserve commit and the strict compare. Each keeps its present steps for IsPushRefused, for IsPushNothingNew and for a push that failed: the salvage holds the branch for a person, and the split task fails with its present error text, which names the number of pushes that really ran and not gitPushRetryAttempts.
+3. leasePushFixContinuation in `internal/executor/runner.go` pushes with the lease only when task.continuesFixPR is true: the run started on the commits of the first pull request. When it is false (the branch was cut again from the base, for example a split task with no worktree), a push over task.FixFromSHA would erase the first change from the remote. It then returns an error that holds nonFastForwardTaskBranchMarker and says that the branch does not start from the footer SHA. With the marker the final status is failed and not infra, so the dispatcher does not run the same paid session again. The rule is in this one function, so the direct path, the salvage and the split task have it.
+4. GetPRTitle also reads the state (--json title,state). pullRequestTitle returns task.Title with a line in the log (level info) when the state is MERGED. OPEN and CLOSED are as today.
+5. GetPRTitle takes the repository as an argument and gives it to gh with --repo. pullRequestTitle passes task.SourceRepo. When ghDirForDaemonRepo already gives a --repo argument, that one stays, because it comes from the repository of the daemon. When both are empty, the call is as today.
+
+### Who reads this state
+- pushFailureForgiven: the epic parent, the hold of a branch, the timeout salvage and the split task. For the epic parent and the hold, a branch on the remote with an older head is now a failed push. The epic then ends with "epic branch push failed", and the hold says that the push failed too and keeps the worktree. Both are the present steps for a failed push, and the commits stay in the clone.
+- The case of #1389 (git reports an error and the data is on the remote) is still accepted, because the two heads are equal.
+
+### What ends it
+- pushBranchWithRetry: its present number of retries (gitPushRetryAttempts) with their pause, and the context of the caller. The salvage had one try before and now has the same number as the direct path; its finalization context ends it.
+- The compare in pushFailureForgiven: one git ls-remote more or less than today, with the context of the caller.
+- The read of the title: no change, 30 seconds and the wait delay.
+
+## Tests
+
+- A table test TestPushFailureForgiven_NeedsTheCommitOfTheRun: the remote head is equal to HEAD; it is an older commit; the branch is not there; the remote cannot be read; a gate stop with an equal head.
+- The timeout salvage of a repair whose session rebased the branch and committed the fix: the branch on the remote holds the fix, and the pull request has the title of the first one. Read the files of the branch on the remote and not only the title.
+- The same for a split task.
+- The same salvage, and the remote branch moved to a commit that is not task.FixFromSHA: no pull request is made, the remote branch is not overwritten, and the task is on hold.
+- A split task with no worktree, with FromPR and FixFromSHA, and the remote still at FixFromSHA: the branch is cut from main, no push replaces the remote branch, its head is still FixFromSHA, and the task fails with no pull request. TerminalStatus of its result is failed, and its error text says 1 push. The direct path of a repair that started on FixFromSHA and rebased still pushes with the lease.
+- The hold of a branch with an older head on the remote and a push that fails: the text says that the push failed.
+- pullRequestTitle with a first pull request in the state MERGED: the title of the repair stays. With CLOSED: the title of the first pull request.
+- With a fake gh: --repo has task.SourceRepo. With a daemon repository there is exactly one --repo, the one of the daemon.
+- Change `internal/executor/push_refused_test.go` where it expects that a branch with a different head is accepted.
+
+## Acceptance
+
+- [ ] `go build ./...` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run RepairTitle` passes; paste the output into the PR body.
+- [ ] `go test -race -count=1 ./internal/executor/ -run Push` passes; paste the output into the PR body.
+- [ ] Accept each branch that exists on the remote again -> TestPushFailureForgiven_NeedsTheCommitOfTheRun fails
+- [ ] Use git.Push in the timeout salvage again -> the test with the rebased repair fails
+- [ ] Push with the lease when task.continuesFixPR is false -> the test of the split task with no worktree fails
+- [ ] Leave out the check of the state MERGED -> its test fails
+- [ ] Leave out --repo -> the test with the fake gh fails
+- [ ] Do not re-run make build, make test or make lint as evidence.
+
+## Out of scope
+
+The scope gate, the other gh calls of the executor that go by a branch name, and a lease for the epic parent, which does not go on with the branch of a different pull request.
+
+## Refs
+
+- #7294 (the title) · #5729 (the same rule for the direct path) · #1389 (the case that stays accepted) · Navigator TASK-704 in this repo
+
 ## Refs
 
 - T1 → https://github.com/qf-studio/pilot/issues/7294
 - S1 → https://github.com/qf-studio/pilot/issues/7295
+- T2 → https://github.com/qf-studio/pilot/issues/7306
 
 - [PR 7288](https://github.com/qf-studio/pilot/pull/7288) (closed) · [PR 7290](https://github.com/qf-studio/pilot/pull/7290) (merged 12-28 09:34Z)
 
