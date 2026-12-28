@@ -4505,7 +4505,9 @@ func liveSmokeBulletsFromReason(reason string) []string {
 // (rebase / infra retry / base retarget → CI re-pass → hold again) inherited
 // the previous hold's DecisionApproved and merged a head nobody approved.
 // The pending request is cancelled AFTER the ID is cleared so the manager's
-// cancel-triggered timeout write cannot match this PR.
+// cancel-triggered timeout write cannot match this PR. It is cancelled by its
+// ID, not by its task: that also reaches a request restored after a restart,
+// and a later decision on it is refused (GH-7295).
 func (c *Controller) resetApprovalForReescalation(ctx context.Context, prState *PRState) {
 	staleRequestID := prState.ApprovalRequestID
 	if staleRequestID == "" && prState.ApprovalDecision == "" && prState.ApprovalRequestedAt.IsZero() {
@@ -4520,12 +4522,8 @@ func (c *Controller) resetApprovalForReescalation(ctx context.Context, prState *
 	prState.ApprovalRejectNotified = false
 	prState.ApprovalRequestedAt = time.Time{}
 	prState.ApprovalTimeout = 0
-	if c.approvalMgr != nil && staleRequestID != "" {
-		taskID := fmt.Sprintf("GH-%d", prState.IssueNumber)
-		if prState.IssueNumber == 0 {
-			taskID = fmt.Sprintf("PR-%d", prState.PRNumber)
-		}
-		c.approvalMgr.CancelPending(ctx, taskID)
+	if c.approvalMgr != nil {
+		c.approvalMgr.Cancel(ctx, staleRequestID)
 	}
 }
 

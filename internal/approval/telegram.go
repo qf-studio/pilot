@@ -29,6 +29,14 @@ type PendingApprovalStore interface {
 	PrunePendingApprovalsOutside(cutoff time.Time, knownChannels []string) (int64, error)
 }
 
+// PendingApprovalMessageStore is the optional extension of PendingApprovalStore
+// for a store that also keeps where the card of a request is (GH-7295).
+// SlackHandler uses it so the card can still be changed after a restart.
+// *memory.Store satisfies it.
+type PendingApprovalMessageStore interface {
+	SetPendingApprovalMessage(id, channel, ts string) error
+}
+
 // TelegramClient defines the interface for Telegram operations
 // This allows the approval handler to use the existing Telegram client
 type TelegramClient interface {
@@ -525,6 +533,49 @@ func (h *TelegramHandler) CancelRequest(ctx context.Context, requestID string) e
 	return nil
 }
 
+// NotifyDecision implements DecisionNotifier: it shows a decision made outside
+// this handler (GH-7295) on the request's card. A request this handler no
+// longer holds is a no-op — HandleCallback took it out and shows the result
+// itself. The card is changed in its own goroutine, bounded by
+// decisionCardTimeout; the caller never waits for Telegram.
+func (h *TelegramHandler) NotifyDecision(requestID string, decision Decision, by string) {
+	h.mu.Lock()
+	pending, exists := h.pending[requestID]
+	var messageID int64
+	if exists {
+		delete(h.pending, requestID)
+		messageID = pending.MessageID
+		// As in HandleCallback: lets NotifyMerged post the merge follow-up.
+		if decision == DecisionApproved {
+			h.resolved[requestID] = &telegramResolved{
+				Request:   pending.Request,
+				ChatID:    pending.ChatID,
+				MessageID: messageID,
+				DecidedAt: time.Now(),
+			}
+		}
+	}
+	h.mu.Unlock()
+
+	if !exists {
+		return
+	}
+
+	if h.store != nil {
+		if err := h.store.DeletePendingApproval(requestID); err != nil {
+			h.log.Warn("failed to delete persisted approval on decision", slog.String("request_id", requestID), slog.Any("error", err))
+		}
+	}
+
+	close(pending.ResponseCh)
+
+	logging.SafeGo("approval-telegram-decision-card", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), decisionCardTimeout)
+		defer cancel()
+		h.deliverResponseCard(ctx, pending.ChatID, messageID, h.formatResponseMessage(pending.Request, decision, by))
+	})
+}
+
 // HandleCallback processes a Telegram callback (button press)
 // This should be called by the main Telegram handler when receiving callbacks
 func (h *TelegramHandler) HandleCallback(ctx context.Context, callbackID, data, userID, username string) bool {
@@ -845,6 +896,9 @@ func (h *TelegramHandler) formatResponseMessage(req *Request, decision Decision,
 	case DecisionRejected:
 		icon = "❌"
 		status = "REJECTED"
+	case DecisionChangesRequested:
+		icon = "✏️"
+		status = "CHANGES REQUESTED"
 	default:
 		icon = "⏱"
 		status = "TIMEOUT"
