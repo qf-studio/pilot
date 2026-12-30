@@ -4395,6 +4395,32 @@
         "issues": [
           "https://github.com/qf-studio/pilot/issues/7313"
         ]
+      },
+      "TASK-707": {
+        "path": ".agent/tasks/TASK-707-github-tokens-from-files.md",
+        "title": "GitHub tokens from files \u2014 Pilot works with tokens of one hour that an external process writes, with no app key on the host and no restart",
+        "status": "dispatched",
+        "concepts": [
+          "workflow",
+          "markers",
+          "deployment",
+          "knowledge",
+          "testing",
+          "authentication",
+          "context",
+          "theory of mind",
+          "api"
+        ],
+        "issues": [
+          "https://github.com/qf-studio/pilot/issues/7325",
+          "https://github.com/qf-studio/pilot/issues/7326",
+          "https://github.com/qf-studio/pilot/issues/7327",
+          "https://github.com/qf-studio/pilot/issues/7328",
+          "https://github.com/qf-studio/pilot/issues/7329",
+          "https://github.com/qf-studio/pilot/issues/7330",
+          "https://github.com/qf-studio/pilot/issues/7331",
+          "https://github.com/qf-studio/pilot/issues/7332"
+        ]
       }
     },
     "memories": {
@@ -17303,6 +17329,46 @@
       "from": "TASK-706",
       "to": "context",
       "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "workflow",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "markers",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "deployment",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "knowledge",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "testing",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "authentication",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "context",
+      "type": "implements"
+    },
+    {
+      "from": "TASK-707",
+      "to": "api",
+      "type": "implements"
     }
   ],
   "concept_index": {
@@ -17531,7 +17597,8 @@
       "mem-374",
       "TASK-703",
       "TASK-704",
-      "TASK-706"
+      "TASK-706",
+      "TASK-707"
     ],
     "approval": [
       "approvals-off-stage-auto-merge",
@@ -17631,7 +17698,8 @@
       "TASK-683",
       "TASK-686",
       "TASK-698",
-      "TASK-700"
+      "TASK-700",
+      "TASK-707"
     ],
     "auto-merge": [
       "mem-103",
@@ -18035,7 +18103,8 @@
       "TASK-702",
       "TASK-703",
       "TASK-704",
-      "TASK-706"
+      "TASK-706",
+      "TASK-707"
     ],
     "conversational-bot": [
       "mem-036",
@@ -18413,7 +18482,8 @@
       "TASK-702",
       "TASK-703",
       "TASK-704",
-      "TASK-706"
+      "TASK-706",
+      "TASK-707"
     ],
     "dispatch": [
       "auto-preserved-wip-recover-by-cherry-pick-continuation",
@@ -19000,7 +19070,8 @@
       "TASK-699",
       "TASK-700",
       "TASK-703",
-      "TASK-704"
+      "TASK-704",
+      "TASK-707"
     ],
     "labels": [
       "mem-100",
@@ -19085,7 +19156,8 @@
       "TASK-690",
       "TASK-695",
       "TASK-699",
-      "TASK-703"
+      "TASK-703",
+      "TASK-707"
     ],
     "memory": [
       "TASK-358",
@@ -19672,7 +19744,8 @@
       "mem-375",
       "TASK-703",
       "TASK-704",
-      "TASK-706"
+      "TASK-706",
+      "TASK-707"
     ],
     "testing-quality": [
       "TASK-384",
@@ -19863,7 +19936,8 @@
       "TASK-703",
       "TASK-704",
       "mem-376",
-      "mem-377"
+      "mem-377",
+      "TASK-707"
     ],
     "workflow-discipline": [
       "TASK-359",
@@ -19980,7 +20054,8 @@
       "TASK-696",
       "TASK-697",
       "TASK-698",
-      "TASK-706"
+      "TASK-706",
+      "TASK-707"
     ],
     "stage-semantics": [
       "stagefailed-conflates-healthy-handoff-with-terminal-failure"
@@ -20517,10 +20592,10 @@
       "mem-372"
     ]
   },
-  "last_updated": "2026-12-28T15:10:53.430022+00:00",
+  "last_updated": "2026-12-30T11:16:22.025282+00:00",
   "stats": {
     "total_nodes": 945,
-    "total_edges": 1198,
+    "total_edges": 1206,
     "memory_count": 515
   },
   "metadata": {
