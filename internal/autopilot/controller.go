@@ -10578,7 +10578,8 @@ func (c *Controller) GetLastProgressAt() time.Time {
 }
 
 // ResetProgressClock restarts the deadlock stall clock and clears the sent
-// flag. The metrics alerter calls it while no PRs are active (GH-5448).
+// flag. The metrics alerter calls it while no PRs are active (GH-5448) or every
+// active PR waits for a review (GH-7328).
 func (c *Controller) ResetProgressClock() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

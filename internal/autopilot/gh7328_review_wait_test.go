@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +34,7 @@ type reviewWaitAnswers struct {
 	conflict      bool   // the PR is dirty
 	commentsFail  bool   // the comment list answers 500
 	mergeableNull bool   // GitHub still computes the mergeability
+	mergeFinds    bool   // the PR becomes dirty at the merge PUT, not before it
 }
 
 type reviewWaitServer struct {
@@ -97,6 +100,9 @@ func (s *reviewWaitServer) handle(w http.ResponseWriter, r *http.Request) {
 			s.t.Errorf("decode merge body: %v", err)
 		}
 		s.mergeSHAs = append(s.mergeSHAs, body["sha"])
+		if s.answers.mergeFinds {
+			s.answers.conflict = true
+		}
 		if s.answers.mergeStatus != 0 {
 			fail(s.answers.mergeStatus)
 			return
@@ -433,6 +439,35 @@ func TestHandleMerging_ReviewWait_TriesAgain(t *testing.T) {
 	}
 }
 
+// The base moves between the read of the PR and the due try: the check before
+// the try sees no conflict, only the read after the refusal does.
+//
+// mutation pin: a due try refused with 405 whose re-read PR has a conflict keeps the counted merge attempt -> this test fails
+func TestHandleMerging_ReviewWait_DueTryFindsConflict(t *testing.T) {
+	const before = 2 // merge attempts used before the first tick
+	s := newReviewWaitServer(t, reviewWaitAnswers{mergeStatus: http.StatusMethodNotAllowed, decision: "REVIEW_REQUIRED"})
+	run := newReviewWaitRun(t, s)
+	run.change(func(pr *PRState) { pr.MergeAttempts = before })
+	pr, err := run.tick()
+	run.assertHeld(pr, err, before)
+
+	s.set(func(a *reviewWaitAnswers) { a.mergeFinds = true })
+	run.now = run.now.Add(reviewWaitRetryInterval)
+	pr, err = run.tick()
+	if err != nil {
+		t.Fatalf("ProcessPR with a conflict found by the try = %v", err)
+	}
+	if merges, _, updates, _ := s.counts(); merges != 2 || updates != 1 {
+		t.Fatalf("%d merge requests and %d branch updates, want 2 (the due try ran) and 1", merges, updates)
+	}
+	if pr.MergeAttempts != before {
+		t.Errorf("MergeAttempts = %d, want %d: a refused try costs no attempt", pr.MergeAttempts, before)
+	}
+	if pr.Stage != StageWaitingCI || pr.ReviewWait {
+		t.Errorf("Stage = %s, ReviewWait = %v, want %s, false", pr.Stage, pr.ReviewWait, StageWaitingCI)
+	}
+}
+
 // A failed query holds the merge also when a try is due: with GraphQL and the
 // merge both down, the wait costs no attempt and no strike. The due try runs at
 // the next tick whose query works.
@@ -526,4 +561,50 @@ func TestMetricsAlerter_ReviewWait(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no deadlock alert for the stuck PR beside the waiting ones")
 	}
+}
+
+// assertTextNames finds the text that pattern matches in a file and checks that
+// it has every wanted phrase, whatever the line breaks.
+func assertTextNames(t *testing.T, file, pattern string, want ...string) {
+	t.Helper()
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("read %s: %v", file, err)
+	}
+	m := regexp.MustCompile(pattern).Find(src)
+	if m == nil {
+		t.Fatalf("no text matches %q in %s", pattern, file)
+	}
+	text := strings.Join(strings.Fields(strings.ReplaceAll(string(m), "//", " ")), " ")
+	for _, phrase := range want {
+		if !strings.Contains(text, phrase) {
+			t.Errorf("%s: text does not say %q:\n%s", file, phrase, m)
+		}
+	}
+}
+
+// mutation pin: the MaxRebaseAttempts comment gives a cap for the whole life of the PR, with no word of the reset in the review wait -> this test fails
+func TestMaxRebaseAttemptsComment_NamesTheReviewWaitReset(t *testing.T) {
+	assertTextNames(t, "types.go", `(?s)// MaxRebaseAttempts is the hard cap.*?MaxRebaseAttempts int`,
+		"restarts at 0 while the PR waits for a review with no conflict", "Default: 3.")
+}
+
+// mutation pin: the user documentation of max_rebase_attempts (the knob or the table row) has no word of the reset in the review wait -> this test fails
+func TestMaxRebaseAttemptsDocs_NameTheReviewWaitReset(t *testing.T) {
+	const page = "../../docs/content/concepts/execution-pipeline.mdx"
+	for name, pattern := range map[string]string{
+		"knob":      `(?s)\*\*Knobs\*\*: .orchestrator\.autopilot\.max_rebase_attempts.*?\n\n`,
+		"table row": `(?m)^\| .orchestrator\.autopilot\.max_rebase_attempts.*$`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertTextNames(t, page, pattern,
+				"count restarts", "while the PR waits for a required review with no conflict", "default 3")
+		})
+	}
+}
+
+// mutation pin: the ResetProgressClock comment names only the case of no active PRs -> this test fails
+func TestResetProgressClockComment_NamesTheReviewWait(t *testing.T) {
+	assertTextNames(t, "controller.go", `(?s)// ResetProgressClock restarts.*?func \(c \*Controller\) ResetProgressClock`,
+		"no PRs are active (GH-5448)", "every active PR waits for a review (GH-7328)")
 }

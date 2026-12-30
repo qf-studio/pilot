@@ -231,6 +231,8 @@ type Config struct {
 	// re-rebasing and escalates to StageFailed for human attention. Without
 	// this cap a PR can cycle conflict -> rebase-success -> CI -> conflict
 	// indefinitely, since a successful rebase consumes no other retry budget.
+	// The count restarts at 0 while the PR waits for a review with no conflict
+	// (GH-7328), so over its life such a PR can have more rebases than the cap.
 	// Default: 3.
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts"`
 	// MaxReleasingAttempts is the hard cap on handleReleasing retries before the PR
