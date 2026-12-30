@@ -85,8 +85,8 @@ func TestPrintablePath(t *testing.T) {
 		{"control bytes", "a\x01b\x7fc", "a?b?c"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := printablePath(tc.in); got != tc.want {
-				t.Errorf("printablePath = %q, want %q", got, tc.want)
+			if got := PrintablePath(tc.in); got != tc.want {
+				t.Errorf("PrintablePath = %q, want %q", got, tc.want)
 			}
 		})
 	}

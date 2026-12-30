@@ -21,9 +21,9 @@ import (
 	"sync"
 )
 
-// ErrPushRefused is matched (errors.Is) by every *PushRangeError. A retry loop
-// must treat it as final: the same commits hold the same secret on every
-// attempt.
+// ErrPushRefused is matched (errors.Is) by every *PushRangeError and
+// *PushScanError, and by the executor's WorkflowPushError. A retry loop must
+// treat it as final: the same commits are refused on every attempt.
 var ErrPushRefused = errors.New("push refused")
 
 // PushRangeError is the CheckPushRange verdict for a range that holds a secret.
@@ -46,7 +46,7 @@ func (e *PushRangeError) Error() string {
 // Control bytes of the path are not kept raw (TASK-651), and a long path is
 // cut to its last maxPrintedPath characters (GH-6535).
 func newPushRangeError(commit, file, kind string) *PushRangeError {
-	return &PushRangeError{Commit: commit, File: printablePath(file), Kind: kind}
+	return &PushRangeError{Commit: commit, File: PrintablePath(file), Kind: kind}
 }
 
 // Is makes errors.Is(err, ErrPushRefused) true for a *PushRangeError.
@@ -742,7 +742,7 @@ func printableValue(v string) string {
 	return b.String()
 }
 
-// printableText is printableValue without the cut, for a file path (printablePath
+// printableText is printableValue without the cut, for a file path (PrintablePath
 // cuts a very long one). Redacted first, then each control character becomes "?".
 func printableText(v string) string {
 	return strings.Map(func(r rune) rune {
@@ -756,10 +756,10 @@ func printableText(v string) string {
 // maxPrintedPath is the most characters of a path a refusal prints.
 const maxPrintedPath = 200
 
-// printablePath is printableText cut to the last maxPrintedPath characters,
+// PrintablePath is printableText cut to the last maxPrintedPath characters,
 // with "..." in front when it was cut. The cut comes after the redaction, for
 // the reason given at printableValue; the scan itself reads the whole path.
-func printablePath(v string) string {
+func PrintablePath(v string) string {
 	r := []rune(printableText(v))
 	if len(r) <= maxPrintedPath {
 		return string(r)

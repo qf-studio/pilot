@@ -110,6 +110,15 @@ Pilot delegates all AI execution to Claude Code. If `claude -p "hello"` works in
 - **GitLab**: Token needs `api`, `read_repository`, `write_repository` scopes
 - **Branch conflicts**: If the branch already exists, Pilot may fail to push. Delete stale branches: `git push origin --delete pilot/issue-name`
 
+### "push refused: GitHub does not let this token create or change the workflow file"
+
+The change adds or edits a file in `.github/workflows`, and the token of Pilot has no permission for workflows. GitHub then refuses the push. Pilot does not retry it: the issue gets the `pilot-needs-human` label and one comment. There are two ways out:
+
+1. **Give the token the permission for workflows** — the `workflow` scope for a classic token or an OAuth app, or "Workflows: Read and write" for a fine-grained token or a GitHub App
+2. **Add the workflow change by hand** and take it out of the ticket
+
+Then remove the `pilot-needs-human` label to let Pilot retry.
+
 ### PR quality is low
 
 1. **Initialize context intelligence** — Pilot auto-creates `.agent/` on first task; see [Context Intelligence setup](/navigator/setup) to tailor the index and docs
