@@ -62,6 +62,8 @@ Task → PR → CI Running → CI Passes → Merge
 
 Direct pushes to protected branches are blocked. Autopilot always creates PRs.
 
+When the branch protection asks for a review, GitHub refuses the merge until a person approves. Autopilot then posts one comment on the PR and waits for the review with no time limit. After the approval it checks CI again and merges the PR itself; it does not use GitHub's own auto-merge. The wait uses no merge attempt and raises no deadlock alert. In sequential mode, the lane goes on to the next issue after [`pr_timeout`](/features/execution-modes), also when the PR still waits for its review.
+
 ## Monitoring
 
 Track autopilot activity:
