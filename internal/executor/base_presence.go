@@ -256,7 +256,8 @@ type ghCLIBasePresenceProbe struct{}
 // as this kind — `gh` reports "no <kind>s found" with the same exit code a
 // genuine transport error would use, so the two aren't distinguishable from
 // the exit code alone); err is only non-nil for a genuine parse failure of
-// output the command DID produce.
+// output the command DID produce, and for a command that never started without
+// the GitHub credential of the daemon.
 func ghCLIViewState(ctx context.Context, kind, owner, repo string, number int) (state string, found bool, err error) {
 	args := []string{kind, "view", strconv.Itoa(number), "--repo", owner + "/" + repo, "--json", "state"}
 	cmd := withGhCredentials(ctx, exec.CommandContext(ctx, "gh", args...))
@@ -264,6 +265,9 @@ func ghCLIViewState(ctx context.Context, kind, owner, repo string, number int) (
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if runErr := cmd.Run(); runErr != nil {
+		if isDaemonCredentialError(runErr) {
+			return "", false, runErr
+		}
 		return "", false, nil
 	}
 
@@ -622,8 +626,9 @@ func PathsMissingOnDefaultBranch(ctx context.Context, dir string, paths []string
 // path is still seen within about one extra tick.
 const baseRefCacheTTL = 90 * time.Second
 
-// localProbeFetchTimeout caps the origin fetch. The fetch deliberately runs
-// outside withGitCredentials.
+// localProbeFetchTimeout caps the origin fetch. The fetch uses the login of the
+// host, and the token of the daemon only when that is its one login
+// (WithDaemonGitCredentials).
 const localProbeFetchTimeout = 60 * time.Second
 
 // localProbeFetchOrigin fetches origin in dir. Package-level seam so tests can
@@ -631,7 +636,8 @@ const localProbeFetchTimeout = 60 * time.Second
 var localProbeFetchOrigin = func(ctx context.Context, dir string) error {
 	fctx, cancel := context.WithTimeout(ctx, localProbeFetchTimeout)
 	defer cancel()
-	if out, err := gitCommand(fctx, dir, "-C", dir, "fetch", "-q", "origin").CombinedOutput(); err != nil {
+	cmd := WithDaemonGitCredentials(fctx, gitCommand(fctx, dir, "-C", dir, "fetch", "-q", "origin"))
+	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch origin in %s: %w (output: %s)", dir, err, strings.TrimSpace(string(out)))
 	}
 	return nil

@@ -10,6 +10,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/qf-studio/pilot/internal/executor"
 )
 
 // GitGraphMode represents the on/off toggle state.
@@ -81,7 +83,7 @@ func FetchGitGraph(projectPath string, limit int) *GitGraphState {
 	defer cancel()
 
 	// git fetch --prune (best-effort; ignore errors so offline still works)
-	fetchCmd := exec.CommandContext(ctx, "git", "-C", projectPath, "fetch", "--prune")
+	fetchCmd := executor.WithDaemonGitCredentials(ctx, exec.CommandContext(ctx, "git", "-C", projectPath, "fetch", "--prune"))
 	if err := fetchCmd.Run(); err != nil {
 		slog.Debug("git fetch --prune failed (non-fatal)", slog.String("err", err.Error()))
 	}

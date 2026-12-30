@@ -1059,16 +1059,16 @@ func localMergedDiff(ctx context.Context, projectPath, mergeSHA string) (string,
 	if projectPath == "" {
 		return "", fmt.Errorf("no project path to diff in")
 	}
-	git := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", projectPath}, args...)...)
-		return cmd.CombinedOutput()
+	git := func(args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", append([]string{"-C", projectPath}, args...)...)
 	}
-	if _, err := git("rev-parse", "--verify", "--quiet", mergeSHA+"^{commit}"); err != nil {
-		if out, ferr := git("fetch", "--quiet", "origin", mergeSHA); ferr != nil {
+	if err := git("rev-parse", "--verify", "--quiet", mergeSHA+"^{commit}").Run(); err != nil {
+		fetch := executor.WithDaemonGitCredentials(ctx, git("fetch", "--quiet", "origin", mergeSHA))
+		if out, ferr := fetch.CombinedOutput(); ferr != nil {
 			return "", fmt.Errorf("fetch merge commit %s: %w: %s", mergeSHA, ferr, strings.TrimSpace(string(out)))
 		}
 	}
-	out, err := git("diff", "--no-color", "--no-ext-diff", mergeSHA+"^1", mergeSHA)
+	out, err := git("diff", "--no-color", "--no-ext-diff", mergeSHA+"^1", mergeSHA).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git diff %s^1 %s: %w: %s", mergeSHA, mergeSHA, err, strings.TrimSpace(string(out)))
 	}

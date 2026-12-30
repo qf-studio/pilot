@@ -1076,7 +1076,8 @@ func validateAndFixSubtaskTitles(ctx context.Context, subtasks []PlannedSubtask,
 // queryRecentSubIssues returns true when there are open or recently-closed GitHub
 // issues (created within the last 24 hours) that include "Parent: <parentID>" in
 // their body. Used by CreateSubIssues as a dedup guard (GH-2867).
-// Non-fatal: if the gh CLI call fails the check returns (false, nil) to allow creation.
+// Non-fatal: if the gh CLI call fails the check returns (false, nil) to allow creation,
+// but a call that never started without the GitHub credential of the daemon is an error.
 func queryRecentSubIssues(ctx context.Context, dir, parentID string) (bool, error) {
 	since := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	args := []string{
@@ -1097,6 +1098,9 @@ func queryRecentSubIssues(ctx context.Context, dir, parentID string) (bool, erro
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
+		if isDaemonCredentialError(err) {
+			return false, fmt.Errorf("search for sub-issues of %s: %w", parentID, err)
+		}
 		return false, nil // non-fatal
 	}
 	var issues []struct{ Number int }
@@ -1109,7 +1113,8 @@ func queryRecentSubIssues(ctx context.Context, dir, parentID string) (bool, erro
 // recoverExistingSubIssues lists all issues (any state) whose body contains
 // "Parent: <parentID>" and reconstructs them as []CreatedIssue so the epic
 // orchestrator can decide whether to no-op or continue executing open children.
-// Non-fatal: returns an empty slice on gh CLI failure.
+// Non-fatal: returns an empty slice on gh CLI failure, but an error for a call that
+// never started without the GitHub credential of the daemon.
 func recoverExistingSubIssues(ctx context.Context, dir, parentID string) ([]CreatedIssue, error) {
 	args := []string{
 		"issue", "list",
@@ -1129,6 +1134,9 @@ func recoverExistingSubIssues(ctx context.Context, dir, parentID string) ([]Crea
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
+		if isDaemonCredentialError(err) {
+			return nil, fmt.Errorf("search for sub-issues of %s: %w", parentID, err)
+		}
 		return nil, nil // non-fatal
 	}
 	var raw []struct {
@@ -1281,7 +1289,13 @@ func (r *Runner) CreateSubIssues(ctx context.Context, plan *EpicPlan, executionP
 		if checker == nil {
 			checker = queryRecentSubIssues
 		}
-		if exists, _ := checker(ctx, executionPath, plan.ParentTask.ID); exists {
+		exists, checkErr := checker(ctx, executionPath, plan.ParentTask.ID)
+		if !useAdapterCreator && isDaemonCredentialError(checkErr) {
+			// The search never ran: a token file that is good again a moment
+			// later would create the sub-issues a second time (GH-7329).
+			return nil, checkErr
+		}
+		if exists {
 			r.log.Info("Skipping sub-issue creation: open children already exist",
 				"parent_id", plan.ParentTask.ID,
 			)

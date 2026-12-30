@@ -4949,7 +4949,20 @@ func (r *Runner) executeWithOptions(ctx context.Context, task *Task, allowWorktr
 						if recover == nil {
 							recover = recoverExistingSubIssues
 						}
-						recovered, _ := recover(epicCtx, executionPath, plan.ParentTask.ID)
+						recovered, recoverErr := recover(epicCtx, executionPath, plan.ParentTask.ID)
+						if isDaemonCredentialError(recoverErr) {
+							// The search never ran: not a coverage gap (GH-7329).
+							failMsg := fmt.Sprintf("failed to recover sub-issues: %v", recoverErr)
+							r.recordExecutionEvent(task.LogExecutionID(), memory.StageFailed, truncateForLog(failMsg, 200))
+							return &ExecutionResult{
+								TaskID:   task.ID,
+								Success:  false,
+								Error:    failMsg,
+								Duration: time.Since(start),
+								IsEpic:   true,
+								EpicPlan: plan,
+							}, nil
+						}
 
 						// GH-4300: a recovered set smaller than this run's plan means at
 						// least one planned subtask never got an issue created at all (the

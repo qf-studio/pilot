@@ -912,6 +912,7 @@ Examples:
 			runner.SetNavigatorEnabledLookup(newProjectNavigatorEnabledLookup(cfg))
 			runner.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 			installAgentReadTokenProvider(cfg)
+			installDaemonGitHubCredentials(cfg)
 
 			// Decomposer status (GH-218) - wired via NewRunnerWithConfig
 			if cfg.Executor != nil && cfg.Executor.Decompose != nil && cfg.Executor.Decompose.Enabled {
@@ -1702,6 +1703,7 @@ Examples:
 			runner.SetGithubSideEffectSearcher(executor.NewGithubSideEffectSearcher())
 			runner.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 			installAgentReadTokenProvider(cfg)
+			installDaemonGitHubCredentials(cfg)
 
 			// GH-962: Clean up orphaned worktree directories from previous crashed executions.
 			// TASK-651: a one-shot command keeps the agent workspaces; only the daemon sweeps them.

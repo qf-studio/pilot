@@ -96,6 +96,7 @@ func newReviewMergeEnv(repo string) (*reviewMergeEnv, error) {
 	if !githubTokenConfigured(cfg) {
 		return nil, errors.New("no GitHub token resolves: set adapters.github.token, GITHUB_TOKEN or GitHub App credentials")
 	}
+	installDaemonGitHubCredentials(cfg)
 	reviewer, err := newPostMergeReviewer(cfg)
 	if err != nil {
 		return nil, err

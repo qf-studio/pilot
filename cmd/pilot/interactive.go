@@ -187,6 +187,7 @@ func interactiveNewTask(cfg *config.Config) error {
 	runner.SetGithubSideEffectSearcher(executor.NewGithubSideEffectSearcher())
 	runner.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 	installAgentReadTokenProvider(cfg)
+	installDaemonGitHubCredentials(cfg)
 	progress := executor.NewProgressDisplay(task.ID, taskDesc, true)
 
 	// Suppress slog progress output when visual display is active

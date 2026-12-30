@@ -28,8 +28,9 @@ var (
 // withGitCredentials to authenticate git push/fetch for pilot worktrees
 // (GH-4743). Passing nil clears it, reverting to the ambient environment
 // (GITHUB_TOKEN env / gh CLI credential helper) — the default, and the only
-// behavior before this ticket. Called once at daemon startup from
-// cmd/pilot when adapters.github.app is configured.
+// behavior before this ticket. Called at startup from cmd/pilot when
+// adapters.github.app or adapters.github.token_file is configured; for the
+// token file SetDaemonCredentialsRequired turns that way back off.
 func SetGitCredentialProvider(provider GitTokenProvider) {
 	gitCredentialProviderMu.Lock()
 	defer gitCredentialProviderMu.Unlock()
@@ -57,6 +58,11 @@ func getGitCredentialProvider() GitTokenProvider {
 // TASK-651: a command of the agent route (gitCommand) gets no token and no
 // variable: its Err is set and it never starts, until the hand-over leg. A
 // command the constructor failed closed is returned unchanged.
+//
+// GH-7329: with SetDaemonCredentialsRequired on, a command that gets no token
+// or no askpass helper has its Err set and never starts, and a command whose
+// origin does not take the GitHub token is returned unchanged
+// (keepsOwnGitLogin).
 func withGitCredentials(ctx context.Context, cmd *exec.Cmd) *exec.Cmd {
 	if gitRouteFailed(cmd) {
 		return cmd
@@ -65,12 +71,22 @@ func withGitCredentials(ctx context.Context, cmd *exec.Cmd) *exec.Cmd {
 		cmd.Err = errGitCredentialsAgentRoute
 		return cmd
 	}
+	required := daemonCredentialsRequired.Load()
+	if required && keepsOwnGitLogin(ctx, cmd) {
+		return cmd
+	}
 	provider := getGitCredentialProvider()
 	if provider == nil {
+		if required {
+			return failDaemonCredential(cmd, errNoDaemonTokenProvider)
+		}
 		return cmd
 	}
 	token, err := provider(ctx)
 	if err != nil || token == "" {
+		if required {
+			return failDaemonCredential(cmd, err)
+		}
 		// GH-4753: the provider closure installed in cmd/pilot calls
 		// mintGitHubAppToken directly, bypassing resolveGitHubToken — the
 		// only site that used to log mint failures loudly — so without this
@@ -84,6 +100,9 @@ func withGitCredentials(ctx context.Context, cmd *exec.Cmd) *exec.Cmd {
 	}
 	askpass, askpassErr := gitAskpassHelperPath()
 	if askpassErr != nil {
+		if required {
+			return failDaemonCredential(cmd, askpassErr)
+		}
 		return cmd
 	}
 	gitMintFailureMu.Lock()
@@ -179,13 +198,15 @@ esac
 `
 
 var (
-	gitAskpassOnce sync.Once
-	gitAskpassPath string
-	gitAskpassErr  error
+	gitAskpassMu      sync.Mutex
+	gitAskpassPath    string
+	gitAskpassRemoved bool
 )
 
 // gitAskpassHelperPath lazily writes the (secret-free, static) askpass
-// helper script once per process and returns its path.
+// helper script once per process and returns its path. Only a good result is
+// kept: after an error the next call tries again, so a full disk is no fault
+// until the restart (GH-7329).
 //
 // Decision (GH-6694): the script goes into a private directory made by
 // os.MkdirTemp (mode 0700), never to a fixed name in the shared temp
@@ -194,24 +215,29 @@ var (
 // plant the program that git runs with the token in its environment.
 // There is no fallback to a fixed name on error.
 func gitAskpassHelperPath() (string, error) {
-	gitAskpassOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "pilot-askpass-")
-		if err != nil {
-			gitAskpassErr = fmt.Errorf("creating git askpass helper directory: %w", err)
-			return
-		}
-		path := filepath.Join(dir, "git-askpass.sh")
-		if err := os.WriteFile(path, []byte(gitAskpassScript), 0o700); err != nil {
-			gitAskpassErr = fmt.Errorf("writing git askpass helper: %w", err)
-			return
-		}
-		gitAskpassPath = path
-	})
-	return gitAskpassPath, gitAskpassErr
+	gitAskpassMu.Lock()
+	defer gitAskpassMu.Unlock()
+	if gitAskpassRemoved {
+		return "", errGitAskpassHelperRemoved
+	}
+	if gitAskpassPath != "" {
+		return gitAskpassPath, nil
+	}
+	dir, err := os.MkdirTemp("", "pilot-askpass-")
+	if err != nil {
+		return "", fmt.Errorf("creating git askpass helper directory: %w", err)
+	}
+	path := filepath.Join(dir, "git-askpass.sh")
+	if err := os.WriteFile(path, []byte(gitAskpassScript), 0o700); err != nil {
+		_ = os.RemoveAll(dir) // each later call makes a new directory
+		return "", fmt.Errorf("writing git askpass helper: %w", err)
+	}
+	gitAskpassPath = path
+	return path, nil
 }
 
 // errGitAskpassHelperRemoved is the error of gitAskpassHelperPath after
-// removeGitAskpassHelperDir ran in a process that had made no helper.
+// removeGitAskpassHelperDir ran.
 var errGitAskpassHelperRemoved = errors.New("git askpass helper directory was removed")
 
 // removeGitAskpassHelperDir removes the private directory that
@@ -223,12 +249,12 @@ var errGitAskpassHelperRemoved = errors.New("git askpass helper directory was re
 // calls this after the tests, or each run leaves a pilot-askpass- directory
 // in the temporary directory. Only test code calls it. The path comes from
 // the package state, never from a search by name prefix, so the directory of
-// another process is never touched. The empty Do waits for a helper write in
-// progress and reads the path after it; when no helper was made, it marks the
-// once as done with an error, so no helper directory is made after the
-// removal. The process must not use the helper after this call.
+// another process is never touched. The lock waits for a helper write in
+// progress, and gitAskpassRemoved lets no later call make a helper directory.
 func removeGitAskpassHelperDir() error {
-	gitAskpassOnce.Do(func() { gitAskpassErr = errGitAskpassHelperRemoved })
+	gitAskpassMu.Lock()
+	defer gitAskpassMu.Unlock()
+	gitAskpassRemoved = true
 	if gitAskpassPath == "" {
 		return nil
 	}

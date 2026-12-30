@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/qf-studio/pilot/internal/executor"
 )
 
 // localMergeAttempt is the result of replaying a PR's merge locally in a
@@ -158,9 +160,27 @@ func runGitCmd(ctx context.Context, dir string, args ...string) error {
 	return err
 }
 
+// gitContactsRemote reports whether args are of a git command that contacts the
+// remote. The subcommand is not always the first argument: executor.PushArgs
+// puts -c options before it.
+func gitContactsRemote(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-c" || a == "-C":
+			i++
+		case !strings.HasPrefix(a, "-"):
+			return a == "fetch" || a == "push" || a == "pull" || a == "ls-remote"
+		}
+	}
+	return false
+}
+
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	if gitContactsRemote(args) {
+		executor.WithDaemonGitCredentials(ctx, cmd)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))

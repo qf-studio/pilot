@@ -103,11 +103,11 @@ func (g *GitOperations) headOnRemote(ctx context.Context, branch string) bool {
 	if _, err := g.gitOutput(ctx, "merge-base", "--is-ancestor", head, "refs/remotes/origin/"+branch); err == nil {
 		return true
 	}
-	out, err := g.gitOutput(ctx, "ls-remote", "origin", "refs/heads/"+branch)
+	out, err := WithDaemonGitCredentials(ctx, g.gitHardened(ctx, "ls-remote", "origin", "refs/heads/"+branch)).Output()
 	if err != nil {
 		return false
 	}
-	fields := strings.Fields(out)
+	fields := strings.Fields(string(out))
 	return len(fields) >= 1 && fields[0] == head
 }
 

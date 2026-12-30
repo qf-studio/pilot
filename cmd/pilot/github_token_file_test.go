@@ -22,6 +22,7 @@ import (
 	"github.com/qf-studio/pilot/internal/adapters/github"
 	"github.com/qf-studio/pilot/internal/alerts"
 	"github.com/qf-studio/pilot/internal/config"
+	"github.com/qf-studio/pilot/internal/executor"
 	"github.com/qf-studio/pilot/internal/executor/secretpatterns"
 	"github.com/qf-studio/pilot/internal/health/verify"
 	githubSDK "github.com/qf-studio/studio-sdk/sdk/integrations/github"
@@ -53,6 +54,10 @@ func resetGitHubTokenFileTest(t *testing.T) string {
 	t.Cleanup(func() {
 		ghTokenFileLog = origLog
 		secretpatterns.ResetSecretValuesForTest()
+		// installDaemonGitHubCredentials sets these for the process.
+		executor.SetDaemonCredentialsRequired(false)
+		executor.SetGitCredentialProvider(nil)
+		executor.SetGhCredentialProvider(nil)
 	})
 	return filepath.Join(t.TempDir(), "github-token.json")
 }

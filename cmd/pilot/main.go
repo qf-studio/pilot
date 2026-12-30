@@ -260,6 +260,56 @@ func installAgentReadTokenProvider(cfg *config.Config) {
 	executor.SetAgentReadTokenProvider(agentReadTokenProvider(cfg))
 }
 
+// installDaemonGitHubCredentials makes the token file of
+// adapters.github.token_file the one GitHub login of the git and gh commands
+// of the daemon (GH-7329): the file is read for each command, and a command
+// that gets no token stops with an error and never uses another login of the
+// host. Without a token file it turns that rule off and installs nothing, so
+// the providers of installGitHubAppCredentials stay. Each start path that runs
+// git or gh commands calls it before the first one.
+func installDaemonGitHubCredentials(cfg *config.Config) {
+	path := githubTokenFile(cfg)
+	if path == "" {
+		executor.SetDaemonCredentialsRequired(false)
+		return
+	}
+	readToken := func(context.Context) (string, error) { return readGitHubTokenFile(path) }
+	executor.SetGitCredentialProvider(readToken)
+	executor.SetGhCredentialProvider(readToken)
+	executor.SetDaemonCredentialsRequired(true)
+}
+
+// installGitHubAppCredentials makes the git and gh commands of the daemon use
+// the minted token of the GitHub App. Only runPollingMode calls it: on the
+// other start paths a GitLab project of a host with an App would lose its
+// login (GH-7329).
+//
+// GH-4743: when GitHub App auth is configured, wire pilot worktree git
+// push/fetch to authenticate with the same minted installation token as
+// the API clients, instead of the ambient GITHUB_TOKEN env / gh
+// CLI credential helper — the SPOF this ticket kills. No-op (nil
+// provider) when App auth isn't configured, so git commands keep using
+// the ambient environment exactly as before the cutover.
+// GH-4746: same cutover, closing the matching gap for `gh` CLI
+// subprocesses (PR creation, issue comments, label ops) — the daemon's
+// highest-volume writes, previously left riding the ambient
+// GITHUB_TOKEN/gh-CLI login even with App auth configured. Both
+// providers mint through the same mintGitHubAppToken/TokenSource cache,
+// so git and gh always agree on the current token. No-op (nil provider)
+// when App auth isn't configured, matching the git provider above.
+func installGitHubAppCredentials(cfg *config.Config) {
+	if cfg.Adapters.GitHub == nil || cfg.Adapters.GitHub.App == nil {
+		return
+	}
+	appCfg := cfg.Adapters.GitHub.App
+	executor.SetGitCredentialProvider(func(ctx context.Context) (string, error) {
+		return mintGitHubAppToken(ctx, appCfg)
+	})
+	executor.SetGhCredentialProvider(func(ctx context.Context) (string, error) {
+		return mintGitHubAppToken(ctx, appCfg)
+	})
+}
+
 // newProjectAgentTokenRepoLookup returns the lookup of the repository a
 // run_as_user run gets a read token for (TASK-651): the "OWNER/NAME" of the
 // project config entry whose path is the project path of the task, "" for a
@@ -1283,6 +1333,7 @@ Examples:
 				gwRunner.SetNavigatorEnabledLookup(newProjectNavigatorEnabledLookup(cfg))
 				gwRunner.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 				installAgentReadTokenProvider(cfg)
+				installDaemonGitHubCredentials(cfg)
 
 				// Set up team project access checker if configured (GH-635)
 				if gwTeamCleanup := wireProjectAccessChecker(gwRunner, cfg); gwTeamCleanup != nil {
@@ -1714,6 +1765,7 @@ Examples:
 				gwRunner.SetNavigatorEnabledLookup(newProjectNavigatorEnabledLookup(cfg))
 				gwRunner.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 				installAgentReadTokenProvider(cfg)
+				installDaemonGitHubCredentials(cfg)
 			}
 
 			// Enable Telegram polling in gateway mode only if --telegram flag was explicitly passed (GH-351)
@@ -1905,6 +1957,7 @@ Examples:
 			p.SetNavigatorEnabledLookup(newProjectNavigatorEnabledLookup(cfg))
 			p.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 			installAgentReadTokenProvider(cfg)
+			installDaemonGitHubCredentials(cfg)
 
 			// GH-4864: surface the running process's compiled-in version on
 			// /health, /api/v1/status, and the pilot_build_info metric — the
@@ -2843,28 +2896,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	rateBudgetTracker := ghbudget.NewTracker(rateBudgetFloorPct, logging.WithComponent("ghbudget"))
 	http.DefaultTransport = &ghbudget.RoundTripper{Next: http.DefaultTransport, Tracker: rateBudgetTracker}
 
-	// GH-4743: when GitHub App auth is configured, wire pilot worktree git
-	// push/fetch to authenticate with the same minted installation token as
-	// the API clients above, instead of the ambient GITHUB_TOKEN env / gh
-	// CLI credential helper — the SPOF this ticket kills. No-op (nil
-	// provider) when App auth isn't configured, so git commands keep using
-	// the ambient environment exactly as before the cutover.
-	// GH-4746: same cutover, closing the matching gap for `gh` CLI
-	// subprocesses (PR creation, issue comments, label ops) — the daemon's
-	// highest-volume writes, previously left riding the ambient
-	// GITHUB_TOKEN/gh-CLI login even with App auth configured. Both
-	// providers mint through the same mintGitHubAppToken/TokenSource cache,
-	// so git and gh always agree on the current token. No-op (nil provider)
-	// when App auth isn't configured, matching the git provider above.
-	if cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.App != nil {
-		appCfg := cfg.Adapters.GitHub.App
-		executor.SetGitCredentialProvider(func(ctx context.Context) (string, error) {
-			return mintGitHubAppToken(ctx, appCfg)
-		})
-		executor.SetGhCredentialProvider(func(ctx context.Context) (string, error) {
-			return mintGitHubAppToken(ctx, appCfg)
-		})
-	}
+	installGitHubAppCredentials(cfg)
+
 	// Check Telegram config if enabled
 	hasTelegram := cfg.Adapters.Telegram != nil && cfg.Adapters.Telegram.Enabled
 	if hasTelegram && cfg.Adapters.Telegram.BotToken == "" {
@@ -2917,6 +2950,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	runner.SetNavigatorEnabledLookup(newProjectNavigatorEnabledLookup(cfg))
 	runner.SetAgentTokenRepoLookup(newProjectAgentTokenRepoLookup(cfg)) // TASK-651
 	installAgentReadTokenProvider(cfg)
+	installDaemonGitHubCredentials(cfg)
 
 	// Set up team project access checker if configured (GH-635)
 	if teamCleanup := wireProjectAccessChecker(runner, cfg); teamCleanup != nil {

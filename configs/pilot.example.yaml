@@ -117,6 +117,9 @@ adapters:
     # With token_file set the file is the only source: `token` above is ignored,
     # and with a missing or expired file GitHub requests fail (and /ready is
     # 503) until the next good file — no other login is used.
+    # The git and gh commands of Pilot use the file too: without a good file they
+    # stop with an error and never use the login of the host. A clone with an SSH
+    # origin or an origin that is not GitHub keeps its own login.
     # It needs executor.type claude-code and executor.claude_code.run_as_user:
     # an agent with the user of the daemon can read the file, so the start fails
     # without a separate agent user. Not together with the app block above.

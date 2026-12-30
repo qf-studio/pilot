@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,19 +173,20 @@ func TestGitAskpassHelperPath_ScriptContainsNoSecret(t *testing.T) {
 	}
 }
 
-// resetGitAskpassHelper clears the once-state of the askpass helper for the
-// test, so the next gitAskpassHelperPath call writes a new helper, and puts
-// the state of the process back after the test.
+// resetGitAskpassHelper clears the state of the askpass helper for the test,
+// so the next gitAskpassHelperPath call writes a new helper, and puts the
+// state of the process back after the test.
 func resetGitAskpassHelper(t *testing.T) {
 	t.Helper()
-	savedPath, savedErr := gitAskpassPath, gitAskpassErr
-	gitAskpassOnce, gitAskpassPath, gitAskpassErr = sync.Once{}, "", nil
-	t.Cleanup(func() {
-		gitAskpassOnce, gitAskpassPath, gitAskpassErr = sync.Once{}, "", nil
-		if savedPath != "" || savedErr != nil {
-			gitAskpassOnce.Do(func() { gitAskpassPath, gitAskpassErr = savedPath, savedErr })
-		}
-	})
+	set := func(path string, removed bool) (string, bool) {
+		gitAskpassMu.Lock()
+		defer gitAskpassMu.Unlock()
+		prevPath, prevRemoved := gitAskpassPath, gitAskpassRemoved
+		gitAskpassPath, gitAskpassRemoved = path, removed
+		return prevPath, prevRemoved
+	}
+	savedPath, savedRemoved := set("", false)
+	t.Cleanup(func() { set(savedPath, savedRemoved) })
 }
 
 // GH-6694: an entry with the old fixed name in the shared temp directory —

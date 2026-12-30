@@ -24,8 +24,9 @@ var (
 // withGhCredentials to authenticate `gh` CLI subprocess calls with a GitHub
 // App installation token (GH-4746). Passing nil clears it, reverting to the
 // ambient environment (GITHUB_TOKEN env / gh CLI login) — the default, and
-// the only behavior before this ticket. Called once at daemon startup from
-// cmd/pilot when adapters.github.app is configured, mirroring
+// the only behavior before this ticket. Called at startup from cmd/pilot when
+// adapters.github.app or adapters.github.token_file is configured (for the
+// token file SetDaemonCredentialsRequired turns that way back off), mirroring
 // SetGitCredentialProvider (GH-4743), which wired the same minted token
 // into raw `git` HTTPS operations — this closes the matching gap for `gh`
 // CLI subprocesses (PR creation, issue comments, label ops), the daemon's
@@ -63,13 +64,23 @@ func getGhCredentialProvider() GhTokenProvider {
 //
 // The token only ever exists in the child `gh` process's environment, never
 // in argv or a log line.
+//
+// GH-7329: with SetDaemonCredentialsRequired on, a command that gets no token
+// has its Err set and never starts.
 func withGhCredentials(ctx context.Context, cmd *exec.Cmd) *exec.Cmd {
+	required := daemonCredentialsRequired.Load()
 	provider := getGhCredentialProvider()
 	if provider == nil {
+		if required {
+			return failDaemonCredential(cmd, errNoDaemonTokenProvider)
+		}
 		return cmd
 	}
 	token, err := provider(ctx)
 	if err != nil || token == "" {
+		if required {
+			return failDaemonCredential(cmd, err)
+		}
 		// GH-4753: the provider closure installed in cmd/pilot calls
 		// mintGitHubAppToken directly, bypassing resolveGitHubToken — the
 		// only site that used to log mint failures loudly — so without this
