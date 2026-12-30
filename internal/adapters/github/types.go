@@ -35,6 +35,17 @@ type Config struct {
 	// for the agent user: one file for each repository, owner__name.json in
 	// lower case, in the format of TokenFile (GH-7327). It needs TokenFile.
 	ReadTokenDir string `yaml:"read_token_dir"`
+	// BotLogin is the login that owns the token, as the REST API shows it; for
+	// a GitHub App it is the name of the app with the suffix [bot] (GH-7330).
+	// GitHub answers 403 to GET /user for the token of an app installation, so
+	// Pilot cannot ask for this login. It works with each kind of token; empty
+	// means that Pilot asks GitHub.
+	//
+	// It must not be the login of a person who does not own the token: Pilot
+	// takes the pull requests and the reviews of this login for its own, so a
+	// retry can replace the branch of this person, and the changes that this
+	// person requests in a review are ignored.
+	BotLogin string `yaml:"bot_login"`
 }
 
 // AppConfig holds GitHub App installation-token auth settings (GH-4743).

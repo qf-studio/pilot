@@ -213,7 +213,7 @@ func TestVerifySDKGithubToken_DeadTokenDisablesPoller(t *testing.T) {
 	client := githubSDK.NewClientWithBaseURL("dead-token", srv.URL)
 	engine, ch := newTestAlertsEngine(t)
 
-	if ok := verifySDKGithubToken(context.Background(), client, githubTokenSourceEnv, engine); ok {
+	if ok := verifySDKGithubToken(context.Background(), client, githubTokenSourceEnv, "", engine); ok {
 		t.Error("verifySDKGithubToken() = true, want false for a 401 (poller must be disabled)")
 	}
 
@@ -240,7 +240,7 @@ func TestVerifySDKGithubToken_ValidTokenEnablesPoller(t *testing.T) {
 	client := githubSDK.NewClientWithBaseURL("good-token", srv.URL)
 	engine, ch := newTestAlertsEngine(t)
 
-	if ok := verifySDKGithubToken(context.Background(), client, githubTokenSourceConfig, engine); !ok {
+	if ok := verifySDKGithubToken(context.Background(), client, githubTokenSourceConfig, "", engine); !ok {
 		t.Error("verifySDKGithubToken() = false, want true for a valid token")
 	}
 	engine.WaitForDispatch()
@@ -258,7 +258,7 @@ func TestVerifySDKGithubToken_NetworkErrorDoesNotDisablePoller(t *testing.T) {
 	srv.Close() // closed immediately: connections to this URL now fail
 
 	client := githubSDK.NewClientWithBaseURL("some-token", unreachableURL)
-	if ok := verifySDKGithubToken(context.Background(), client, githubTokenSourceEnv, nil); !ok {
+	if ok := verifySDKGithubToken(context.Background(), client, githubTokenSourceEnv, "", nil); !ok {
 		t.Error("verifySDKGithubToken() = false, want true for a network error (not evidence the token is dead)")
 	}
 }

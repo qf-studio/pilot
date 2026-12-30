@@ -323,7 +323,7 @@ projects:
 		logs := captureLogs(t)
 		engine, ch := newTestAlertsEngine(t)
 
-		if !verifySDKGithubToken(context.Background(), client, githubTokenSourceFile, engine) {
+		if !verifySDKGithubToken(context.Background(), client, githubTokenSourceFile, "", engine) {
 			t.Error("the token file must keep the poller on after a 401")
 		}
 		if seen := srv.take(); len(seen) != 2 {
@@ -340,7 +340,7 @@ projects:
 		if !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "no restart is needed") || strings.Contains(got, "restart pilot") {
 			t.Errorf("want one error line that says the next file ends the fault:\n%s", got)
 		}
-		if verifySDKGithubToken(context.Background(), client, githubTokenSourceConfig, nil) {
+		if verifySDKGithubToken(context.Background(), client, githubTokenSourceConfig, "", nil) {
 			t.Error("another source must switch the poller off after a 401")
 		}
 	})
@@ -351,7 +351,7 @@ projects:
 		srv := newTokenServer(t, func(string) bool { return true })
 		routeGitHubAPITo(t, srv)
 		logs := captureLogs(t)
-		validateGitHubToken(context.Background(), newGitHubClient(githubFileConfig(path)), githubTokenSourceFile, nil)
+		validateGitHubToken(context.Background(), newGitHubClient(githubFileConfig(path)), githubTokenSourceFile, "", nil)
 		if got := logs(); !strings.Contains(got, "no restart is needed") || strings.Contains(got, "restart pilot") {
 			t.Errorf("want the fix text of the token file:\n%s", got)
 		}

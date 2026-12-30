@@ -139,15 +139,19 @@ func (c terminalCompletionChecker) tryRearmStalled(taskID, projectPath, backoffK
 
 	// GH-6177: only a daemon-restart stall consults the token's own login, and
 	// only when no ordinary after-the-stall event exists, so every other stall
-	// costs no extra API call.
+	// costs no extra API call. GH-7330: the login of the config comes first; the
+	// token of an app installation cannot ask GitHub for it.
 	var daemonLogin string
 	rearmLabels := append([]string{c.triggerLabel}, retryReadyRearmLabels...)
 	if isDaemonRestartStall(exec.Error) && latestRearmEvent(events, *exec.CompletedAt, rearmLabels...) == nil && isRetryReadyLabeled(issue) {
-		user, userErr := c.ghClient.GetAuthenticatedUser(ctx)
-		if userErr != nil {
-			return false, false, fmt.Errorf("resolving daemon login: %w", userErr)
+		daemonLogin = c.botLogin
+		if daemonLogin == "" {
+			user, userErr := c.ghClient.GetAuthenticatedUser(ctx)
+			if userErr != nil {
+				return false, false, fmt.Errorf("resolving daemon login: %w", userErr)
+			}
+			daemonLogin = user.Login
 		}
-		daemonLogin = user.Login
 	}
 
 	var kind string
