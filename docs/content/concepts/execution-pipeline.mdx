@@ -342,7 +342,9 @@ attempts an auto-rebase before falling back to a full re-execution.
   latest `main`.
 
 **Knobs**: `orchestrator.autopilot.max_rebase_attempts` — per-PR cap on
-successful auto-rebases before escalating to a human (default 3).
+successful auto-rebases before escalating to a human (default 3). The
+count restarts at 0 while the PR waits for a required review with no
+conflict, so a PR that waits long can have more rebases than the cap.
 
 ## 14. Auto-merge [#14-auto-merge]
 
@@ -451,6 +453,6 @@ runs in foreign trees.
 | `quality.gates.*` | config | 8 | Per-gate enable, command, retries |
 | `orchestrator.autopilot.environment` | config | 12, 14 | `dev` / `stage` / `prod` |
 | `orchestrator.autopilot.ci_poll_interval` | config | 12 | CI poll cadence |
-| `orchestrator.autopilot.max_rebase_attempts` | config | 13 | Per-PR cap on successful auto-rebases before escalating to a human (default 3) |
+| `orchestrator.autopilot.max_rebase_attempts` | config | 13 | Per-PR cap on successful auto-rebases before escalating to a human (default 3); the count restarts while the PR waits for a required review with no conflict |
 | `orchestrator.autopilot.auto_merge` | config | 14 | Allow auto-merge in this environment |
 | `orchestrator.autopilot.release.enabled` | config | 15 | Tag the merge commit automatically |
