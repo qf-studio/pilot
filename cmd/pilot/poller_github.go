@@ -224,7 +224,9 @@ const sdkPollerVerifyTimeout = 8 * time.Second
 // limits, etc. are not evidence the token itself is dead, so the poller
 // still starts. With the token file as source (GH-7325) it returns true also
 // after a 401: the next file ends the fault, so the poller must keep running.
-func verifySDKGithubToken(ctx context.Context, client *githubSDK.Client, tokenSource githubTokenSource, alertsEngine *alerts.Engine) bool {
+// With botLogin (adapters.github.bot_login, GH-7330) set, a 403 means that the
+// token is valid and belongs to an app: GitHub refuses GET /user to it.
+func verifySDKGithubToken(ctx context.Context, client *githubSDK.Client, tokenSource githubTokenSource, botLogin string, alertsEngine *alerts.Engine) bool {
 	log := logging.WithComponent("github-sdk-poller")
 
 	vctx, cancel := context.WithTimeout(ctx, sdkPollerVerifyTimeout)
@@ -250,6 +252,13 @@ func verifySDKGithubToken(ctx context.Context, client *githubSDK.Client, tokenSo
 				})
 			}
 			return fromFile
+		}
+		if isAppTokenRefusal(botLogin, err) {
+			log.Info("GitHub SDK poller token is valid, it belongs to an app",
+				slog.String("token_source", string(tokenSource)),
+				slog.String("bot_login", botLogin),
+			)
+			return true
 		}
 		log.Warn("could not verify GitHub SDK poller token validity at startup — proceeding anyway",
 			slog.String("token_source", string(tokenSource)),
@@ -674,7 +683,7 @@ func githubPollerRegistration() PollerRegistration {
 
 			// GH-3917: fail loud on a dead/invalid token once, up front, instead of
 			// letting every repo's poll silently 401.
-			if !verifySDKGithubToken(ctx, client, tokenSource, deps.AlertsEngine) {
+			if !verifySDKGithubToken(ctx, client, tokenSource, githubBotLogin(deps.Cfg), deps.AlertsEngine) {
 				return
 			}
 
@@ -967,6 +976,7 @@ func startGithubSDKPollerForRepo(ctx context.Context, deps *PollerDeps, log *slo
 			repoOwner:    repoOwner,
 			repoName:     repoName,
 			triggerLabel: pilotLabel,
+			botLogin:     githubBotLogin(deps.Cfg),
 			capGate:      deps.Runner.DailyCapGate(), // GH-5808: nil-safe, nil = no cap
 		})
 		pollerDeps.ExecutionChecker = execChecker

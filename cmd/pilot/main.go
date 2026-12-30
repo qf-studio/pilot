@@ -387,6 +387,23 @@ func githubTokenConfigured(cfg *config.Config) bool {
 	return token != ""
 }
 
+// githubBotLogin returns adapters.github.bot_login (GH-7330), trimmed; "" means
+// that Pilot asks GitHub for the login of its token.
+func githubBotLogin(cfg *config.Config) string {
+	if cfg == nil || cfg.Adapters == nil || cfg.Adapters.GitHub == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Adapters.GitHub.BotLogin)
+}
+
+// isAppTokenRefusal reports whether err, from GET /user, is the 403 that GitHub
+// gives to the token of an app installation. Without botLogin nothing says that
+// the token belongs to an app, so it is false. It takes the errors of the
+// in-tree client and of the SDK client.
+func isAppTokenRefusal(botLogin string, err error) bool {
+	return botLogin != "" && github.IsForbidden(err)
+}
+
 // resolveGitHubToken resolves the GitHub token with precedence:
 // adapters.github.token_file (GH-7325, never a fallback) →
 // adapters.github.app (GitHub App installation token, GH-4743) →
@@ -594,9 +611,24 @@ func githubTokenFix(source githubTokenSource) string {
 // the failure loud at startup instead. Never returns an error: validation
 // failure is logged (and alerted, if alertsEngine is configured) but must not
 // block daemon startup, since other adapters may still work fine.
-func validateGitHubToken(ctx context.Context, client *github.Client, source githubTokenSource, alertsEngine *alerts.Engine) {
+//
+// GH-7330: botLogin is adapters.github.bot_login. With it set, a 403 is what
+// the token of an app installation gets here, so Verify checks the token in
+// its own way for an app. When GitHub does name a login and it is another one,
+// that is one Error line and nothing else.
+func validateGitHubToken(ctx context.Context, client *github.Client, source githubTokenSource, botLogin string, alertsEngine *alerts.Engine) {
 	log := logging.WithComponent("github")
-	if _, err := client.GetAuthenticatedUser(ctx); err != nil {
+	user, err := client.GetAuthenticatedUser(ctx)
+	if isAppTokenRefusal(botLogin, err) {
+		if err = client.Verify(ctx, string(source)); err == nil {
+			log.Info("GitHub token validated, it belongs to an app",
+				slog.String("token_source", string(source)),
+				slog.String("bot_login", botLogin),
+			)
+			return
+		}
+	}
+	if err != nil {
 		var authErr *github.AuthError
 		if errors.As(err, &authErr) {
 			log.Error("GitHub token rejected by API (401) — polling and PR operations will silently fail until this is fixed",
@@ -618,6 +650,12 @@ func validateGitHubToken(ctx context.Context, client *github.Client, source gith
 			slog.String("error", err.Error()),
 		)
 		return
+	}
+	if botLogin != "" && !strings.EqualFold(user.Login, botLogin) {
+		log.Error("adapters.github.bot_login is not the login of the GitHub token — Pilot takes the pull requests and the reviews of bot_login for its own",
+			slog.String("bot_login", botLogin),
+			slog.String("token_login", user.Login),
+		)
 	}
 	log.Info("GitHub token validated", slog.String("token_source", string(source)))
 }
@@ -1193,7 +1231,7 @@ Examples:
 				// inside the needsPollingInfra branch), so alerting isn't wired
 				// here — the loud startup log is what this closes.
 				_, gwTokenSource := resolveGitHubToken(cfg)
-				validateGitHubToken(context.Background(), gwGithubClient, gwTokenSource, nil)
+				validateGitHubToken(context.Background(), gwGithubClient, gwTokenSource, githubBotLogin(cfg), nil)
 			}
 
 			// GH-392: Create shared infrastructure for polling adapters in gateway mode
@@ -1516,6 +1554,7 @@ Examples:
 								parts[1],
 								gwBoardOpts...,
 							)
+							gwAutopilotController.SetBotLogin(githubBotLogin(cfg)) // GH-7330
 							// GH-2685: wire the controller as the approval state writer so
 							// async approval decisions update the in-memory PRState.
 							approvalMgr.WithStateWriter(gwAutopilotController)
@@ -3171,6 +3210,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 						parts[1],
 						ctrlOpts...,
 					)
+					controller.SetBotLogin(githubBotLogin(cfg)) // GH-7330
 					controller.SetReleaseSummaryGenerator(releaseSummaryGen)
 					autopilotControllers[cfg.Adapters.GitHub.Repo] = controller
 					autopilotController = controller // Default for backwards compat
@@ -3243,6 +3283,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 					proj.GitHub.Repo,
 					ctrlOpts...,
 				)
+				controller.SetBotLogin(githubBotLogin(cfg)) // GH-7330
 				controller.SetReleaseSummaryGenerator(releaseSummaryGen)
 				autopilotControllers[repoFullName] = controller
 				logging.WithComponent("autopilot").Info("created controller for project",
@@ -4182,7 +4223,7 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			// merge-wait callback) and the stale-label cleaner (periodic loop), so a
 			// static token here would freeze and 401 after App-token rotation (GH-4755).
 			client := newGitHubClient(cfg)
-			validateGitHubToken(context.Background(), client, tokenSource, alertsEngine)
+			validateGitHubToken(context.Background(), client, tokenSource, githubBotLogin(cfg), alertsEngine)
 			interval := cfg.Adapters.GitHub.Polling.Interval
 			if interval == 0 {
 				interval = 30 * time.Second
@@ -5204,6 +5245,10 @@ type terminalCompletionChecker struct {
 	repoOwner    string
 	repoName     string
 	triggerLabel string
+
+	// botLogin is adapters.github.bot_login (GH-7330), read by tryRearmStalled.
+	// "" means that the probe asks GitHub for the login of the token.
+	botLogin string
 
 	// capGate, when set, makes the checker report a task as held while the
 	// daily ticket cap (GH-5808) would refuse it, so the poller skips it before

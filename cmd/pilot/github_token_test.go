@@ -254,7 +254,7 @@ func TestValidateGitHubToken_DeadTokenFiresAlert(t *testing.T) {
 	client := github.NewClientWithBaseURL("dead-token", srv.URL)
 	engine, ch := newTestAlertsEngine(t)
 
-	validateGitHubToken(context.Background(), client, githubTokenSourceEnv, engine)
+	validateGitHubToken(context.Background(), client, githubTokenSourceEnv, "", engine)
 
 	deadline := time.After(2 * time.Second)
 	for ch.count() == 0 {
@@ -278,7 +278,7 @@ func TestValidateGitHubToken_ValidTokenNoAlert(t *testing.T) {
 	client := github.NewClientWithBaseURL("good-token", srv.URL)
 	engine, ch := newTestAlertsEngine(t)
 
-	validateGitHubToken(context.Background(), client, githubTokenSourceConfig, engine)
+	validateGitHubToken(context.Background(), client, githubTokenSourceConfig, "", engine)
 	engine.WaitForDispatch()
 
 	if got := ch.count(); got != 0 {
@@ -297,5 +297,5 @@ func TestValidateGitHubToken_NilAlertsEngineDoesNotPanic(t *testing.T) {
 	defer srv.Close()
 
 	client := github.NewClientWithBaseURL("dead-token", srv.URL)
-	validateGitHubToken(context.Background(), client, githubTokenSourceNone, nil)
+	validateGitHubToken(context.Background(), client, githubTokenSourceNone, "", nil)
 }

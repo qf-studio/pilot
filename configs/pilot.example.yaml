@@ -125,6 +125,15 @@ adapters:
     # owner__name.json in lower case, in the format above. The tokens must have
     # only read permissions; Pilot does not check them. Needs token_file.
     # read_token_dir: "/run/pilot/read-tokens"    # Absolute path
+    # The login that owns the token, as the REST API shows it (GH-7330); for a
+    # GitHub App the name of the app with the suffix [bot]. The token of an app
+    # cannot ask GitHub for its login. Works with each kind of token; without the
+    # key Pilot asks GitHub.
+    # WARNING: do not put the login of a person here who does not own the token.
+    # Pilot takes the pull requests and the reviews of this login for its own: a
+    # retry can then replace the branch of this person, and the changes that
+    # this person requests in a review are ignored.
+    # bot_login: "my-pilot-app[bot]"
     repo: "owner/repo"                 # Repository to poll
     pilot_label: "pilot"               # Issues with this label are picked up
     # use_sdk_poller: false            # Opt into the studio-sdk GitHub issue poller. Full

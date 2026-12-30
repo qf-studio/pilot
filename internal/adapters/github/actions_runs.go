@@ -91,6 +91,12 @@ func (c *Client) ListWorkflowRunJobs(ctx context.Context, owner, repo string, ru
 // check-runs, returns a non-rate-limit 403 as a plain "API error (status 403)"
 // error and a rate-limited one as its own RateLimitError.
 func IsCheckRunsForbidden(err error) bool {
+	return IsForbidden(err)
+}
+
+// IsForbidden reports whether err is a 403 of GitHub that is not a rate limit,
+// from this package's client or from the studio-sdk client.
+func IsForbidden(err error) bool {
 	if err == nil {
 		return false
 	}
@@ -113,7 +119,7 @@ func IsUnreadable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if IsCheckRunsForbidden(err) {
+	if IsForbidden(err) {
 		return true
 	}
 	var rl *RateLimitError

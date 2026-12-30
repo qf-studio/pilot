@@ -907,7 +907,8 @@ type Controller struct {
 	epicResolvedParents map[int]bool
 
 	// cachedBotLogin holds the authenticated GitHub login for the Pilot token.
-	// Populated lazily by getBotLogin; protected by mu. GH-3417.
+	// Set by SetBotLogin from the config, or populated lazily by getBotLogin;
+	// protected by mu. GH-3417.
 	cachedBotLogin string
 
 	// rateLimitedUntil holds off processAllPRs/reconcileOrphanPRs/ScanRecentlyMergedPRs
@@ -1746,6 +1747,20 @@ func (c *Controller) SetEvalStore(store EvalStore) {
 // approval_request_id and approval_decision are written to the executions table.
 func (c *Controller) SetMemoryStore(s *memory.Store) {
 	c.memoryStore = s
+}
+
+// SetBotLogin sets the login that owns the Pilot token, from
+// adapters.github.bot_login (GH-7330), so getBotLogin does not ask GitHub: the
+// token of an app installation gets a 403 there. An empty login does nothing.
+// Call it before the controller's loop starts.
+func (c *Controller) SetBotLogin(login string) {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return
+	}
+	c.mu.Lock()
+	c.cachedBotLogin = login
+	c.mu.Unlock()
 }
 
 // SetReleaseSummaryGenerator sets the LLM release summary generator.
@@ -12340,7 +12355,8 @@ func (c *Controller) notifyExternalMerge(ctx context.Context, prState *PRState) 
 }
 
 // getBotLogin returns the authenticated GitHub login of the Pilot token.
-// The value is resolved lazily on first call and then cached. Returns "" when the
+// The value comes from SetBotLogin; without it, it is resolved lazily on first
+// call and then cached. Returns "" when the
 // login cannot be determined; callers must skip the human-recovery-PR guard in that case.
 func (c *Controller) getBotLogin(ctx context.Context) string {
 	c.mu.RLock()
@@ -12632,7 +12648,7 @@ func (c *Controller) notifyExternalClose(ctx context.Context, prState *PRState) 
 			prs, searchErr := c.ghClient.SearchOpenPRsForIssue(ctx, c.owner, c.repo, prState.IssueNumber)
 			if searchErr == nil {
 				for _, pr := range prs {
-					if pr.User != nil && pr.User.Login != botLogin {
+					if pr.User != nil && !strings.EqualFold(pr.User.Login, botLogin) {
 						c.log.Info("skipping pilot-retry-ready: human recovery PR already open",
 							"issue", prState.IssueNumber,
 							"recovery_pr", pr.HTMLURL,
