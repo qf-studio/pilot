@@ -109,6 +109,19 @@ adapters:
     #   app_id: 123456                  # GitHub App ID (App settings page)
     #   installation_id: 78901234       # Installation ID for this org/repo
     #   private_key_path: "/etc/pilot/github-app.pem"  # App's PEM private key
+    # Token file (GH-7325) — for a host where an external process writes a
+    # short-lived GitHub token to a file and replaces the file with a rename.
+    # Pilot reads the file for each request, so a new token needs no restart.
+    # The file is JSON, at most 16 KiB, and expires_at is RFC 3339:
+    #   {"token": "<github token>", "expires_at": "2027-01-01T12:00:00Z"}
+    # With token_file set the file is the only source: `token` above is ignored,
+    # and with a missing or expired file GitHub requests fail (and /ready is
+    # 503) until the next good file — no other login is used.
+    # It needs executor.type claude-code and executor.claude_code.run_as_user:
+    # an agent with the user of the daemon can read the file, so the start fails
+    # without a separate agent user. Not together with the app block above.
+    # token_file: "/run/pilot/github-token.json"  # Absolute path
+    # read_token_dir: "/run/pilot/read-tokens"    # Absolute path of the directory with the read tokens for the agent; needs token_file. Only checked today, not read.
     repo: "owner/repo"                 # Repository to poll
     pilot_label: "pilot"               # Issues with this label are picked up
     # use_sdk_poller: false            # Opt into the studio-sdk GitHub issue poller. Full

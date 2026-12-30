@@ -93,7 +93,7 @@ func newReviewMergeEnv(repo string) (*reviewMergeEnv, error) {
 	if proj == nil {
 		return nil, fmt.Errorf("no configured project has github repo %s (add it under projects: in %s)", repo, configPath)
 	}
-	if token, _ := resolveGitHubToken(cfg); token == "" {
+	if !githubTokenConfigured(cfg) {
 		return nil, errors.New("no GitHub token resolves: set adapters.github.token, GITHUB_TOKEN or GitHub App credentials")
 	}
 	reviewer, err := newPostMergeReviewer(cfg)

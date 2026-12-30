@@ -24,6 +24,17 @@ type Config struct {
 	// grant (GITHUB_TOKEN), killing the single-point-of-failure and moving
 	// off the shared per-user 5000/hr rate pool onto a per-installation one.
 	App *AppConfig `yaml:"app"`
+	// TokenFile is the absolute path of a file that an external process
+	// replaces with a fresh GitHub token (GH-7325); see FileTokenSource for
+	// its format. When set it is the only token source: no fallback to App,
+	// Token, GITHUB_TOKEN or the gh CLI. It needs
+	// executor.claude_code.run_as_user, since an agent with the user of the
+	// daemon can read the file.
+	TokenFile string `yaml:"token_file"`
+	// ReadTokenDir is the absolute path of the directory with the read tokens
+	// for the agent (GH-7325). Only the config check reads it today; it needs
+	// TokenFile.
+	ReadTokenDir string `yaml:"read_token_dir"`
 }
 
 // AppConfig holds GitHub App installation-token auth settings (GH-4743).

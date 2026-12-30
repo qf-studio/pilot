@@ -1,6 +1,8 @@
 package secretpatterns
 
 import (
+	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -177,4 +179,97 @@ func TestFindMatches(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRegisterRotatingSecretValue(t *testing.T) {
+	const name = "token file"
+	value := func(i int) string { return fmt.Sprintf("rot/value=%d-0042", i) }
+	masked := func(s string) bool { return Redact("v="+s+";") == "v="+Redacted+";" }
+	reset := func(t *testing.T) {
+		ResetSecretValuesForTest()
+		t.Cleanup(ResetSecretValuesForTest)
+	}
+
+	t.Run("the fifth value drops the first with its encoded forms", func(t *testing.T) {
+		reset(t)
+		for i := 1; i <= 4; i++ {
+			RegisterRotatingSecretValue(name, value(i))
+		}
+		for i := 1; i <= 4; i++ {
+			if !masked(value(i)) || !masked(url.QueryEscape(value(i))) {
+				t.Errorf("value %d of 4 is not masked", i)
+			}
+		}
+		RegisterRotatingSecretValue(name, value(5))
+		if masked(value(1)) || masked(url.QueryEscape(value(1))) {
+			t.Error("the first value is still held after the fifth")
+		}
+		for i := 2; i <= 5; i++ {
+			if !masked(value(i)) || !masked(url.QueryEscape(value(i))) {
+				t.Errorf("value %d is not masked after the fifth", i)
+			}
+		}
+		if got := SecretValueCount(); got != 4 {
+			t.Errorf("SecretValueCount() = %d, want 4", got)
+		}
+	})
+
+	t.Run("the same value again drops nothing and becomes the newest", func(t *testing.T) {
+		reset(t)
+		for i := 1; i <= 4; i++ {
+			RegisterRotatingSecretValue(name, value(i))
+			RegisterRotatingSecretValue(name, value(i))
+		}
+		RegisterRotatingSecretValue(name, value(1))
+		RegisterRotatingSecretValue(name, value(5))
+		if !masked(value(1)) || masked(value(2)) {
+			t.Error("want value 1 held and value 2, the oldest, dropped")
+		}
+	})
+
+	for _, fixedFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a fixed value stays masked, registered first: %v", fixedFirst), func(t *testing.T) {
+			reset(t)
+			if fixedFirst {
+				RegisterSecretValues(value(1))
+			}
+			RegisterRotatingSecretValue(name, value(1))
+			if !fixedFirst {
+				RegisterSecretValues(value(1))
+			}
+			for i := 2; i <= 6; i++ {
+				RegisterRotatingSecretValue(name, value(i))
+			}
+			if !masked(value(1)) || !masked(url.QueryEscape(value(1))) {
+				t.Error("the fixed value is no longer masked")
+			}
+			if masked(value(2)) {
+				t.Error("value 2 is not fixed and must be dropped")
+			}
+		})
+	}
+
+	t.Run("a value of another name stays masked", func(t *testing.T) {
+		reset(t)
+		RegisterRotatingSecretValue("other file", value(1))
+		for i := 1; i <= 6; i++ {
+			RegisterRotatingSecretValue(name, value(i))
+		}
+		if !masked(value(1)) {
+			t.Error("the value of the other name is no longer masked")
+		}
+	})
+
+	t.Run("a refused value drops nothing", func(t *testing.T) {
+		reset(t)
+		for i := 1; i <= 4; i++ {
+			RegisterRotatingSecretValue(name, value(i))
+		}
+		for _, v := range []string{"", "short12", "${SOME_LONG_VARIABLE}", "redacted"} {
+			RegisterRotatingSecretValue(name, v)
+		}
+		if !masked(value(1)) || SecretValueCount() != 4 {
+			t.Errorf("a refused value dropped a held one, count = %d", SecretValueCount())
+		}
+	})
 }

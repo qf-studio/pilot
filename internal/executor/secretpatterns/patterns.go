@@ -78,10 +78,18 @@ var (
 	// secretValues holds the registered exact values and their encoded
 	// variants, longest first.
 	secretValues [][]byte
-	// secretDistinct holds the plain values behind secretValues, so the count
-	// reports secrets, not variants.
-	secretDistinct = map[string]bool{}
+	// secretFixed holds the plain values of RegisterSecretValues, which stay
+	// for the life of the process.
+	secretFixed = map[string]bool{}
+	// secretRotating holds the plain values of RegisterRotatingSecretValue
+	// per name, oldest first, at most rotatingSecretKeep each.
+	secretRotating = map[string][]string{}
 )
+
+// rotatingSecretKeep is how many values RegisterRotatingSecretValue holds per
+// name. A token file is replaced about every 30 minutes and its token is valid
+// for one hour, so the last four values cover each token that can still be live.
+const rotatingSecretKeep = 4
 
 // RegisterSecretValues adds exact secret values to a process-wide set that
 // Redact and RedactBytes mask before applying the shape patterns. It exists
@@ -96,35 +104,96 @@ var (
 func RegisterSecretValues(values ...string) {
 	secretValuesMu.Lock()
 	defer secretValuesMu.Unlock()
-	known := make(map[string]bool, len(secretValues))
-	for _, v := range secretValues {
-		known[string(v)] = true
+	for _, v := range values {
+		if isMaskableSecretValue(v) {
+			secretFixed[v] = true
+		}
 	}
+	rebuildSecretValuesLocked()
+}
+
+// RegisterRotatingSecretValue is RegisterSecretValues for a secret that is
+// replaced many times in the life of the process, such as the token of a token
+// file (GH-7325). It holds the last four values of name with their encoded
+// forms and drops the older ones; a value that RegisterSecretValues or another
+// name also holds stays masked. A value that is already held becomes the
+// newest one. Cheap to call at each use of the secret. Safe for concurrent use.
+func RegisterRotatingSecretValue(name, value string) {
+	if !isMaskableSecretValue(value) {
+		return
+	}
+	secretValuesMu.RLock()
+	held := secretRotating[name]
+	newest := len(held) > 0 && held[len(held)-1] == value
+	secretValuesMu.RUnlock()
+	if newest {
+		return
+	}
+
+	secretValuesMu.Lock()
+	defer secretValuesMu.Unlock()
+	kept := make([]string, 0, rotatingSecretKeep+1)
+	for _, v := range secretRotating[name] {
+		if v != value {
+			kept = append(kept, v)
+		}
+	}
+	kept = append(kept, value)
+	if len(kept) > rotatingSecretKeep {
+		kept = kept[len(kept)-rotatingSecretKeep:]
+	}
+	secretRotating[name] = kept
+	rebuildSecretValuesLocked()
+}
+
+// isMaskableSecretValue reports whether v may be masked wherever it occurs;
+// see RegisterSecretValues for the values it refuses.
+func isMaskableSecretValue(v string) bool {
+	return len(v) >= minSecretValueLen && !strings.HasPrefix(v, "${") && !strings.Contains(Redacted, v)
+}
+
+// distinctSecretsLocked returns the union of the fixed and the rotating plain
+// values. The caller holds secretValuesMu.
+func distinctSecretsLocked() map[string]bool {
+	distinct := make(map[string]bool, len(secretFixed))
+	for v := range secretFixed {
+		distinct[v] = true
+	}
+	for _, held := range secretRotating {
+		for _, v := range held {
+			distinct[v] = true
+		}
+	}
+	return distinct
+}
+
+// rebuildSecretValuesLocked derives secretValues from the plain values, so a
+// dropped value takes only the encoded forms that no other value shares. The
+// caller holds secretValuesMu for writing.
+func rebuildSecretValuesLocked() {
+	known := map[string]bool{}
+	var out [][]byte
 	add := func(v string) {
 		if v != "" && !known[v] {
 			known[v] = true
-			secretValues = append(secretValues, []byte(v))
+			out = append(out, []byte(v))
 		}
 	}
-	for _, v := range values {
-		if len(v) < minSecretValueLen || strings.HasPrefix(v, "${") || strings.Contains(Redacted, v) {
-			continue
-		}
-		secretDistinct[v] = true
+	for v := range distinctSecretsLocked() {
 		add(v)
 		if enc, err := json.Marshal(v); err == nil {
 			add(string(enc[1 : len(enc)-1]))
 		}
-		if q := url.QueryEscape(v); q != v {
-			add(q)
-		}
-		if p := url.PathEscape(v); p != v {
-			add(p)
-		}
+		add(url.QueryEscape(v))
+		add(url.PathEscape(v))
 	}
-	sort.SliceStable(secretValues, func(i, j int) bool {
-		return len(secretValues[i]) > len(secretValues[j])
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i]) != len(out[j]) {
+			return len(out[i]) > len(out[j])
+		}
+		return bytes.Compare(out[i], out[j]) < 0
 	})
+	secretValues = out
 }
 
 // SecretValueCount reports how many distinct secrets are registered; the
@@ -132,14 +201,15 @@ func RegisterSecretValues(values ...string) {
 func SecretValueCount() int {
 	secretValuesMu.RLock()
 	defer secretValuesMu.RUnlock()
-	return len(secretDistinct)
+	return len(distinctSecretsLocked())
 }
 
 // ResetSecretValuesForTest clears the registered values. Tests only.
 func ResetSecretValuesForTest() {
 	secretValuesMu.Lock()
 	secretValues = nil
-	secretDistinct = map[string]bool{}
+	secretFixed = map[string]bool{}
+	secretRotating = map[string][]string{}
 	secretValuesMu.Unlock()
 }
 

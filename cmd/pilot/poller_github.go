@@ -222,7 +222,8 @@ const sdkPollerVerifyTimeout = 8 * time.Second
 // validateGitHubToken's in-tree pattern (main.go) — a confirmed 401
 // (AuthError) disables the poller (returns false); network errors, rate
 // limits, etc. are not evidence the token itself is dead, so the poller
-// still starts.
+// still starts. With the token file as source (GH-7325) it returns true also
+// after a 401: the next file ends the fault, so the poller must keep running.
 func verifySDKGithubToken(ctx context.Context, client *githubSDK.Client, tokenSource githubTokenSource, alertsEngine *alerts.Engine) bool {
 	log := logging.WithComponent("github-sdk-poller")
 
@@ -232,9 +233,14 @@ func verifySDKGithubToken(ctx context.Context, client *githubSDK.Client, tokenSo
 	if _, err := client.GetAuthenticatedUser(vctx); err != nil {
 		var authErr *githubSDK.AuthError
 		if errors.As(err, &authErr) {
-			log.Error("GitHub SDK poller disabled: token rejected by API (401)",
+			fromFile := tokenSource == githubTokenSourceFile
+			msg := "GitHub SDK poller disabled: token rejected by API (401)"
+			if fromFile {
+				msg = "GitHub SDK poller: token rejected by API (401), polls fail until the next token file"
+			}
+			log.Error(msg,
 				slog.String("token_source", string(tokenSource)),
-				slog.String("fix", "rotate the token at its source and restart pilot"),
+				slog.String("fix", githubTokenFix(tokenSource)),
 			)
 			if alertsEngine != nil {
 				alertsEngine.ProcessEvent(alerts.Event{
@@ -243,7 +249,7 @@ func verifySDKGithubToken(ctx context.Context, client *githubSDK.Client, tokenSo
 					Timestamp: time.Now(),
 				})
 			}
-			return false
+			return fromFile
 		}
 		log.Warn("could not verify GitHub SDK poller token validity at startup — proceeding anyway",
 			slog.String("token_source", string(tokenSource)),
