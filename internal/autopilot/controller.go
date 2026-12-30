@@ -6957,6 +6957,37 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 		}
 	}
 
+	// GH-7328: a PR whose merge GitHub refused for a missing review waits for
+	// the person. Not asked before the first merge: a token that may pass the
+	// protection merges with no review. No merge is tried during the wait, so
+	// a conflict is looked for here.
+	reviewWaitTry := false
+	if prState.ReviewWait {
+		if ghPRForHold != nil && c.isMergeConflict(ghPRForHold) {
+			prState.ReviewWait = false
+			return c.handleMergeConflict(ctx, prState)
+		}
+		missing, err := c.reviewMissing(ctx, prState.PRNumber)
+		if err != nil {
+			// Also when a try is due: the try waits for a tick whose query works.
+			c.log.Warn("handleMerging: could not read the review decision, holding merge for this tick",
+				"pr", prState.PRNumber, "error", err)
+			c.holdForReview(ctx, prState, ghPRForHold)
+			return nil
+		}
+		if missing {
+			if c.ciNow().Sub(prState.ReviewWaitTriedAt) < reviewWaitRetryInterval {
+				c.holdForReview(ctx, prState, ghPRForHold)
+				return nil
+			}
+			prState.ReviewWaitTriedAt = c.ciNow()
+			reviewWaitTry = true
+		} else {
+			c.log.Info("handleMerging: no review is missing any more — merging", "pr", prState.PRNumber)
+			prState.ReviewWait = false
+		}
+	}
+
 	prState.MergeAttempts++
 
 	c.log.Info("handleMerging: attempting merge",
@@ -6975,6 +7006,18 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 		return nil
 	}
 	if err != nil {
+		ghPR, ghErr := c.ghClient.GetPullRequest(ctx, c.owner, c.repo, prState.PRNumber)
+		conflict := ghErr == nil && c.isMergeConflict(ghPR)
+
+		// GH-7328: a refusal for a missing review is a wait, not a failed merge,
+		// so the attempt counted above is taken back. A refused try during the
+		// wait needs no second query.
+		if !conflict && ((reviewWaitTry && isMergeRefused(err)) || c.refusedForReview(ctx, prState, err)) {
+			prState.MergeAttempts--
+			c.holdForReview(ctx, prState, ghPR)
+			return nil
+		}
+
 		c.log.Error("handleMerging: merge failed",
 			"pr", prState.PRNumber,
 			"attempt", prState.MergeAttempts,
@@ -6983,8 +7026,11 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 
 		// GH-880: Check if merge failed due to conflict.
 		// If so, close PR and clear pilot-in-progress so issue can be retried.
-		ghPR, ghErr := c.ghClient.GetPullRequest(ctx, c.owner, c.repo, prState.PRNumber)
-		if ghErr == nil && c.isMergeConflict(ghPR) {
+		if conflict {
+			if reviewWaitTry && isMergeRefused(err) {
+				prState.MergeAttempts-- // GH-7328: a refused try costs no attempt
+			}
+			prState.ReviewWait = false
 			return c.handleMergeConflict(ctx, prState)
 		}
 
@@ -7024,6 +7070,7 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 	c.log.Info("PR merged successfully", "pr", prState.PRNumber)
 	prState.Stage = StageMerged
 	prState.RebaseAttempts = 0 // GH-3715: reset rebase-oscillation counter on a clean merge
+	prState.ReviewWait = false
 	c.recordMergeSuccess(prState)
 
 	// GH-4909 (GH-4872 fast-follow, defect 2): belt-and-braces re-verification

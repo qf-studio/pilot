@@ -154,7 +154,13 @@ func (ma *MetricsAlerter) evaluate() {
 	var lastStuckPR *PRState
 
 	activePRs := ma.controller.GetActivePRs()
+	// GH-7328: a PR that waits for a required review waits for a person. It is
+	// no deadlock, so the stall clock and the alert context leave it out.
+	progressPRs := make([]*PRState, 0, len(activePRs))
 	for _, pr := range activePRs {
+		if pr.Stage != StageMerging || !pr.ReviewWait {
+			progressPRs = append(progressPRs, pr)
+		}
 		if pr.Stage == StageWaitingCI && !pr.CIWaitStartedAt.IsZero() {
 			waitMin := time.Since(pr.CIWaitStartedAt).Minutes()
 			prStuckCount++
@@ -168,7 +174,7 @@ func (ma *MetricsAlerter) evaluate() {
 	// GH-849: Deadlock detection - time since last progress
 	lastProgressAt := ma.controller.GetLastProgressAt()
 	noProgressMin := time.Since(lastProgressAt).Minutes()
-	if len(activePRs) == 0 {
+	if len(progressPRs) == 0 {
 		// GH-5448: an idle autopilot makes no state transitions, so the stall
 		// clock would grow without bound. With nothing in flight it is not a
 		// deadlock, and restarting the clock keeps the next PR from inheriting
@@ -184,13 +190,10 @@ func (ma *MetricsAlerter) evaluate() {
 	if lastStuckPR != nil {
 		lastKnownState = string(lastStuckPR.Stage)
 		lastKnownPR = lastStuckPR.PRNumber
-	} else if len(activePRs) > 0 {
+	} else if len(progressPRs) > 0 {
 		// Pick any active PR for context
-		for _, pr := range activePRs {
-			lastKnownState = string(pr.Stage)
-			lastKnownPR = pr.PRNumber
-			break
-		}
+		lastKnownState = string(progressPRs[0].Stage)
+		lastKnownPR = progressPRs[0].PRNumber
 	}
 
 	// GH-5541: tick liveness. LastTickAt is zero until the first tick, so a
@@ -249,7 +252,7 @@ func (ma *MetricsAlerter) evaluate() {
 	// GH-849: Mark deadlock alert as sent if we're in deadlock state.
 	// This prevents repeated alerts until progress resumes.
 	// Default threshold is 1 hour (60 minutes).
-	if noProgressMin >= 60 && !deadlockAlertSent && len(activePRs) > 0 {
+	if noProgressMin >= 60 && !deadlockAlertSent && len(progressPRs) > 0 {
 		ma.controller.MarkDeadlockAlertSent()
 	}
 }

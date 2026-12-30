@@ -1251,8 +1251,20 @@ type PRState struct {
 	// has succeeded for this PR. A successful rebase returns the PR to
 	// StageWaitingCI without consuming MergeAttempts, so without this counter
 	// a PR can cycle conflict -> rebase-success -> CI -> conflict indefinitely.
-	// Reset to 0 on merge success. Persisted so the cap survives restarts.
+	// Reset to 0 on merge success, and while the PR waits for a review with no
+	// conflict (GH-7328). Persisted so the cap survives restarts.
 	RebaseAttempts int
+	// ReviewWait is true after GitHub refused the merge because the PR needs a
+	// review (GH-7328). handleMerging then holds the merge with no attempt until
+	// the review is there. In-memory only, like the two fields below: after a
+	// restart one refused merge sets it again.
+	ReviewWait bool
+	// ReviewWaitTriedAt is when the merge was last tried in the review wait; see
+	// reviewWaitRetryInterval.
+	ReviewWaitTriedAt time.Time
+	// ReviewWaitCommented is true once the review-wait comment is known to be on
+	// the PR.
+	ReviewWaitCommented bool
 	// Error holds the last error message if Stage is StageFailed.
 	Error string
 	// CreatedAt is when the PR entered the autopilot pipeline.
@@ -1703,6 +1715,9 @@ func (ps *PRState) snapshot() *PRState {
 		CIWaitStartedAt:              ps.CIWaitStartedAt,
 		MergeAttempts:                ps.MergeAttempts,
 		RebaseAttempts:               ps.RebaseAttempts,
+		ReviewWait:                   ps.ReviewWait,
+		ReviewWaitTriedAt:            ps.ReviewWaitTriedAt,
+		ReviewWaitCommented:          ps.ReviewWaitCommented,
 		Error:                        ps.Error,
 		CreatedAt:                    ps.CreatedAt,
 		ReleaseVersion:               ps.ReleaseVersion,
