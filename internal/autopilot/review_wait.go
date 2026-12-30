@@ -80,19 +80,6 @@ func (c *Controller) refusedForReview(ctx context.Context, prState *PRState, mer
 	return missing
 }
 
-// reviewWaitHolds reports whether a PR in the review wait stays in it. A
-// failed query holds the merge for this tick; any answer other than a missing
-// review ends the wait.
-func (c *Controller) reviewWaitHolds(ctx context.Context, prState *PRState) bool {
-	missing, err := c.reviewMissing(ctx, prState.PRNumber)
-	if err != nil {
-		c.log.Warn("handleMerging: could not read the review decision, holding merge for this tick",
-			"pr", prState.PRNumber, "error", err)
-		return true
-	}
-	return missing
-}
-
 // holdForReview puts the PR in the review wait, or keeps it there. ghPR is the
 // PR as read in this tick (nil when the read failed).
 func (c *Controller) holdForReview(ctx context.Context, prState *PRState, ghPR *github.PullRequest) {

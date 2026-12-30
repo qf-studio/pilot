@@ -6967,7 +6967,15 @@ func (c *Controller) handleMerging(ctx context.Context, prState *PRState) error 
 			prState.ReviewWait = false
 			return c.handleMergeConflict(ctx, prState)
 		}
-		if c.reviewWaitHolds(ctx, prState) {
+		missing, err := c.reviewMissing(ctx, prState.PRNumber)
+		if err != nil {
+			// Also when a try is due: the try waits for a tick whose query works.
+			c.log.Warn("handleMerging: could not read the review decision, holding merge for this tick",
+				"pr", prState.PRNumber, "error", err)
+			c.holdForReview(ctx, prState, ghPRForHold)
+			return nil
+		}
+		if missing {
 			if c.ciNow().Sub(prState.ReviewWaitTriedAt) < reviewWaitRetryInterval {
 				c.holdForReview(ctx, prState, ghPRForHold)
 				return nil

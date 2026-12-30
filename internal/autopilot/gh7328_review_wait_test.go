@@ -433,6 +433,31 @@ func TestHandleMerging_ReviewWait_TriesAgain(t *testing.T) {
 	}
 }
 
+// A failed query holds the merge also when a try is due: with GraphQL and the
+// merge both down, the wait costs no attempt and no strike. The due try runs at
+// the next tick whose query works.
+func TestHandleMerging_ReviewWait_FailedQueryHoldsDueTry(t *testing.T) {
+	s := newReviewWaitServer(t, reviewWaitAnswers{mergeStatus: http.StatusMethodNotAllowed, decision: "REVIEW_REQUIRED"})
+	run := newReviewWaitRun(t, s)
+	pr, err := run.tick()
+	run.assertHeld(pr, err, 0)
+
+	s.set(func(a *reviewWaitAnswers) { a.queryFails = true; a.mergeStatus = http.StatusBadGateway })
+	for range 3 {
+		run.now = run.now.Add(31 * time.Minute)
+		pr, err = run.tick()
+		run.assertHeld(pr, err, 0)
+	}
+	if merges, _, _, _ := s.counts(); merges != 1 {
+		t.Fatalf("merge requests = %d while the query fails, want only the first one", merges)
+	}
+
+	s.set(func(a *reviewWaitAnswers) { a.queryFails = false; a.mergeStatus = 0 })
+	if pr, err = run.tick(); err != nil || pr.Stage != StageMerged {
+		t.Errorf("after the outage: Stage = %s, err = %v, want %s", pr.Stage, err, StageMerged)
+	}
+}
+
 func TestHandleMerging_ReviewWait_NoQueryBeforeFirstMerge(t *testing.T) {
 	s := newReviewWaitServer(t, reviewWaitAnswers{decision: "REVIEW_REQUIRED"})
 	run := newReviewWaitRun(t, s)
