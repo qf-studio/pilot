@@ -47,12 +47,15 @@ func buildAdapterVerifiers(cfg *config.Config) []verify.Verifiable {
 		verifiers = append(verifiers, slack.NewClient(a.Slack.BotToken))
 	}
 	if a.GitHub != nil && a.GitHub.Enabled {
-		if token, source := resolveGitHubToken(cfg); token != "" {
+		if githubTokenConfigured(cfg) {
+			_, source := resolveGitHubToken(cfg)
 			// GH-4747: registerAdapterReadiness wires this verifier into
 			// /ready and calls it repeatedly for the daemon's lifetime — a
 			// client built from a static token would keep re-checking the
 			// boot-time credential and start reporting false-unready 401s
-			// once an App-auth installation token rotates.
+			// once an App-auth installation token rotates. With token_file set
+			// the verifier exists although the file is missing (GH-7325): /ready
+			// is false until the next good file.
 			verifiers = append(verifiers, github.NewVerifier(newGitHubClient(cfg), string(source)))
 		}
 	}

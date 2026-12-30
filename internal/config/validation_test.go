@@ -1079,6 +1079,69 @@ func TestConfig_Validate_GitHubApp(t *testing.T) {
 	}
 }
 
+// GH-7325: adapters.github.token_file and read_token_dir. Each fault names the
+// keys the operator must change.
+func TestValidate_GitHubTokenFile(t *testing.T) {
+	const (
+		tokenFile = "/run/pilot/github-token.json"
+		readDir   = "/run/pilot/read-tokens"
+	)
+	agentUser := func(user string) *executor.BackendConfig {
+		return &executor.BackendConfig{ClaudeCode: &executor.ClaudeCodeConfig{RunAsUser: user}}
+	}
+	withType := func(typ string) *executor.BackendConfig {
+		b := agentUser("pilot-agent")
+		b.Type = typ
+		return b
+	}
+	app := &github.AppConfig{AppID: 123456, InstallationID: 78901234, PrivateKeyPath: "/etc/pilot/github-app.pem"}
+	needsUser := []string{"adapters.github.token_file", "executor.claude_code.run_as_user"}
+
+	tests := []struct {
+		name     string
+		github   github.Config
+		executor *executor.BackendConfig
+		wantErr  []string // nil = valid
+	}{
+		{"neither key", github.Config{}, nil, nil},
+		{"token file with an agent user, empty type", github.Config{TokenFile: tokenFile}, agentUser("pilot-agent"), nil},
+		{"token file with type claude-code", github.Config{TokenFile: tokenFile}, withType(executor.BackendTypeClaudeCode), nil},
+		{"both keys", github.Config{TokenFile: tokenFile, ReadTokenDir: readDir}, agentUser("pilot-agent"), nil},
+		{"token beside the token file", github.Config{TokenFile: tokenFile, Token: "test-github-token"}, agentUser("pilot-agent"), nil},
+		{"relative token file", github.Config{TokenFile: "github-token.json"}, agentUser("pilot-agent"), []string{"adapters.github.token_file", "absolute"}},
+		{"relative read token dir", github.Config{TokenFile: tokenFile, ReadTokenDir: "read-tokens"}, agentUser("pilot-agent"), []string{"adapters.github.read_token_dir", "absolute"}},
+		{"token file with the app block", github.Config{TokenFile: tokenFile, App: app}, agentUser("pilot-agent"), []string{"adapters.github.token_file", "adapters.github.app"}},
+		{"read token dir without token file", github.Config{ReadTokenDir: readDir}, agentUser("pilot-agent"), []string{"adapters.github.read_token_dir", "adapters.github.token_file"}},
+		{"no executor block", github.Config{TokenFile: tokenFile}, nil, needsUser},
+		{"no claude_code block", github.Config{TokenFile: tokenFile}, &executor.BackendConfig{}, needsUser},
+		{"agent user empty", github.Config{TokenFile: tokenFile}, agentUser(""), needsUser},
+		{"agent user empty after a trim", github.Config{TokenFile: tokenFile}, agentUser("  "), needsUser},
+		{"another executor type", github.Config{TokenFile: tokenFile}, withType("opencode"), needsUser},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := baseValidConfig()
+			cfg.Adapters = &AdaptersConfig{GitHub: &tt.github}
+			cfg.Executor = tt.executor
+			err := cfg.Validate()
+			if tt.wantErr == nil {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected an error with %q, got nil", tt.wantErr)
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 // GH-5753: approvers_by_channel keys are validated against the approval
 // source vocabulary; mismatched ID shapes only warn.
 func TestConfig_Validate_ApproversByChannel(t *testing.T) {

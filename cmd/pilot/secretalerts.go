@@ -72,7 +72,7 @@ func startSecretAlertWatchWith(ctx context.Context, cfg *config.Config, alertsEn
 	if len(repos) == 0 {
 		return false
 	}
-	if token, _ := resolveGitHubToken(cfg); token == "" {
+	if !githubTokenConfigured(cfg) {
 		return false
 	}
 	if alertsEngine == nil {

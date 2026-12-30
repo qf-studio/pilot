@@ -36,11 +36,15 @@ var notSecretEnvNames = map[string]bool{
 
 // notSecretConfigKeys match secretKeyPattern but hold a name or a path, not a
 // credential: api_key_env is an env var name and api_key_command a shell
-// command (both under executor.claude_code.billing).
+// command (both under executor.claude_code.billing). token_file and
+// read_token_dir are paths under adapters.github: masking them would hide the
+// path in the error that must name it (GH-7325).
 var notSecretConfigKeys = map[string]bool{
 	"api_key_env":      true,
 	"api_key_command":  true,
 	"private_key_path": true,
+	"token_file":       true,
+	"read_token_dir":   true,
 }
 
 // credentialConfigKeys hold a credential although secretKeyPattern misses

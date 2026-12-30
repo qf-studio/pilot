@@ -108,6 +108,7 @@ func resolveExecutionMode(mode string) executionMode {
 type githubTokenSource string
 
 const (
+	githubTokenSourceFile   githubTokenSource = "token file (adapters.github.token_file)"
 	githubTokenSourceApp    githubTokenSource = "github app (adapters.github.app)"
 	githubTokenSourceConfig githubTokenSource = "config (adapters.github.token)"
 	githubTokenSourceEnv    githubTokenSource = "env (GITHUB_TOKEN)"
@@ -275,7 +276,67 @@ func (c *ghCLITokenCache) resolve() (string, bool) {
 
 var ghTokenCache = &ghCLITokenCache{}
 
+// githubTokenFile returns adapters.github.token_file, "" when it is not set.
+func githubTokenFile(cfg *config.Config) string {
+	if cfg == nil || cfg.Adapters == nil || cfg.Adapters.GitHub == nil {
+		return ""
+	}
+	return cfg.Adapters.GitHub.TokenFile
+}
+
+// githubTokenFileLog reports the state of the token files (GH-7325). Each
+// GitHub request reads the file, so a bad file is one Error line per cause and
+// one Info line when it is good again, not one line per request.
+type githubTokenFileLog struct {
+	mu    sync.Mutex
+	cause map[string]string // path -> text of the last failure
+}
+
+func (l *githubTokenFileLog) note(path string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	last := l.cause[path]
+	if err == nil {
+		if last != "" {
+			delete(l.cause, path)
+			logging.WithComponent("github-auth").Info("github token file is good again", slog.String("path", path))
+		}
+		return
+	}
+	if err.Error() == last {
+		return
+	}
+	l.cause[path] = err.Error()
+	logging.WithComponent("github-auth").Error(
+		"github token file cannot be used — GitHub requests fail until the next good file",
+		slog.Any("error", err),
+	)
+}
+
+var ghTokenFileLog = &githubTokenFileLog{cause: map[string]string{}}
+
+// readGitHubTokenFile reads the token file at path and logs a change of its
+// state.
+func readGitHubTokenFile(path string) (string, error) {
+	token, _, err := github.NewFileTokenSource(path).Read()
+	ghTokenFileLog.note(path, err)
+	return token, err
+}
+
+// githubTokenConfigured reports whether GitHub has a credential, for each check
+// that decides if a feature exists for the life of the process (GH-7325). With
+// token_file set it is true without a read: the file can be missing or expired
+// at the start, and the next good file must find the feature running.
+func githubTokenConfigured(cfg *config.Config) bool {
+	if githubTokenFile(cfg) != "" {
+		return true
+	}
+	token, _ := resolveGitHubToken(cfg)
+	return token != ""
+}
+
 // resolveGitHubToken resolves the GitHub token with precedence:
+// adapters.github.token_file (GH-7325, never a fallback) →
 // adapters.github.app (GitHub App installation token, GH-4743) →
 // adapters.github.token config → GITHUB_TOKEN env → `gh auth token` CLI
 // fallback (GH-3718). It consolidates the pattern previously duplicated
@@ -289,7 +350,15 @@ var ghTokenCache = &ghCLITokenCache{}
 // env → gh CLI) rather than failing the caller outright, so a transient
 // GitHub outage or an expired App key doesn't take the whole daemon down
 // when a GITHUB_TOKEN fallback is available.
+//
+// GH-7325: a token file that cannot be used gives an empty token with its own
+// source. It never goes on to another credential, because that is a different
+// login with different rights.
 func resolveGitHubToken(cfg *config.Config) (string, githubTokenSource) {
+	if path := githubTokenFile(cfg); path != "" {
+		token, _ := readGitHubTokenFile(path) // logged there; githubTokenFunc returns the error
+		return token, githubTokenSourceFile
+	}
 	if cfg != nil && cfg.Adapters != nil && cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.App != nil {
 		appCfg := cfg.Adapters.GitHub.App
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -333,8 +402,12 @@ var errNoGitHubTokenResolved = errors.New("no github token resolved (adapters.gi
 // per request is cheap — a cache hit, not a fresh mint — and this is the one
 // place that bridges cmd/pilot's token-resolution chokepoint to the client
 // package's construction-time source, so callers don't each reimplement it.
+// With token_file set the request error is the error of the file (GH-7325).
 func githubTokenFunc(cfg *config.Config) github.TokenFunc {
 	return func(ctx context.Context) (string, error) {
+		if path := githubTokenFile(cfg); path != "" {
+			return readGitHubTokenFile(path)
+		}
 		token, _ := resolveGitHubToken(cfg)
 		if token == "" {
 			return "", errNoGitHubTokenResolved
@@ -353,7 +426,14 @@ func githubTokenFunc(cfg *config.Config) github.TokenFunc {
 // nothing App-sourced to invalidate, and a 401 in that case came from a
 // different credential entirely (config/env/gh-CLI), which this ticket
 // doesn't change the handling of.
+//
+// With token_file set the callback does nothing (GH-7325): there is no cache
+// to discard, but a non-nil callback makes both clients read the file again
+// and retry once after a 401.
 func invalidateGitHubAppToken(cfg *config.Config) func() {
+	if githubTokenFile(cfg) != "" {
+		return func() {}
+	}
 	if cfg == nil || cfg.Adapters == nil || cfg.Adapters.GitHub == nil || cfg.Adapters.GitHub.App == nil {
 		return nil
 	}
@@ -385,12 +465,12 @@ var newCommsGitHubClient = newGitHubClient
 // and the web chat. It carries one entry per project with a github
 // owner/repo (keyed by project path) plus, when not already covered, the
 // adapters.github.repo default. Returns nil when GitHub is disabled, no token
-// resolves, or no repo is configured — comms.Handler degrades gracefully.
+// is configured, or no repo is configured — comms.Handler degrades gracefully.
 func buildCommsIssueCreator(cfg *config.Config) comms.IssueCreator {
 	if cfg == nil || cfg.Adapters == nil || cfg.Adapters.GitHub == nil || !cfg.Adapters.GitHub.Enabled {
 		return nil
 	}
-	if ghToken, _ := resolveGitHubToken(cfg); ghToken == "" {
+	if !githubTokenConfigured(cfg) {
 		return nil
 	}
 
@@ -432,7 +512,7 @@ func buildCommsIssueCreator(cfg *config.Config) comms.IssueCreator {
 // call that constructs it: a client built once from a static string keeps
 // that string for the daemon's lifetime, which is exactly the bug that
 // leaves App-auth installation tokens (hourly expiry) frozen at boot.
-// invalidateGitHubAppToken returns nil when App auth isn't configured — the
+// invalidateGitHubAppToken returns nil without App auth or a token file — the
 // SDK's withAuthRetry treats a nil hook as no-retry (safe) — but the option
 // is only passed when there's something to invalidate, to keep intent
 // explicit at the call site. extraOpts is exposed so tests can pin the
@@ -448,6 +528,14 @@ func newGitHubSDKClient(cfg *config.Config, extraOpts ...githubSDK.ClientOption)
 	return githubSDK.NewClientWithTokenFunc(githubSDK.TokenFunc(githubTokenFunc(cfg)), opts...)
 }
 
+// githubTokenFix is the fix text for a token that GitHub rejects with a 401.
+func githubTokenFix(source githubTokenSource) string {
+	if source == githubTokenSourceFile {
+		return "the next valid token file ends the fault, no restart is needed; if it stays, check the process that writes adapters.github.token_file"
+	}
+	return "rotate the token at its source and restart pilot"
+}
+
 // validateGitHubToken makes one authenticated API call to confirm the
 // resolved token actually works. A dead/expired token otherwise fails
 // silently on every subsequent poll (live incident 2026-06-30) — this makes
@@ -461,7 +549,7 @@ func validateGitHubToken(ctx context.Context, client *github.Client, source gith
 		if errors.As(err, &authErr) {
 			log.Error("GitHub token rejected by API (401) — polling and PR operations will silently fail until this is fixed",
 				slog.String("token_source", string(source)),
-				slog.String("fix", "rotate the token at its source and restart pilot"),
+				slog.String("fix", githubTokenFix(source)),
 			)
 			if alertsEngine != nil {
 				alertsEngine.ProcessEvent(alerts.Event{
@@ -1288,14 +1376,13 @@ Examples:
 
 				// Create autopilot controller if enabled
 				if cfg.Orchestrator.Autopilot != nil && cfg.Orchestrator.Autopilot.Enabled {
-					ghToken, _ := resolveGitHubToken(cfg)
-					if ghToken != "" && cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.Repo != "" {
+					if githubTokenConfigured(cfg) && cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.Repo != "" {
 						parts := strings.SplitN(cfg.Adapters.GitHub.Repo, "/", 2)
 						if len(parts) == 2 {
 							// GH-4747: ghClient is held by the approval handler's poll
 							// loop and by autopilot's step-log client for the daemon's
-							// lifetime — built from the token source, not the one-off
-							// ghToken string, so an App-auth refresh propagates.
+							// lifetime — built from the token source, not a one-off
+							// token string, so an App-auth refresh propagates.
 							ghClient := newGitHubClient(cfg)
 
 							// Register GitHub approval handler if enabled
@@ -1324,7 +1411,7 @@ Examples:
 							// M7 4d.1: autopilot consumes the studio-sdk client; the in-tree
 							// ghClient stays for the legacy poller/webhook. TASK-461 Leg 2:
 							// built via newGitHubSDKClient so the daemon-lifetime client
-							// re-resolves its token per request instead of freezing ghToken.
+							// re-resolves its token per request instead of freezing one.
 							apGHClient := newGitHubSDKClient(cfg)
 
 							// GH-1870: Board sync option for gateway autopilot controller.
@@ -2880,8 +2967,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 	var platformBreakerProbeInterval time.Duration
 	if cfg.Orchestrator.Autopilot != nil && cfg.Orchestrator.Autopilot.Enabled {
 		// Need GitHub client for autopilot
-		ghToken, _ := resolveGitHubToken(cfg)
-		if ghToken == "" {
+		hasGitHubToken := githubTokenConfigured(cfg)
+		if !hasGitHubToken {
 			// GH-3050: surface silent autopilot disable when token is missing.
 			// Without this warning, --env=<...> appears accepted but autopilot
 			// never starts because controller creation is skipped here.
@@ -2890,15 +2977,15 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 				slog.String("env", string(cfg.Orchestrator.Autopilot.Environment)),
 			)
 		}
-		if ghToken != "" {
-			// GH-4747: built from the token source (not the one-off ghToken
+		if hasGitHubToken {
+			// GH-4747: built from the token source (not a one-off token
 			// string) — ghClient is held by the approval handler's poll loop
 			// and autopilot's step-log client for the daemon's lifetime.
 			ghClient := newGitHubClient(cfg)
 			// M7 4d.1: autopilot consumes the studio-sdk client; ghClient (in-tree)
 			// stays for the approval handler and legacy paths. TASK-461 Leg 2:
 			// built via newGitHubSDKClient so the daemon-lifetime client
-			// re-resolves its token per request instead of freezing ghToken.
+			// re-resolves its token per request instead of freezing one.
 			apGHClient := newGitHubSDKClient(cfg)
 
 			// GH-3992: one shared LLM release summary generator for every
@@ -3437,12 +3524,10 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 		// GH-2080: Wire PR review webhook events to autopilot controller in polling mode
 		if autopilotController != nil && cfg.Adapters.GitHub != nil && cfg.Adapters.GitHub.Enabled {
 			capturedController := autopilotController
-			token, _ := resolveGitHubToken(cfg)
-			if token != "" {
+			if githubTokenConfigured(cfg) {
 				// TASK-461 Leg 2: built via newGitHubSDKClient so this
 				// daemon-lifetime client re-resolves its token per request
-				// instead of freezing the one-off token string above (which
-				// is retained only to gate whether a client is built at all).
+				// instead of freezing a one-off token string.
 				ghClient := newGitHubSDKClient(cfg)
 				ghWH := githubSDK.NewWebhookHandler(ghClient, cfg.Adapters.GitHub.WebhookSecret, cfg.Adapters.GitHub.PilotLabel)
 				ghWH.OnPRReview(func(ctx context.Context, prNumber int, action, state, reviewer string, repo *githubSDK.Repository) error {
@@ -4038,9 +4123,8 @@ func runPollingMode(cmd *cobra.Command, cfg *config.Config, startPreflight func(
 			gwServer.SetTaskRetrySource(taskRetryReg)
 		}
 
-		token, tokenSource := resolveGitHubToken(cfg)
-
-		if token != "" {
+		if githubTokenConfigured(cfg) {
+			_, tokenSource := resolveGitHubToken(cfg)
 			// GH-4778: use newGitHubClient(cfg) instead of github.NewClient(token) —
 			// this client is held past construction by the merge-waiter (daemon-lifetime
 			// merge-wait callback) and the stale-label cleaner (periodic loop), so a

@@ -1879,8 +1879,41 @@ func (c *Config) Validate() error {
 		if err := c.Adapters.GitHub.App.Validate(); err != nil {
 			return fmt.Errorf("adapters.github.app: %w", err)
 		}
+		if err := c.validateGitHubTokenFile(); err != nil {
+			return err
+		}
 	}
 
+	return nil
+}
+
+// validateGitHubTokenFile checks adapters.github.token_file and
+// adapters.github.read_token_dir (GH-7325). A token beside token_file is no
+// error: the file wins, because the example config sets token from
+// GITHUB_TOKEN. The caller checks that the GitHub block is not nil.
+func (c *Config) validateGitHubTokenFile() error {
+	gh := c.Adapters.GitHub
+	if gh.TokenFile != "" && !filepath.IsAbs(gh.TokenFile) {
+		return fmt.Errorf("adapters.github.token_file must be an absolute path, got %q", gh.TokenFile)
+	}
+	if gh.ReadTokenDir != "" && !filepath.IsAbs(gh.ReadTokenDir) {
+		return fmt.Errorf("adapters.github.read_token_dir must be an absolute path, got %q", gh.ReadTokenDir)
+	}
+	if gh.TokenFile == "" {
+		if gh.ReadTokenDir != "" {
+			return fmt.Errorf("adapters.github.read_token_dir needs adapters.github.token_file to be set")
+		}
+		return nil
+	}
+	if gh.App != nil {
+		return fmt.Errorf("adapters.github.token_file and adapters.github.app are both set: use one of them")
+	}
+	// Only the claude-code backend starts the agent as run_as_user, so with
+	// another backend the key protects nothing.
+	if c.Executor == nil || c.Executor.ClaudeCode == nil || strings.TrimSpace(c.Executor.ClaudeCode.RunAsUser) == "" ||
+		(c.Executor.Type != "" && c.Executor.Type != executor.BackendTypeClaudeCode) {
+		return fmt.Errorf("adapters.github.token_file needs executor.claude_code.run_as_user to be set and executor.type %q: an agent with the user of the daemon can read the file", executor.BackendTypeClaudeCode)
+	}
 	return nil
 }
 
