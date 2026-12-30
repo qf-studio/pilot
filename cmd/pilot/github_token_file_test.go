@@ -240,6 +240,12 @@ projects:
 		origCfgFile := cfgFile
 		cfgFile = cfgPath
 		t.Cleanup(func() { cfgFile = origCfgFile })
+		// The reviewer looks for claude in PATH; the CI runner does not have it.
+		binDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		if _, err := newReviewMergeEnv("o/r"); err != nil {
 			t.Errorf("newReviewMergeEnv: %v", err)
 		}
