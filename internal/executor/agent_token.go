@@ -17,7 +17,7 @@ import (
 	"github.com/qf-studio/pilot/internal/executor/ghguard"
 )
 
-// AgentReadTokenProvider mints a GitHub token that can only read repo
+// AgentReadTokenProvider gives a GitHub token that can only read repo
 // ("owner/name"), for the agent user of a run_as_user run, which holds no
 // GitHub credential of its own (TASK-651). It returns the token with its
 // expiry. Implementations must never log the token.
@@ -30,8 +30,9 @@ var (
 
 // SetAgentReadTokenProvider installs the provider of read tokens for one
 // repository. cmd/pilot calls it at daemon startup with a provider that
-// mints a scoped GitHub App installation token when adapters.github.app is
-// configured, and with nil otherwise. Passing nil clears it.
+// reads the token file of the repository when adapters.github.read_token_dir is
+// configured, or mints a scoped GitHub App installation token when
+// adapters.github.app is, and with nil otherwise. Passing nil clears it.
 //
 // Decision: there is no fallback to the token of the daemon. With no
 // provider the agent gets no token, since the daemon's token can write to
@@ -42,8 +43,8 @@ func SetAgentReadTokenProvider(provider AgentReadTokenProvider) {
 	agentReadTokenProvider = provider
 }
 
-// GetAgentReadTokenProvider returns the installed provider, or nil when no
-// GitHub App is configured.
+// GetAgentReadTokenProvider returns the installed provider, or nil when
+// neither a read token directory nor a GitHub App is configured.
 func GetAgentReadTokenProvider() AgentReadTokenProvider {
 	agentReadTokenProviderMu.RLock()
 	defer agentReadTokenProviderMu.RUnlock()
@@ -224,7 +225,7 @@ func (r *Runner) startRunAgentTokenFile(ctx context.Context, task *Task) *agentT
 		return nil
 	}
 	if GetAgentReadTokenProvider() == nil {
-		return noToken("no read token provider is installed (it needs adapters.github.app)")
+		return noToken("no read token provider is installed (it needs adapters.github.app or adapters.github.read_token_dir)")
 	}
 	if r.agentTokenRepoLookup == nil {
 		return noToken("no repository lookup is installed on the runner")

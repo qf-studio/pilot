@@ -121,7 +121,10 @@ adapters:
     # an agent with the user of the daemon can read the file, so the start fails
     # without a separate agent user. Not together with the app block above.
     # token_file: "/run/pilot/github-token.json"  # Absolute path
-    # read_token_dir: "/run/pilot/read-tokens"    # Absolute path of the directory with the read tokens for the agent; needs token_file. Only checked today, not read.
+    # Read tokens for the agent user (GH-7327): one file for each repository,
+    # owner__name.json in lower case, in the format above. The tokens must have
+    # only read permissions; Pilot does not check them. Needs token_file.
+    # read_token_dir: "/run/pilot/read-tokens"    # Absolute path
     repo: "owner/repo"                 # Repository to poll
     pilot_label: "pilot"               # Issues with this label are picked up
     # use_sdk_poller: false            # Opt into the studio-sdk GitHub issue poller. Full

@@ -194,7 +194,7 @@ func TestAgentTokenNoTokenReasons(t *testing.T) {
 		reason   string // "" for no line
 	}{
 		{"option empty", false, nil, nil, "/srv/none", ""},
-		{"no provider", true, nil, lookup, "/srv/a", "no read token provider"},
+		{"no provider", true, nil, lookup, "/srv/a", "it needs adapters.github.app or adapters.github.read_token_dir"},
 		{"no lookup", true, p.provide, nil, "/srv/a", "no repository lookup"},
 		{"no project config entry", true, p.provide, lookup, "/srv/none", "no project config entry has the path"},
 		{"no GitHub repository in the entry", true, p.provide, lookup, "/srv/c", "has no GitHub repository"},
