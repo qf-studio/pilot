@@ -172,8 +172,10 @@ func promoteSecretGatePending(ctx context.Context, key string) {
 	}
 }
 
-// IsPushRefused reports whether err is the secret gate's refusal. Nothing
-// retries it: the same commits hold the same secret on every attempt.
+// IsPushRefused reports whether err is the secret gate's refusal, or GitHub's
+// refusal of a workflow file (WorkflowPushError). Nothing retries it: the same
+// commits are refused on every attempt. A text for a person must follow the type
+// of err (refusalComment), not say that the secret gate refused the commits.
 func IsPushRefused(err error) bool {
 	return errors.Is(err, secretpatterns.ErrPushRefused)
 }
@@ -304,14 +306,15 @@ func checkSecretGateTip(ctx context.Context, dir, tip, head, taskID string) erro
 	return err
 }
 
-// pushRefusedMarker starts the result.Error of a push the secret gate refused.
+// pushRefusedMarker starts the result.Error of a refused push (IsPushRefused).
 // TerminalStatus and IsPermanentFailure key off it: it is a terminal, non-infra
 // outcome, and the error text carries no "push failed" infra signature.
 const pushRefusedMarker = "push refused"
 
-// pushGateStop reports whether a failed Push stopped at the secret gate: the
-// gate refused the commits (GH-6272) or could not run (the caller must not
-// push either). The one place that classifies a push error as a gate stop.
+// pushGateStop reports whether a failed Push stopped for good: the secret gate
+// refused the commits (GH-6272) or could not run (the caller must not push
+// either), or GitHub refused a workflow file in them (GH-7326). The one place
+// that classifies a push error as a gate stop.
 func pushGateStop(err error) bool {
 	return IsPushRefused(err) || IsSecretGateUnavailable(err)
 }
@@ -388,7 +391,8 @@ func pushFailureForgivenHead(git *GitOperations, localHead string, localErr erro
 // refusalComment is the issue comment of a refused push. The text follows the
 // cause: a secret hit asks to remove and rotate it, a scan refusal (the push base
 // could not be computed, the size cap) names the cause and says no secret was
-// found (GH-6284). It says "no PR was opened" only for a task that opens one: a
+// found (GH-6284), and GitHub's refusal of a workflow file names the two ways out
+// (GH-7326). It says "no PR was opened" only for a task that opens one: a
 // continuation of an existing PR (FromPR) has its PR already.
 func refusalComment(task *Task, pushErr error, recoveryRef string) string {
 	body := fmt.Sprintf("Pilot parked this task under `pilot-needs-human`: %s.\n\n", pushErr.Error())
@@ -397,7 +401,11 @@ func refusalComment(task *Task, pushErr error, recoveryRef string) string {
 		nothingPushed += " and no PR was opened"
 	}
 	var scan *secretpatterns.PushScanError
-	if errors.As(pushErr, &scan) {
+	var workflow *WorkflowPushError
+	if errors.As(pushErr, &workflow) {
+		body += "The change holds a workflow file, and the token of Pilot has no permission for workflows. " + nothingPushed +
+			". There are two ways out: give the token the permission for workflows, or add the workflow change by hand and take it out of the ticket. Then clear the label to let Pilot retry."
+	} else if errors.As(pushErr, &scan) {
 		body += "No secret was found: the secret gate could not check the commits, so it held them back. " + nothingPushed +
 			". Fix the cause above (for a missing push base, fetch the default branch or set the project's `default_branch`; for the size cap, split the change), then clear the label to let Pilot retry."
 	} else {
@@ -409,11 +417,11 @@ func refusalComment(task *Task, pushErr error, recoveryRef string) string {
 	return body
 }
 
-// failPushRefused ends the run on a secret-gate refusal: needs_human, never
-// infra and never re-picked. It pins the commits under a recovery ref (the
+// failPushRefused ends the run on a refused push (IsPushRefused): needs_human,
+// never infra and never re-picked. It pins the commits under a recovery ref (the
 // worktree is wiped on restart), applies pilot-needs-human and posts one issue
-// comment naming the commit and the file, never the value (GH-6272). Nothing
-// was pushed.
+// comment with the cause (refusalComment), never a secret value (GH-6272).
+// Nothing was pushed.
 func (r *Runner) failPushRefused(ctx context.Context, task *Task, git *GitOperations, result *ExecutionResult, log *slog.Logger, pushErr error) {
 	holdCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()

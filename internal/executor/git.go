@@ -1793,6 +1793,9 @@ func (g *GitOperations) Push(ctx context.Context, branchName, taskID string) err
 	withGitCredentials(ctx, cmd)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if refused := newWorkflowPushError(output); refused != nil {
+			return refused
+		}
 		return fmt.Errorf("failed to push: %w: %s", err, output)
 	}
 	return nil
@@ -1819,6 +1822,9 @@ func (g *GitOperations) PushForceWithLease(ctx context.Context, branchName, expe
 	withGitCredentials(ctx, cmd)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if refused := newWorkflowPushError(output); refused != nil {
+			return refused
+		}
 		return fmt.Errorf("failed to push with lease: %w: %s", err, output)
 	}
 	return nil
@@ -1899,6 +1905,9 @@ func (g *GitOperations) pushHandOver(ctx context.Context, branchName, expectedRe
 	withDaemonGitEnv(cmd)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if refused := newWorkflowPushError(output); refused != nil {
+			return refused
+		}
 		return fmt.Errorf("%s: %w: %s", what, err, output)
 	}
 	g.recordPublishedHandOver(sha, branch)
@@ -2275,6 +2284,9 @@ func (g *GitOperations) PushToMain(ctx context.Context, taskID string) error {
 	withGitCredentials(ctx, cmd)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if refused := newWorkflowPushError(output); refused != nil {
+			return refused
+		}
 		return fmt.Errorf("failed to push to %s: %w: %s", defaultBranch, err, output)
 	}
 	return nil

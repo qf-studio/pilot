@@ -33,7 +33,7 @@ import (
 var permanentFailurePatterns = []string{
 	titleRejectedErrorPrefix,
 	// GH-6272: the secret gate refused the push; the same commits hold the same
-	// secret on every retry.
+	// secret on every retry. GH-7326: or GitHub refused it for a workflow file.
 	pushRefusedMarker,
 	// GH-3224: a no-op run (ghost-SHA guard tripped — both the worktree-HEAD and
 	// post-push variants begin with this prefix) is deterministic: retrying the
@@ -571,7 +571,8 @@ func TerminalStatus(result *ExecutionResult) string {
 		// scanned for the non-failure signatures below (GH-5622).
 		return "failed"
 	}
-	// GH-6272: a push the secret gate refused is held for a human, never infra.
+	// GH-6272: a push the secret gate refused is held for a human, never infra;
+	// so is one GitHub refused for a workflow file (GH-7326).
 	if strings.HasPrefix(strings.TrimSpace(result.Error), pushRefusedMarker) {
 		return "needs_human"
 	}
@@ -2732,8 +2733,9 @@ func (r *Runner) finalizeEpicBranchPR(ctx context.Context, task *Task, git *GitO
 		// GH-1389: a worktree push may report a chdir error even though the data
 		// reached the remote. Treat the remote branch at the local HEAD as success.
 		if IsPushRefused(err) {
-			// GH-6272: the gate refused the commits; an older head on the remote
-			// does not make this push a success.
+			// GH-6272: the commits were refused (by the gate, or by GitHub for a
+			// workflow file); an older head on the remote does not make this
+			// push a success.
 			r.failPushRefused(ctx, task, git, result, r.log, err)
 			r.sweepEpicChildrenOnAbort(task, result.Error)
 			return
@@ -3478,14 +3480,16 @@ func (r *Runner) holdPushedBranch(ctx context.Context, task *Task, git *GitOpera
 	if git != nil && task.Branch != "" {
 		if pushErr := git.Push(pushCtx, task.Branch, task.ID); pushErr != nil {
 			if IsPushRefused(pushErr) {
-				// GH-6272: the secret gate refused the commits, so the hold ends as
-				// a push refusal like every other site: "push refused" leads the
+				// GH-6272: the secret gate refused the commits, or GitHub refused
+				// a workflow file in them (GH-7326), so the hold ends as a push
+				// refusal like every other site: "push refused" leads the
 				// error and the commits are pinned under a recovery ref. The
 				// worktree is kept for the same reason as a failed hold push.
-				log.Warn("timeout salvage: hold push refused by the secret gate",
+				log.Warn("timeout salvage: hold push refused",
 					slog.String("task_id", task.ID),
 					slog.String("branch", task.Branch),
 					slog.String("hold_reason", reason),
+					slog.Any("error", pushErr),
 				)
 				if preserveWorktree != nil {
 					*preserveWorktree = true
@@ -3605,8 +3609,8 @@ func isNonFastForwardPush(err error) bool {
 }
 
 // pushDirectCommit pushes the default branch of a direct-commit task. It
-// returns false when the run ended here: a secret-gate refusal parks the task
-// needs_human, any other failure fails it.
+// returns false when the run ended here: a push refusal (IsPushRefused) parks the
+// task needs_human, any other failure fails it.
 func (r *Runner) pushDirectCommit(ctx context.Context, task *Task, git *GitOperations, result *ExecutionResult, log *slog.Logger) bool {
 	if err := git.PushToMain(ctx, task.ID); err != nil {
 		if IsPushRefused(err) {
@@ -3729,6 +3733,8 @@ func (r *Runner) pushBranchCounting(ctx context.Context, git *GitOperations, tas
 		if pushGateStop(pushErr) {
 			// GH-6263: the secret gate refused the commits or could not run;
 			// retrying, or forgiving the failure, would publish them another way.
+			// GH-7326: or GitHub refused a workflow file in them, and refuses
+			// it again on each retry.
 			return pushErr
 		}
 		if IsPushNothingNew(pushErr) {

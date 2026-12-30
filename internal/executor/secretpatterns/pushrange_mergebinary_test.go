@@ -380,7 +380,7 @@ func TestEveryScanCommandCarriesTheSubmoduleArguments(t *testing.T) {
 // The cut of a long path runs after its redaction: a cut first would leave
 // the end of the value in the printed part.
 //
-// mutation pin: cut the path before Redact in printablePath -> this test fails
+// mutation pin: cut the path before Redact in PrintablePath -> this test fails
 func TestRefusalCutsThePathAfterTheRedaction(t *testing.T) {
 	ResetSecretValuesForTest()
 	t.Cleanup(ResetSecretValuesForTest)
