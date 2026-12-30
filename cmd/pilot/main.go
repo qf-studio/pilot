@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
@@ -151,24 +152,71 @@ func mintGitHubAppToken(ctx context.Context, appCfg *github.AppConfig) (string, 
 	return source.Token(ctx)
 }
 
+// agentReadTokenFileMaxExpiry caps the expiry that the provider returns for a
+// token of adapters.github.read_token_dir (GH-7327). The refresh of a run
+// (agentTokenFile in internal/executor/agent_token.go) reads again 15 minutes
+// before the expiry and at least one minute after the last read, so with 16
+// minutes a run sees a new file within about one minute.
+const agentReadTokenFileMaxExpiry = 16 * time.Minute
+
+// agentReadTokenFileName returns the name of the file with the read token of
+// the repository owner/name in adapters.github.read_token_dir (GH-7327):
+// "owner__name.json" in lower case. A part that is empty, "." or "..", or that
+// holds a slash, a backslash or a control character is an error, so the name
+// never leaves the directory.
+func agentReadTokenFileName(owner, name string) (string, error) {
+	for _, part := range []string{owner, name} {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, `/\`) || strings.ContainsFunc(part, unicode.IsControl) {
+			return "", fmt.Errorf("agent read token: %q of repository %q cannot be a part of a file name", part, owner+"/"+name)
+		}
+	}
+	return strings.ToLower(owner + "__" + name + ".json"), nil
+}
+
+// readAgentReadTokenFile returns the read token of the repository owner/name
+// from its file in dir (GH-7327), with an expiry that is at most
+// agentReadTokenFileMaxExpiry away.
+func readAgentReadTokenFile(dir, owner, name string) (string, time.Time, error) {
+	file, err := agentReadTokenFileName(owner, name)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	token, expires, err := github.NewFileTokenSource(filepath.Join(dir, file)).Read()
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("agent read token: %w", err)
+	}
+	secretpatterns.RegisterRotatingSecretValue("agent read token "+strings.ToLower(owner+"/"+name), token)
+	if limit := time.Now().Add(agentReadTokenFileMaxExpiry); expires.After(limit) {
+		expires = limit
+	}
+	return token, expires, nil
+}
+
 // agentReadTokenProvider returns the provider of read tokens for one
-// repository that the executor hands to the agent user (TASK-651): a GitHub
-// App installation token narrowed to the repository and to
-// github.ReadOnlyPermissions. It returns nil when adapters.github.app is not
+// repository that the executor hands to the agent user (TASK-651). With
+// adapters.github.read_token_dir set it reads the file of the repository in
+// that directory (GH-7327). Otherwise the token is a GitHub App installation
+// token narrowed to the repository and to github.ReadOnlyPermissions. It
+// returns nil when neither read_token_dir nor adapters.github.app is
 // configured — the config token, GITHUB_TOKEN and the gh CLI login of the
-// daemon can write, so none of them is a substitute.
+// daemon can write, so none of them is a substitute. With token_file set the
+// App is never used: without read_token_dir the provider is nil.
 //
 // The repo argument must come from the config of the project, never from the
 // workspace, since the agent controls the workspace. The provider accepts
 // only "OWNER/NAME" equal (letter case ignored) to adapters.github.repo or to
 // the owner/repo of a project of the config; any other value is an error and
-// no request to GitHub. The owner and the name sent on are those of the config
-// entry that matched, not the text of the argument.
+// no read of a file and no request to GitHub. The owner and the name sent on
+// are those of the config entry that matched, not the text of the argument.
 func agentReadTokenProvider(cfg *config.Config) executor.AgentReadTokenProvider {
-	if cfg == nil || cfg.Adapters == nil || cfg.Adapters.GitHub == nil || cfg.Adapters.GitHub.App == nil {
+	if cfg == nil || cfg.Adapters == nil || cfg.Adapters.GitHub == nil {
 		return nil
 	}
+	readTokenDir := cfg.Adapters.GitHub.ReadTokenDir
 	appCfg := cfg.Adapters.GitHub.App
+	if readTokenDir == "" && (githubTokenFile(cfg) != "" || appCfg == nil) {
+		return nil
+	}
 	configured := configuredGitHubRepos(cfg)
 	return func(ctx context.Context, repo string) (string, time.Time, error) {
 		owner, name, ok := strings.Cut(repo, "/")
@@ -182,6 +230,9 @@ func agentReadTokenProvider(cfg *config.Config) executor.AgentReadTokenProvider 
 		owner, name, ok = strings.Cut(entry, "/")
 		if !ok || strings.Contains(name, "/") {
 			return "", time.Time{}, fmt.Errorf("agent read token: config repository %q is not \"OWNER/NAME\"", entry)
+		}
+		if readTokenDir != "" {
+			return readAgentReadTokenFile(readTokenDir, owner, name)
 		}
 		source, err := ghAppTokenCache.get(appCfg)
 		if err != nil {
@@ -200,10 +251,11 @@ func sweepAgentTokenDirsAtStart() int {
 }
 
 // installAgentReadTokenProvider installs the provider of the read token the
-// agent user of a run_as_user run gets (TASK-651), built from cfg: minted by
-// the GitHub App of adapters.github.app, nil with no App. Each start path that
-// builds a Runner for task runs calls it next to SetAgentTokenRepoLookup; with
-// no provider no run gets a token.
+// agent user of a run_as_user run gets (TASK-651), built from cfg: read from
+// adapters.github.read_token_dir or minted by the GitHub App of
+// adapters.github.app, nil with neither. Each start path that builds a Runner
+// for task runs calls it next to SetAgentTokenRepoLookup; with no provider no
+// run gets a token.
 func installAgentReadTokenProvider(cfg *config.Config) {
 	executor.SetAgentReadTokenProvider(agentReadTokenProvider(cfg))
 }

@@ -91,7 +91,7 @@ adapters:
 | `enabled` | bool | `false` | Enable GitHub adapter |
 | `token` | string | — | PAT or GitHub App token |
 | `token_file` | string | — | Absolute path of a JSON file (`token`, `expires_at` in RFC 3339) that an external process replaces with a rename. Pilot reads it for each request and uses no other token source. Needs `executor.claude_code.run_as_user`; not together with `app` |
-| `read_token_dir` | string | — | Absolute path of the directory with the read tokens for the agent. Needs `token_file`; only validated today |
+| `read_token_dir` | string | — | Absolute path of the directory with the read tokens for the agent: one file for each repository, `owner__name.json` in lower case. Needs `token_file`. See [Agent isolation](/deployment/agent-isolation#read-tokens-from-files) |
 | `repo` | string | — | Repository in `owner/repo` format |
 | `project_path` | string | — | Local filesystem path to the repo |
 | `webhook_secret` | string | — | HMAC secret for webhook verification |

@@ -32,8 +32,8 @@ type Config struct {
 	// daemon can read the file.
 	TokenFile string `yaml:"token_file"`
 	// ReadTokenDir is the absolute path of the directory with the read tokens
-	// for the agent (GH-7325). Only the config check reads it today; it needs
-	// TokenFile.
+	// for the agent user: one file for each repository, owner__name.json in
+	// lower case, in the format of TokenFile (GH-7327). It needs TokenFile.
 	ReadTokenDir string `yaml:"read_token_dir"`
 }
 

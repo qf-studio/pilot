@@ -165,6 +165,40 @@ The `anthropic-api` and `openai-api` backends run the tools of the model inside 
 With `run_as_user` set the daemon does not start with either of them.
 </Callout>
 
+### Read Tokens from Files
+
+On a host where an external process writes the GitHub tokens to files
+(`adapters.github.token_file`), set `adapters.github.read_token_dir` to give the agent user a read
+token for the repository of its project:
+
+```yaml
+adapters:
+  github:
+    token_file: "/run/pilot/github-token.json"
+    read_token_dir: "/run/pilot/read-tokens"
+```
+
+- **Names.** One file for each repository: owner, two underscores, name, `.json`, all in lower case.
+  The file of `Acme/Widget` is `acme__widget.json`. Only a repository of the Pilot config is read.
+- **Format.** The format of `token_file`: JSON, at most 16 KiB, with `expires_at` in RFC 3339. The
+  external process replaces the file with a rename.
+
+  ```json
+  {"token": "<read token>", "expires_at": "2027-01-01T12:00:00Z"}
+  ```
+
+- **Owner and mode.** The daemon user must be able to read the files; make it their owner, with mode
+  `0700` for the directory and `0600` for each file. The agent user needs no access: the daemon
+  writes a copy of the token for each run. Pilot does not check the owner or the mode.
+- **New tokens.** A run sees a new file within about one minute. With a missing or expired file a run
+  keeps its old token and tries again; a run that starts without a good file goes on without a token
+  and logs one warning.
+
+<Callout type="warning">
+Each token must have only read permissions, and only for the repository of its file. Pilot hands it
+to the agent and does not check its permissions.
+</Callout>
+
 ---
 
 ## Startup Checks
@@ -220,10 +254,12 @@ a running daemon holds the port and the row then names the gateway check.
 ## Limits
 
 - **No GitHub credential for the agent.** The agent user gets no GitHub token unless a GitHub App
-  is configured (`adapters.github.app`). Then each run gets a read-only installation token for the
-  repository of the project (`contents`, `issues`, `pull_requests`, `metadata`: read), used by the
-  gh guard and by a git credential helper for `https://github.com`. There is no fallback to the
-  token of the daemon. Without the App, inside a session the `gh` commands and a `git fetch` fail
+  (`adapters.github.app`) or a directory with read tokens
+  ([`adapters.github.read_token_dir`](#read-tokens-from-files)) is configured. With the App each run
+  gets a read-only installation token for the repository of the project (`contents`, `issues`,
+  `pull_requests`, `metadata`: read), with the directory the token of the file of that repository. It
+  is used by the gh guard and by a git credential helper for `https://github.com`. There is no
+  fallback to the token of the daemon. Without either of them, inside a session the `gh` commands and a `git fetch` fail
   for a private repository.
 - **Private dependencies.** A quality gate runs as the agent user with the allow-listed environment
   and no git credentials. Private dependencies of a gate must be reachable without a credential of
